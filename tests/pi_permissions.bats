@@ -28,7 +28,7 @@ setup() {
 @test "Pi permission policy uses permissive defaults with safety tripwires" {
   run jq -e '
     .debugLog == false
-    and .permissionReviewLog == false
+    and .permissionReviewLog == true
     and .yoloMode == false
     and .doublePressToConfirm == false
     and .forwardingTimeoutMs == 600000
@@ -41,6 +41,7 @@ setup() {
     and .permission.edit == "allow"
     and .permission.lsp_diagnostics == "allow"
     and .permission.lsp_fix == "allow"
+    and .authorizerChain == ["lane-owned-operations"]
     and .permission.mcp["*"] == "ask"
     and .permission.skill["*"] == "allow"
   ' "$PERMISSION_CONFIG"
@@ -130,6 +131,10 @@ setup() {
     and ($bash | has("*/git worktree *") | not)
     and $bash["git commit *"] == "allow"
     and ($bash | has("*/git commit *") | not)
+    and $bash["git switch *"] == "ask"
+    and $bash["*/git switch *"] == "ask"
+    and $bash["git rm *"] == "ask"
+    and $bash["*/git rm *"] == "ask"
     and ($bash | has("git -C * worktree *") | not)
     and $bash["git fetch*"] == "allow"
     and $bash["*/git fetch*"] == "ask"
@@ -137,7 +142,15 @@ setup() {
     and $bash["git pull --ff-only*"] == "allow"
     and $bash["*/git pull*"] == "ask"
     and ($bash | has("git -C * pull --ff-only *") | not)
-    and $bash["git push*"] == "allow"
+    and $bash["git push*"] == "ask"
+    and $bash["git -C * push *"] == "ask"
+    and $bash["git -C * switch *"] == "ask"
+    and $bash["git -C * rm *"] == "ask"
+    and $bash["git -C * reset *"] == "ask"
+    and $bash["git -* push *"] == "ask"
+    and $bash["git -* switch *"] == "ask"
+    and $bash["git -* rm *"] == "ask"
+    and $bash["git -* reset *"] == "ask"
     and $bash["*git *push *--delete*"] == "ask"
     and $bash["*git *push *--all*"] == "ask"
     and $bash["git clone*"] == "allow"
@@ -672,7 +685,7 @@ setup() {
     and $bash["*git *push -qf*"] == "deny"
     and $bash["*git *push * +*"] == "deny"
     and $bash["*git *push *--mir*"] == "deny"
-    and $bash["*git *reset *--har*"] == "deny"
+    and $bash["*git *reset *--har*"] == "ask"
     and $bash["*git *clean -*f*"] == "deny"
     and $bash["*git *bisect *run*"] == "deny"
     and $bash["*git *rebase -x*"] == "deny"

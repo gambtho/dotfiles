@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Summarize Pi permission prompts without exposing request payloads."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+DEFAULT_LOG = (
+    Path(os.environ.get("PI_CODING_AGENT_DIR", Path.home() / ".pi" / "agent"))
+    / "extensions"
+    / "pi-permission-system"
+    / "logs"
+    / "pi-permission-system-permission-review.jsonl"
+)
+
+
+def parse_timestamp(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def decision_kinds(value: object) -> set[str]:
+    kinds: set[str] = set()
+    current = value
+    for _ in range(32):
+        if not isinstance(current, dict):
+            return kinds
+        kind = current.get("kind")
+        if isinstance(kind, str):
+            kinds.add(kind)
+        nested = current.get("decision")
+        if nested is None:
+            return kinds
+        if not isinstance(nested, dict):
+            return kinds | {"unavailable"}
+        current = nested
+    return kinds | {"unavailable"}
+
+
+def permission_rules(config: dict[str, object]) -> set[str]:
+    rules: set[str] = set()
+    permission = config.get("permission")
+    if not isinstance(permission, dict):
+        return rules
+
+    def visit(value: object) -> None:
+        if not isinstance(value, dict):
+            return
+        for key, nested in value.items():
+            if key not in {"action", "reason"}:
+                rules.add(key)
+            visit(nested)
+
+    visit(permission)
+    return rules
+
+
+def summarize(
+    path: Path,
+    *,
+    days: int,
+    now: datetime,
+    allowed_rules: set[str],
+) -> tuple[Counter[str], dict[str, Counter[str]], int, int]:
+    cutoff = now - timedelta(days=days)
+    prompts: dict[str, dict[str, object]] = {}
+    outcomes: defaultdict[str, set[str]] = defaultdict(set)
+    malformed = 0
+
+    try:
+        lines = path.open("r", encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        raise
+    with lines:
+        for line in lines:
+            try:
+                record = json.loads(line)
+            except (json.JSONDecodeError, UnicodeError):
+                malformed += 1
+                continue
+            if not isinstance(record, dict) or "\ufffd" in line:
+                malformed += 1
+                continue
+            timestamp = parse_timestamp(record.get("timestamp"))
+            if timestamp is None:
+                malformed += 1
+                continue
+            if timestamp < cutoff or timestamp > now:
+                continue
+            event = record.get("event")
+            request_id = record.get("requestId")
+            if event == "permission_request.waiting" and isinstance(request_id, str):
+                prompts.setdefault(request_id, record)
+            elif event in {"permission_request.approved", "permission_request.denied"} and isinstance(request_id, str):
+                kinds = decision_kinds(record.get("decidedBy"))
+                if not kinds:
+                    kinds.add(str(record.get("resolution") or event))
+                outcomes[request_id].update(kinds)
+
+    counts: Counter[str] = Counter()
+    resolutions: dict[str, Counter[str]] = {}
+    for prompt in prompts.values():
+        request_outcomes = outcomes.get(str(prompt.get("requestId")), set())
+        # "waiting" is written before the authorizer chain. Automatic chain
+        # and headless decisions never open UI; forwarded requests share one ID.
+        if (
+            any(
+                name in {"authorizer", "rule", "policy", "unavailable"}
+                or name.startswith("authorizer_")
+                or name.startswith("policy_")
+                for name in request_outcomes
+            )
+            and "user" not in request_outcomes
+        ):
+            continue
+        raw_rule = prompt.get("matchedPattern")
+        key = raw_rule if isinstance(raw_rule, str) and raw_rule in allowed_rules else "<rule unavailable>"
+        counts[key] += 1
+        resolutions.setdefault(key, Counter()).update(request_outcomes)
+    return counts, resolutions, sum(counts.values()), malformed
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--log", type=Path, default=DEFAULT_LOG)
+    parser.add_argument("--days", type=int, default=7)
+    parser.add_argument("--now", help="ISO-8601 report end (tests/reproducible runs)")
+    args = parser.parse_args()
+    if args.days < 1:
+        parser.error("--days must be at least 1")
+    now = parse_timestamp(args.now) if args.now else datetime.now(timezone.utc)
+    if now is None:
+        parser.error("--now must be an ISO-8601 timestamp")
+
+    config_path = (args.log.parent.parent / "config.json") if args.log.parent.name == "logs" else (args.log.parent / "config.json")
+    config: dict[str, object] = {}
+    if config_path.exists():
+        try:
+            config = json.loads(config_path.read_text(encoding="utf-8"))
+            if not isinstance(config, dict) or not isinstance(config.get("permissionReviewLog"), bool):
+                raise ValueError("invalid review logging control")
+            if config["permissionReviewLog"] is False:
+                print("Pi permission prompts: review logging is disabled.")
+                print("No prompt count can be claimed. Re-enable /permission-system review logging.")
+                return 0
+        except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
+            print("Pi permission prompts: review logging configuration is unavailable.")
+            print("No prompt count can be claimed. Repair /permission-system configuration first.")
+            return 0
+
+    if args.log.exists() and not config_path.exists():
+        print("Pi permission prompts: review logging configuration is unavailable.")
+        print("No prompt count can be claimed. Repair /permission-system configuration first.")
+        return 0
+
+    try:
+        counts, resolutions, prompt_count, malformed = summarize(
+            args.log,
+            days=args.days,
+            now=now,
+            allowed_rules=permission_rules(config),
+        )
+    except FileNotFoundError:
+        print("Pi permission prompts: log unavailable.")
+        print("No prompt count can be claimed. Enable /permission-system review logging on this host.")
+        return 0
+
+    print(f"Pi permission prompts: {prompt_count} in the last {args.days} days")
+    if not counts:
+        print("No permission prompts recorded.")
+    else:
+        for rule, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
+            outcomes = resolutions.get(rule, Counter())
+            outcome_text = ", ".join(f"{name}={total}" for name, total in sorted(outcomes.items())) or "unanswered=unknown"
+            print(f"- {count:>4}  {rule}  [{outcome_text}]")
+    if malformed:
+        print(f"Ignored malformed log lines: {malformed}")
+    print("Payload values and command text are intentionally omitted; logs may still contain sensitive data.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

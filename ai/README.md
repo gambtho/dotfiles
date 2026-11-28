@@ -111,7 +111,7 @@ Superpowers planning is a development process, not a read-only UI/security mode.
 
 `ai/pi/config/permission-system.json` is a permissive attention and tripwire layer, not a sandbox:
 
-- routine tools, unmatched parent Bash commands, local Git subcommands, normal fetch/push, explicitly fast-forward-only pulls, read-only GitHub API calls, PR/issue creation and editing, `lsp_fix`, ordinary `curl` GETs/downloads, and loopback HTTP probes are allowed;
+- routine tools, unmatched parent Bash commands, local Git subcommands, ordinary fetch/pull, read-only GitHub API calls, PR/issue creation and editing, `lsp_fix`, ordinary `curl` GETs/downloads, and loopback HTTP probes are allowed; named lane sessions additionally use the `lane-owned-operations` authorizer for an explicit `lane/<task>:refs/heads/lane/<task>` push, in-worktree deletion (including bounded recursive deletion), and worktree-local Git state operations. Push commands without an explicit same-branch refspec, force-pushes, public posts, credentials, forwarded requests and paths outside the linked worktree keep asking or denying;
 - unknown extension tools and MCP targets, non-fast-forward pulls, selected destructive Git operations, PR merges and issue closure, recognizable remote shell/network commands, and recognizable deletion ask;
 - bounded lexical `curl` tripwires ask for `--data`, `--data-raw`, `--data-binary`, `--data-urlencode`, or separate-token `-d`; `--form`/`-F`; `--upload-file`/`-T`; explicit `POST`, `PUT`, `PATCH`, or `DELETE` through `--request`/`-X`; and recognized authorization, user, cookie, certificate, key, or netrc arguments; uppercase `Authorization:` and lowercase `authorization:` literals are covered, while arbitrary mixed-case header spellings, aliases, interpreters, generated arguments, attached short-option values, and semantically equivalent requests are outside that coverage;
 - policy denies recognized credential and browser-profile path access, persistent Git config writes, Git options that execute subprocesses, catastrophic deletion, force operations, subprocess-capable search flags, and privilege escalation; worktree guard separately denies direct model-facing write, edit, and mutating LSP operations in primary checkouts;
@@ -126,7 +126,7 @@ Superpowers planning is a development process, not a read-only UI/security mode.
 
 Parent and child Bash processes are not OS-contained. They retain the invoking user's ambient filesystem, environment, network, and subprocess authority. Path and command rules reduce accidental access and route attention; they do not contain hostile or interpreter-generated behavior.
 
-Gotgenes children inherit permission-system and worktree-guard, with restrictive agent policy and complete tool allowlists providing additional controls. Named children deny unresolved variable indirection, while common parent reader commands ask; neither parent nor child Bash is a safe execution boundary for untrusted commands. Path rules do not recursively constrain operations performed inside an allowed shell command or extension:
+Gotgenes children inherit permission-system and worktree-guard, with restrictive agent policy and complete tool allowlists providing additional controls. Named children deny unresolved variable indirection, while common parent reader commands ask; neither parent nor child Bash is a safe execution boundary for untrusted commands. The lane authorizer rejects forwarded requests because it cannot prove a child's execution cwd. Its canonical path check is still a pre-execution attention boundary: a same-user process could replace an ancestor between authorization and the later `rm` process. That is an OS-sandbox/race boundary, not a guarantee this permission layer can provide. Path rules do not recursively constrain operations performed inside an allowed shell command or extension:
 
 - Codemode scripts run in QuickJS without direct Node/filesystem/network APIs. Nested `tools.*` calls pass through actual tool-call permissions and the worktree guard, including forwarded child decisions. This does not mediate every capability: `models.classify()` and `models.generateImages()` use session credential/model authority separately, may incur cost, and are not nested tool calls. Extension-internal model/network APIs likewise retain ambient authority.
 - `/code run` executes through extension-internal `pi.exec()`.
@@ -334,18 +334,18 @@ Immutable guidance, keybindings, named agents, and the four authored extensions 
 |---|---|---|
 | `ai/pi/settings.json` | `~/.pi/agent/settings.json` | merges only `.packages`; preserves every other runtime key |
 | `ai/pi/config/modes.json` | `~/.pi/agent/modes.json` | installs when missing; preserves drift |
-| `ai/pi/config/permission-system.json` | `~/.pi/agent/extensions/pi-permission-system/config.json` | repository-owned permission map is republished on `make ai`; valid runtime `yoloMode`, `debugLog`, and `permissionReviewLog` values are preserved; publication refuses active YOLO |
+| `ai/pi/config/permission-system.json` | `~/.pi/agent/extensions/pi-permission-system/config.json` | repository-owned permission map and permission-review logging are republished on `make ai`; valid runtime `yoloMode` and `debugLog` values are preserved; publication refuses active YOLO |
 | `ai/pi/config/subagents.json` | `~/.pi/agent/subagents.json` | installs when missing; removes ignored top-level `graceTurns`; preserves turn/concurrency preferences; normalizes exact owned child exclusions |
 | `ai/pi/config/file-context.json` | `~/.pi/agent/pi-file-context.json` | installs when missing; preserves custom shortcuts; explicit refresh changes only the known old Ctrl+Shift+X to F8 |
 | `ai/pi/config/web-search.json` | `$PI_CODING_AGENT_DIR/web-search.json`, `$XDG_CONFIG_HOME/pi/web-search.json`, or `~/.pi/web-search.json` | installs when missing; preserves drift |
 
-Use runtime commands such as `/permission-system` and `/subagents:settings` for intentional machine-local changes. Runtime permission-map or stable-field edits are temporary and are replaced by the next `make ai`; the three `/permission-system` runtime controls survive publication. To back up differing files and reset the other runtime-owned mutable baselines explicitly:
+Use runtime commands such as `/permission-system` and `/subagents:settings` for intentional machine-local changes. Runtime permission-map or stable-field edits are temporary and are replaced by the next `make ai`; `yoloMode` and `debugLog` survive publication, while `permissionReviewLog` is repository-owned so the weekly report has a durable source. To back up differing files and reset the other runtime-owned mutable baselines explicitly:
 
 ```bash
 PI_AI_RESET_MUTABLE_CONFIG=1 make ai
 ```
 
-`PI_AI_RESET_MUTABLE_CONFIG=1` no longer replaces permission-system `yoloMode`, `debugLog`, or `permissionReviewLog`. During normal authoritative reconciliation, the same active-YOLO refusal applies with or without reset. Authentication, sessions, trust decisions, upstream-generated model catalogs, package caches, permission logs, grants, and runtime credentials remain machine-local and untracked. Runtime `models.json` is user-owned except for the one-time Astra retirement described above.
+`PI_AI_RESET_MUTABLE_CONFIG=1` preserves permission-system `yoloMode` and `debugLog`, but authoritative reconciliation restores the repository-owned `permissionReviewLog` setting. During normal authoritative reconciliation, the same active-YOLO refusal applies with or without reset. Authentication, sessions, trust decisions, upstream-generated model catalogs, package caches, permission logs, grants, and runtime credentials remain machine-local and untracked. Runtime `models.json` is user-owned except for the one-time Astra retirement described above.
 
 For selective preference refresh rather than a full reset, stop Pi and use `PI_AI_REFRESH_PREFERENCES=1` with `make ai`. It advances only known old Copilot role/startup IDs, moves the known old large global compaction values into missing selected-model overrides with safe global fallbacks, adds Codemode without replacing other tools/settings, sets its mode to `on`, and changes only the old file-context copy-key shortcut to F8. Other preferences, custom role choices, existing model overrides, and unrelated config fields survive. It does not translate `graceTurns` into `wrapUpTurns` or change `wrapUpTurns`, concurrency, or custom turn budgets; removal of the ignored `graceTurns` key is part of normal reconciliation, independent of this flag. F8 leaves native message copy on Ctrl+Shift+X and editor copy on Ctrl+C; no replacement clipboard extension is loaded.
 
@@ -458,6 +458,16 @@ libexec/validate-pi-security-runtime \
 ```
 
 For the normal installed roots, putting the intended `pi` first on `PATH` and setting `PI_CODING_AGENT_DIR` selects the same two dependencies implicitly.
+
+### Weekly permission report
+
+After `make ai` has enabled the tracked `permissionReviewLog`, run:
+
+```bash
+make pi-permission-report
+```
+
+It reads only the last seven days of the machine-local 43.0.0 review log and prints counts grouped by the matched rule plus recorded outcomes. It never prints command, path, target, tool-input, session, or forwarding payload values. A missing log is reported as unavailable—not as zero prompts. The underlying log remains sensitive because structural redaction is not secret detection; do not copy or publish it.
 
 ### Live permission-policy smoke checklist
 
