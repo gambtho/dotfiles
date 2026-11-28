@@ -8,7 +8,12 @@ function sessionHarness(name, editor, initialEditorText = "") {
   let footer = Symbol("custom footer");
   let editorText = initialEditorText;
   const terminalListeners = new Set();
-  const widgets = new Map([["powerline-top", Symbol("powerline widget")], ["other", Symbol("other widget")]]);
+  const statuses = new Map([["ralph", "Ralph loop status"]]);
+  const widgets = new Map([
+    ["powerline-top", Symbol("powerline widget")],
+    ["ralph", Symbol("ralph widget")],
+    ["other", Symbol("other widget")],
+  ]);
   const ui = {
     get editor() {
       return editor;
@@ -33,6 +38,13 @@ function sessionHarness(name, editor, initialEditorText = "") {
     },
     setFooter(value) {
       footer = value;
+    },
+    setStatus(name, value) {
+      if (value === undefined) statuses.delete(name);
+      else statuses.set(name, value);
+    },
+    status(name) {
+      return statuses.get(name);
     },
     setWidget(name, value) {
       if (value === undefined) widgets.delete(name);
@@ -78,6 +90,8 @@ test("lane-started Pi rejects custom editors but keeps ordinary sessions unchang
   assert.equal(lane.ui.editor, undefined, "a lane must start with Pi's native editor");
   assert.equal(lane.ui.footer, undefined, "a lane must use Pi's native footer");
   assert.equal(lane.ui.widget("powerline-top"), undefined, "a lane must remove Powerline widgets");
+  assert.equal(lane.ui.status("ralph"), undefined, "a lane must remove Ralph status");
+  assert.equal(lane.ui.widget("ralph"), undefined, "a lane must remove Ralph widgets");
   assert.ok(lane.ui.widget("other"), "a lane keeps unrelated widgets");
   assert.ok(lane.ui.getEditorText(), "a lane briefly blocks startup welcome overlays");
   assert.equal(lane.ui.actualEditorText(), "", "the startup guard must not create a visible draft");
@@ -88,15 +102,21 @@ test("lane-started Pi rejects custom editors but keeps ordinary sessions unchang
   lane.ui.setEditorComponent(late);
   lane.ui.setFooter(late);
   lane.ui.setWidget("powerline-late", late);
+  lane.ui.setStatus("ralph", "late Ralph status");
+  lane.ui.setWidget("ralph", late);
   assert.equal(lane.ui.editor, undefined, "a later extension cannot replace the lane editor");
   assert.equal(lane.ui.footer, undefined, "a later Powerline setup cannot replace the lane footer");
   assert.equal(lane.ui.widget("powerline-late"), undefined, "later Powerline widgets stay disabled");
+  assert.equal(lane.ui.status("ralph"), undefined, "later Ralph status stays disabled");
+  assert.equal(lane.ui.widget("ralph"), undefined, "later Ralph widgets stay disabled");
 
   const interactive = sessionHarness("Refactor auth", original);
   await interactive.start();
   assert.equal(interactive.ui.editor, original, "ordinary named Pi keeps its configured editor");
   assert.ok(interactive.ui.footer, "ordinary Pi keeps its configured footer");
   assert.ok(interactive.ui.widget("powerline-top"), "ordinary Pi keeps its Powerline widget");
+  assert.ok(interactive.ui.status("ralph"), "ordinary Pi keeps its Ralph status");
+  assert.ok(interactive.ui.widget("ralph"), "ordinary Pi keeps its Ralph widget");
   interactive.ui.setEditorComponent(late);
   assert.equal(interactive.ui.editor, late, "ordinary Pi keeps accepting editor changes");
 

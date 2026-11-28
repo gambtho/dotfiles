@@ -1,5 +1,7 @@
 import json
+import os
 import pathlib
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -67,11 +69,175 @@ class PermissionReportTest(unittest.TestCase):
             output = self.run_report(log)
 
         self.assertIn("Pi permission prompts: 1 in the last 7 days", output)
-        self.assertIn("1  git push*", output)
+        self.assertIn("tool=bash rule=ask pattern=git push*", output)
         self.assertNotIn("authorizer=1", output)
         self.assertNotIn("token-value", output)
         self.assertNotIn("origin lane/task", output)
         self.assertNotIn("old-rule", output)
+
+    def test_reports_surface_specific_action_when_pattern_is_ambiguous_globally(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            log = pathlib.Path(temporary) / "review.jsonl"
+            log.write_text(
+                json.dumps(
+                    {
+                        "timestamp": "2026-11-28T10:00:00Z",
+                        "event": "permission_request.waiting",
+                        "requestId": "mcp",
+                        "surface": "mcp",
+                        "matchedPattern": "*",
+                    }
+                )
+                + "\n"
+            )
+            (log.parent / "config.json").write_text(
+                json.dumps(
+                    {
+                        "permissionReviewLog": True,
+                        "permission": {"bash": {"*": "allow"}, "mcp": {"*": "ask"}},
+                    }
+                )
+            )
+
+            output = self.run_report(log)
+
+        self.assertIn("tool=mcp rule=ask pattern=*", output)
+        self.assertNotIn("<rule unavailable>", output)
+
+    def test_reports_supported_scalar_permission_shorthand(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            log = pathlib.Path(temporary) / "review.jsonl"
+            log.write_text(
+                json.dumps(
+                    {
+                        "timestamp": "2026-11-28T10:00:00Z",
+                        "event": "permission_request.waiting",
+                        "requestId": "mcp-scalar",
+                        "surface": "mcp",
+                        "matchedPattern": "*",
+                    }
+                )
+                + "\n"
+            )
+            (log.parent / "config.json").write_text(
+                json.dumps(
+                    {
+                        "permissionReviewLog": True,
+                        "permission": {"bash": {"*": "allow"}, "mcp": "ask"},
+                    }
+                )
+            )
+
+            output = self.run_report(log)
+
+        self.assertIn("tool=mcp rule=ask pattern=*", output)
+        self.assertNotIn("<rule unavailable>", output)
+
+    def test_pattern_named_action_does_not_replace_the_surface_map(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            log = pathlib.Path(temporary) / "review.jsonl"
+            log.write_text(
+                json.dumps(
+                    {
+                        "timestamp": "2026-11-28T10:00:00Z",
+                        "event": "permission_request.waiting",
+                        "requestId": "mcp-action-pattern",
+                        "surface": "mcp",
+                        "matchedPattern": "*",
+                    }
+                )
+                + "\n"
+            )
+            (log.parent / "config.json").write_text(
+                json.dumps(
+                    {
+                        "permissionReviewLog": True,
+                        "permission": {"mcp": {"*": "ask", "action": "deny"}},
+                    }
+                )
+            )
+
+            output = self.run_report(log)
+
+        self.assertIn("tool=mcp rule=ask pattern=*", output)
+        self.assertNotIn("rule=deny", output)
+
+    def test_hardens_recent_owner_log_even_without_expired_rows(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            log = pathlib.Path(temporary) / "review.jsonl"
+            log.write_text(
+                json.dumps(
+                    {
+                        "timestamp": "2026-11-28T10:00:00Z",
+                        "event": "permission_request.waiting",
+                        "requestId": "recent",
+                        "surface": "bash",
+                        "matchedPattern": "git push*",
+                    }
+                )
+                + "\n"
+            )
+            log.chmod(0o644)
+            (log.parent / "config.json").write_text(
+                json.dumps({"permissionReviewLog": True, "permission": {"bash": {"git push*": "ask"}}})
+            )
+
+            self.run_report(log)
+            mode = stat.S_IMODE(log.stat().st_mode)
+
+        self.assertEqual(mode, 0o600)
+
+    def test_prunes_expired_and_unparseable_rows_but_keeps_recent_shapes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            log = pathlib.Path(temporary) / "review.jsonl"
+            recent = {
+                "timestamp": "2026-11-28T10:00:00Z",
+                "event": "permission_request.waiting",
+                "requestId": "recent",
+                "surface": "bash",
+                "matchedPattern": "git push*",
+                "command": "git push origin private-branch SECRET=token-value",
+            }
+            old = {
+                "timestamp": "2026-11-20T10:00:00Z",
+                "event": "permission_request.waiting",
+                "requestId": "old",
+                "surface": "bash",
+                "matchedPattern": "old-rule",
+                "command": "git push origin expired-branch SECRET=old-token",
+            }
+            log.write_text(json.dumps(recent) + "\n" + json.dumps(old) + "\n{broken\n")
+            (log.parent / "config.json").write_text(
+                json.dumps({"permissionReviewLog": True, "permission": {"bash": {"git push*": "ask"}}})
+            )
+
+            output = self.run_report(log)
+            retained = log.read_text().splitlines()
+            mode = stat.S_IMODE(log.stat().st_mode)
+            owner = log.stat().st_uid
+
+        self.assertIn("Pruned 2 expired or malformed review-log rows.", output)
+        self.assertEqual([json.loads(row) for row in retained], [recent])
+        self.assertEqual(mode, 0o600)
+        self.assertEqual(owner, os.getuid())
+
+    def test_prunes_recent_invalid_utf8_rows(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            log = pathlib.Path(temporary) / "review.jsonl"
+            log.write_bytes(
+                b'{"timestamp":"2026-11-28T10:00:00Z","event":"permission_request.waiting",'
+                b'"requestId":"\xff","surface":"bash","matchedPattern":"git push*"}\n'
+            )
+            (log.parent / "config.json").write_text(
+                json.dumps({"permissionReviewLog": True, "permission": {"bash": {"git push*": "ask"}}})
+            )
+
+            output = self.run_report(log)
+            retained = log.read_bytes()
+
+        self.assertIn("Ignored malformed log lines: 1", output)
+        self.assertIn("Pruned 1 expired or malformed review-log rows.", output)
+        self.assertEqual(retained, b"")
 
     def test_decoder_recursion_counts_as_malformed(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -149,6 +315,7 @@ class PermissionReportTest(unittest.TestCase):
             output = self.run_report(log)
 
         self.assertIn("Pi permission prompts: 1 in the last 7 days", output)
+        self.assertIn("tool=bash rule=ask pattern=git push*", output)
         self.assertIn("forwarded=1", output)
         self.assertIn("user=1", output)
 
