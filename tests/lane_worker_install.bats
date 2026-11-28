@@ -541,26 +541,17 @@ mise_node_version() {
   stub_mise_node
   mise_node_version 24.11.1
   export MISE_NODE="$MISE_INSTALLS/node/24.11.1"
-  export REAL_LN="$(command -v ln)" REAL_MV="$(command -v mv)" RACE_KIND=file
-  stub_command ln '
-    destination=""
-    for argument in "$@"; do destination=$argument; done
-    if [[ "$destination" == "$HOME/.local/bin/node" && ! -e "$destination" && ! -L "$destination" ]]; then
-      if [[ "$RACE_KIND" == symlink ]]; then "$REAL_LN" -s "$TEST_ROOT/foreign-node" "$destination"
-      else printf "foreign node\n" >"$destination"
-      fi
+  export REAL_PYTHON="$(command -v python3)" RACE_KIND=file
+  stub_command python3 '
+    if [[ "$2 $3" == "-c "*"os.symlink"* && "$5" == "$HOME/.local/bin/node" &&
+      ! -e "$5" && ! -L "$5" ]]; then
+      case "$RACE_KIND" in
+        symlink) ln -s "$TEST_ROOT/foreign-node" "$5" ;;
+        directory) mkdir "$5" ;;
+        *) printf "foreign node\n" >"$5" ;;
+      esac
     fi
-    exec "$REAL_LN" "$@"
-  '
-  stub_command mv '
-    destination=""
-    for argument in "$@"; do destination=$argument; done
-    if [[ "$destination" == "$HOME/.local/bin/node" && ! -e "$destination" && ! -L "$destination" ]]; then
-      if [[ "$RACE_KIND" == symlink ]]; then "$REAL_LN" -s "$TEST_ROOT/foreign-node" "$destination"
-      else printf "foreign node\n" >"$destination"
-      fi
-    fi
-    exec "$REAL_MV" "$@"
+    exec "$REAL_PYTHON" "$@"
   '
 
   run bash "$INSTALLER" --apply
@@ -568,12 +559,19 @@ mise_node_version() {
   [ ! -L "$HOME/.local/bin/node" ]
   [ "$(cat "$HOME/.local/bin/node")" = "foreign node" ]
 
-  rm "$HOME/.local/bin/node"
   printf '#!/bin/sh\necho foreign node\n' >"$TEST_ROOT/foreign-node"
-  export RACE_KIND=symlink
-  run bash "$INSTALLER" --apply
-  [ "$status" -eq 0 ]
-  [ "$(readlink "$HOME/.local/bin/node")" = "$TEST_ROOT/foreign-node" ]
+  for kind in symlink directory; do
+    rm -rf "$HOME/.local/bin/node"
+    export RACE_KIND="$kind"
+    run bash "$INSTALLER" --apply
+    [ "$status" -eq 0 ]
+    if [[ "$kind" == symlink ]]; then
+      [ "$(readlink "$HOME/.local/bin/node")" = "$TEST_ROOT/foreign-node" ]
+    else
+      [ -d "$HOME/.local/bin/node" ]
+      [ ! -e "$HOME/.local/bin/node/node" ]
+    fi
+  done
 }
 
 @test "node lanes already find or a foreign non-symlink is left alone" {

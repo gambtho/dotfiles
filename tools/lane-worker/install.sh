@@ -413,17 +413,22 @@ link_to() {
   say "Linked $1 -> $2"
 }
 
-# Create a symlink without a separate check-and-rename race. `ln` fails when a
-# file or link appears at the destination; it is not ours to replace.
+# Create the symlink with the filesystem syscall, avoiding both a check-rename
+# race and `ln` treating a destination directory as a container.
 link_if_absent() {
+  local status=0
   mkdir -p "$BIN_DIR"
-  if ln -s -- "$2" "$1"; then
-    say "Linked $1 -> $2"
-  elif [[ -e "$1" || -L "$1" ]]; then
-    say "$1 appeared before it could be linked; leaving it."
-  else
-    die "Could not link $1 -> $2."
-  fi
+  command -v python3 >/dev/null 2>&1 || die "python3 is needed to link $1 safely."
+  python3 -I -c 'import os, sys
+try:
+    os.symlink(sys.argv[1], sys.argv[2])
+except FileExistsError:
+    raise SystemExit(17)' "$2" "$1" || status=$?
+  case "$status" in
+    0) say "Linked $1 -> $2" ;;
+    17) say "$1 appeared before it could be linked; leaving it." ;;
+    *) die "Could not link $1 -> $2." ;;
+  esac
 }
 
 # Lanes do not see mise's shims, so they miss Node and Go that mise installed.
