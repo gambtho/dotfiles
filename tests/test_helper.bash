@@ -36,7 +36,7 @@ setup_dotfiles_test() {
   export SANDBOX_TOOL_BIN="$TEST_ROOT/tool-bin"
   mkdir -p "$SANDBOX_TOOL_BIN"
   local tool tool_path
-  for tool in yq node jq rg sha256sum; do
+  for tool in yq node jq rg sha256sum shasum; do
     tool_path="$(resolve_host_tool "$tool")" || continue
     ln -sf "$tool_path" "$SANDBOX_TOOL_BIN/$tool"
   done
