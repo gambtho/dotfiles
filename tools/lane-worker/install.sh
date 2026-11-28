@@ -431,14 +431,38 @@ except FileExistsError:
   esac
 }
 
+find_mise() {
+  local found prefix
+  if found=$(command -v mise 2>/dev/null); then
+    printf '%s\n' "$found"
+    return 0
+  fi
+  [[ "$(uname -s)" == Darwin ]] || return 1
+  # Homebrew is often off PATH on Apple silicon. Use the same prefix lookup as
+  # the Azure CLI convergence rather than assuming an interactive shell set up
+  # mise for this installer run.
+  # shellcheck disable=SC2086
+  for found in "$(command -v brew 2>/dev/null || true)" $BREW_CANDIDATES; do
+    [[ -n "$found" && -x "$found" ]] || continue
+    prefix=$("$found" --prefix 2>/dev/null) || continue
+    if [[ -x "$prefix/bin/mise" ]]; then
+      printf '%s\n' "$prefix/bin/mise"
+      return 0
+    fi
+  done
+  return 1
+}
+
 # Lanes do not see mise's shims, so they miss Node and Go that mise installed.
 # Prefer an installed mise Node. Like the Python link, leave any existing file
 # or link alone unless it already points at the selected installation.
 converge_node() {
-  local root link="$BIN_DIR/node" target found
-  if ! command -v mise >/dev/null 2>&1 ||
-    ! root=$(cd "$HOME" && mise where node 2>/dev/null </dev/null) || [[ ! -x "$root/bin/node" ]]; then
-    if found=$(PATH="$LANE_PATH" /bin/sh -c 'command -v node' 2>/dev/null); then
+  local root mise link="$BIN_DIR/node" target found
+  mise=$(find_mise 2>/dev/null) || mise=""
+  if [[ -z "$mise" ]] ||
+    ! root=$(cd "$HOME" && "$mise" where node 2>/dev/null </dev/null) || [[ ! -x "$root/bin/node" ]]; then
+    if found=$(PATH="$LANE_PATH" /bin/sh -c 'command -v node' 2>/dev/null) &&
+      [[ "$found" == */* && -x "$found" ]]; then
       say "node is already at $found; leaving it."
     else
       say "mise has no Node installed, so no node link. Run mise install node first."

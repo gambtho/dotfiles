@@ -781,6 +781,27 @@ stub_darwin() {
   [ "$(/bin/sh -c 'PATH="$HOME/.local/bin:$LANE_WORKER_SYSTEM_PATH"; command -v node')" = "$HOME/.local/bin/node" ]
 }
 
+@test "macOS finds Homebrew's mise outside the invoking PATH" {
+  stub_darwin
+  system_jq
+  MISE_INSTALLS="$HOME/.local/share/mise/installs"
+  mise_node_version 24.11.1
+  export MISE_NODE="$MISE_INSTALLS/node/24.11.1"
+  mkdir -p "$BREW_PREFIX/bin"
+  cat >"$BREW_PREFIX/bin/mise" <<'SCRIPT'
+#!/usr/bin/env bash
+[[ "$*" == "where node" && "$PWD" == "$HOME" && -x "$MISE_NODE/bin/node" ]] || exit 1
+echo "$MISE_NODE"
+SCRIPT
+  chmod +x "$BREW_PREFIX/bin/mise"
+
+  run bash "$INSTALLER" --apply
+
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_NODE/bin/node" ]
+  [ "$(/bin/sh -c 'PATH="$HOME/.local/bin:$LANE_WORKER_SYSTEM_PATH"; command -v node')" = "$HOME/.local/bin/node" ]
+}
+
 @test "macOS links python to the system python3 like Linux" {
   stub_darwin
   system_jq
