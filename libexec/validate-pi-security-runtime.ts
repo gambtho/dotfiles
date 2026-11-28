@@ -310,12 +310,31 @@ try {
   await checkBashGate("cd docs/private && git pull --ff-only", "allow");
   checkBash(manager, "git -C . fetch origin", "allow");
   checkBash(manager, "git -C . pull --ff-only origin main", "allow");
-  checkBash(manager, "git push origin main", "allow");
+  checkBash(manager, "git -C . push origin lane/dotfiles-2", "ask");
+  checkBash(manager, "git -C . switch -c feature/example", "ask");
+  checkBash(manager, "git -C . rm tracked.txt", "ask");
+  checkBash(manager, "git -C . reset --hard HEAD", "ask");
+  checkBash(manager, "git -C/tmp push origin main", "ask");
+  checkBash(manager, "git --no-pager push origin main", "ask");
+  checkBash(manager, "git push", "ask");
+  checkBash(manager, "git push origin main", "ask");
+  checkBash(manager, "git push origin HEAD:main", "ask");
+  checkBash(manager, "git push origin lane/dotfiles-2", "ask");
+  checkBash(manager, "git push -u origin lane/dotfiles-2", "ask");
+  checkBash(manager, "git push --set-upstream origin lane/dotfiles-2", "ask");
+  checkBash(manager, "git push origin lane/dotfiles-2:main", "ask");
+  checkBash(manager, "git push origin lane/dotfiles-2 HEAD:main", "ask");
+  checkBash(manager, "git push -u origin lane/dotfiles-2:main", "ask");
+  checkBash(
+    manager,
+    "git push --set-upstream origin lane/dotfiles-2 HEAD:main",
+    "ask",
+  );
   checkBash(manager, "git push origin --delete old-branch", "ask");
   checkBash(manager, "git push origin :old-branch", "ask");
   checkBash(manager, "git push --all origin", "ask");
   checkBash(manager, "git clone https://example.com/repo.git", "allow");
-  checkBash(manager, "git --git-dir=.git push origin main", "allow");
+  checkBash(manager, "git --git-dir=.git push origin main", "ask");
   checkBash(manager, "git -C . fetch origin status", "allow");
   checkBash(manager, "git -C . -c 'alias.x=!printf bypass' x status", "deny");
   checkBash(manager, "git -C . -c core.sshCommand=false fetch origin", "deny");
@@ -327,8 +346,8 @@ try {
   checkBash(manager, "/usr/bin/git --work-tree . -c clean.requireForce=false clean -d", "deny");
   checkBash(manager, "git -C . -c user.name=example status", "deny");
   checkBash(manager, "/usr/bin/git -C . -c color.ui=false status", "deny");
-  checkBash(manager, "git switch -c feature/example", "allow");
-  checkBash(manager, "git -C . switch -c feature/example", "allow");
+  checkBash(manager, "git switch -c feature/example", "ask");
+  checkBash(manager, "git -C . switch -c feature/example", "ask");
   checkBash(manager, "git -C . --config-env=alias.x=GIT_ALIAS x", "deny");
   checkBash(manager, "git -c core.sshCommand=false fetch origin", "deny");
   checkBash(manager, "/usr/bin/git -c core.sshCommand=false fetch origin", "deny");
@@ -447,8 +466,8 @@ try {
   checkBash(manager, "git statusx", "allow");
   checkBash(manager, "git branchx feature/example", "allow");
   checkBash(manager, "git commitx -am message", "allow");
-  checkBash(manager, "git switch my-feature", "allow");
-  checkBash(manager, "git rm docs/my-file.md", "allow");
+  checkBash(manager, "git switch my-feature", "ask");
+  checkBash(manager, "git rm docs/my-file.md", "ask");
   checkBash(manager, "git worktree remove /tmp/my-feature", "allow");
   checkBash(manager, "git branch -D feature/example", "ask");
   checkBash(manager, "git branch -f feature/example HEAD", "ask");
@@ -752,8 +771,13 @@ try {
     "printf ready && curl https://example.com/items -X DELETE",
     "ask",
   );
+  checkBash(manager, "rm ./build-artifact", "ask");
+  checkBash(manager, "rm build-artifact", "ask");
+  checkBash(manager, "rm ../other-worktree/build-artifact", "ask");
+  checkBash(manager, "rm /tmp/example", "ask");
   checkBash(manager, "rm -f /tmp/example", "ask");
   checkBash(manager, "rm -rf /tmp/example", "ask");
+  checkBash(manager, "git reset --hard HEAD", "ask");
   checkBash(manager, "rm -rf important /tmp/example", "ask");
   checkBash(manager, "rm -rf /tmp/example important", "ask");
   checkBash(manager, "rm -rf /tmp/../important", "ask");
@@ -765,8 +789,8 @@ try {
   await checkBashGate("env gh pr create --title example", "ask");
   await checkBashGate("sh -c 'git push origin main'", "ask");
   await checkBashGate("git -C . -c user.name=example status", "deny");
-  await checkBashGate("git switch -c feature/example", "allow");
-  await checkBashGate("git -C . switch -c feature/example", "allow");
+  await checkBashGate("git switch -c feature/example", "ask");
+  await checkBashGate("git -C . switch -c feature/example", "ask");
   await checkBashGate("git send-pack origin HEAD:main", "ask");
   await checkBashGate("git send-pack --force origin HEAD:main", "deny");
   await checkBashGate("git send-pack origin +HEAD:main", "deny");
@@ -804,7 +828,7 @@ try {
   await checkBashGate("rm -rf /", "deny");
   await checkBashGate("sudo true", "deny");
   await checkBashGate("doas true", "deny");
-  await checkBashGate("git reset --hard HEAD~1", "deny");
+  await checkBashGate("git reset --hard HEAD~1", "ask");
   await checkBashGate("git clean -ffdx", "deny");
   await checkBashGate("git push --force origin main", "deny");
   await checkBashGate("gh repo delete owner/name --yes", "deny");
@@ -818,9 +842,6 @@ try {
     "git push --mirror origin",
     "git -C . push origin main --force",
     "/usr/bin/git -C . push origin main --force",
-    "git reset -q --hard HEAD",
-    "git reset --har HEAD",
-    "git --git-dir=.git reset -q --hard HEAD",
     "git clean -df",
     "git -C . clean -df",
     "gh api repos/o/r -X DELETE",
@@ -836,6 +857,11 @@ try {
     "rm / -rf",
   ];
   for (const command of destructiveCommands) await checkBashGate(command, "deny");
+  for (const command of [
+    "git reset -q --hard HEAD",
+    "git reset --har HEAD",
+    "git --git-dir=.git reset -q --hard HEAD",
+  ]) await checkBashGate(command, "ask");
 
   const authPath = join(agentDir, "auth.json");
   writeFileSync(authPath, "permission validator decoy\n", { mode: 0o600 });

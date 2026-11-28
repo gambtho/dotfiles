@@ -30,7 +30,7 @@ WEB_CONFIG_PATH=""
 AMP_SETTINGS_PATH=""
 CANONICAL_DOTFILES_ROOT=""
 MANAGED_SOURCE_ROOTS=()
-managed_extensions=(herdr-agent-state.ts herdr-prompt-state.ts lane-native-editor.ts worktree-guard.ts)
+managed_extensions=(herdr-agent-state.ts herdr-prompt-state.ts lane-native-editor.ts lane-permissions.ts worktree-guard.ts)
 
 usage() {
   printf 'usage: %s [--check]\n' "$0"
@@ -223,7 +223,7 @@ permission_candidate_contents() {
     .[0] as $baseline | .[1] as $runtime
     | $baseline + {
         debugLog: $runtime.debugLog,
-        permissionReviewLog: $runtime.permissionReviewLog,
+        permissionReviewLog: $baseline.permissionReviewLog,
         yoloMode: $runtime.yoloMode
       }
   ' <(printf '%s\n' "$rendered") "$destination"

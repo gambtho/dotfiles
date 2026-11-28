@@ -1,4 +1,4 @@
-.PHONY: install bootstrap update relink ai ai-check skills-update skills-pin lane-worker lane-worker-check cluster-tools cluster-tools-check codex-sandbox codex-sandbox-check coordinator-lanes ai-heeler ai-heeler-check ai-heeler-setup automations automations-check automation-run pins pins-check pins-update check syntax lint test python-test pi-runtime-test pi-security-gate validate
+.PHONY: install bootstrap update relink ai ai-check skills-update skills-pin lane-worker lane-worker-check cluster-tools cluster-tools-check codex-sandbox codex-sandbox-check coordinator-lanes ai-heeler ai-heeler-check ai-heeler-setup automations automations-check automation-run pins pins-check pins-update pi-permission-report check syntax lint test python-test pi-runtime-test pi-security-gate validate
 
 # ── Main targets ──────────────────────────────────────────────────────────────
 
@@ -158,6 +158,9 @@ pins-update: ## Interactively update managed dependency pins
 
 validate: ## Validate tracked Pi configuration and repository symlinks
 	bash libexec/validate-ai --verbose
+
+pi-permission-report: ## Show last week's Pi permission prompts grouped by rule
+	python3 libexec/pi-permission-report
 
 # ── Verification ───────────────────────────────────────────────────────────────
 

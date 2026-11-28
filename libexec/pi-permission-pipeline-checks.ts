@@ -347,9 +347,9 @@ const RELAXED_PIPELINE_CASES: PipelineCase[] = [
     pattern: "*/gh codespace delete*",
   },
   {
-    label: "git switch subcommand c is not global config",
+    label: "git switch subcommand c asks for worktree authorizer",
     command: "git switch -c feature/example",
-    expected: "allow",
+    expected: "ask",
   },
   {
     label: "shell script invocation",

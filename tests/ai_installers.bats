@@ -705,6 +705,7 @@ JS
   [[ "$output" == *"$agent_dir/extensions/herdr-agent-state.ts"* ]]
   [[ "$output" == *"$agent_dir/extensions/herdr-prompt-state.ts"* ]]
   [[ "$output" == *"$agent_dir/extensions/lane-native-editor.ts"* ]]
+  [[ "$output" == *"$agent_dir/extensions/lane-permissions.ts"* ]]
   [[ "$output" == *"$agent_dir/extensions/worktree-guard.ts"* ]]
   [[ "$output" == *"$agent_dir/extensions/pi-permission-system/config.json"* ]]
   [[ "$output" != *"$agent_dir/sandbox.json"* ]]
@@ -755,6 +756,8 @@ JSON
     "$REPO_ROOT/ai/pi/extensions/herdr-prompt-state.ts"
   assert_symlink_target "$HOME/.pi/agent/extensions/lane-native-editor.ts" \
     "$REPO_ROOT/ai/pi/extensions/lane-native-editor.ts"
+  assert_symlink_target "$HOME/.pi/agent/extensions/lane-permissions.ts" \
+    "$REPO_ROOT/ai/pi/extensions/lane-permissions.ts"
   assert_symlink_target "$HOME/.pi/agent/extensions/worktree-guard.ts" \
     "$REPO_ROOT/ai/pi/extensions/worktree-guard.ts"
 
@@ -1136,6 +1139,11 @@ SCRIPT
   stub_existing_pi
   seed_mutable_pi_drift "$HOME/.pi/agent" "$XDG_CONFIG_HOME/pi/web-search.json"
 
+  jq '.permissionReviewLog = false' "$HOME/.pi/agent/extensions/pi-permission-system/config.json" \
+    >"$HOME/.pi/agent/extensions/pi-permission-system/config.json.next"
+  mv "$HOME/.pi/agent/extensions/pi-permission-system/config.json.next" \
+    "$HOME/.pi/agent/extensions/pi-permission-system/config.json"
+
   run env HOME="$HOME" PATH="$PATH" PI_VERSION="$PI_VERSION" \
     bash "$REPO_ROOT/ai/pi/install.sh"
 
@@ -1266,7 +1274,7 @@ JSON
   cmp "$original" "$permission.backup"
   run jq -e '
     .debugLog == false
-    and .permissionReviewLog == false
+    and .permissionReviewLog == true
     and .yoloMode == false
     and .permission.bash["*"] == "allow"
     and (has("custom") | not)
@@ -1557,6 +1565,8 @@ JSON
   [ "$status" -eq 0 ]
   assert_symlink_target "$agent_dir/extensions/herdr-agent-state.ts" \
     "$REPO_ROOT/ai/pi/extensions/herdr-agent-state.ts"
+  assert_symlink_target "$agent_dir/extensions/lane-permissions.ts" \
+    "$REPO_ROOT/ai/pi/extensions/lane-permissions.ts"
   assert_symlink_target "$agent_dir/extensions/worktree-guard.ts" \
     "$REPO_ROOT/ai/pi/extensions/worktree-guard.ts"
 }
