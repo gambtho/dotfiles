@@ -413,22 +413,40 @@ link_to() {
   say "Linked $1 -> $2"
 }
 
-NODE_LINK_STATE="$SHARE_DIR/node-link-target"
+NODE_LINK_STATE="$SHARE_DIR/node-link-inodes"
 
-node_link_is_owned() {
-  local recorded=""
-  [[ -f "$NODE_LINK_STATE" ]] || return 1
-  IFS= read -r recorded <"$NODE_LINK_STATE" || true
-  [[ "$recorded" == "$1" ]]
+node_link_inode() {
+  LC_ALL=C ls -di "$1" 2>/dev/null | awk '{print $1}'
 }
 
-record_node_link() {
-  mkdir -p "$SHARE_DIR"
-  STAGE=$(mktemp -d "$SHARE_DIR/.staging-XXXXXX")
-  printf '%s\n' "$1" >"$STAGE/node-link-target"
-  publish_staged_file "$STAGE/node-link-target" "$NODE_LINK_STATE"
+node_link_is_owned() {
+  local inode=""
+  [[ -f "$NODE_LINK_STATE" ]] || return 1
+  inode=$(node_link_inode "$1")
+  [[ -n "$inode" ]] && grep -Fqx "$inode" "$NODE_LINK_STATE"
+}
+
+link_node() {
+  local link="$1" target="$2" previous_inode="" next_inode
+  mkdir -p "$BIN_DIR" "$SHARE_DIR"
+  STAGE=$(mktemp -d "$BIN_DIR/.staging-XXXXXX")
+  ln -s -- "$target" "$STAGE/link"
+  next_inode=$(node_link_inode "$STAGE/link")
+  [[ -n "$next_inode" ]] || die "Could not identify the staged Node link."
+  if node_link_is_owned "$link"; then
+    previous_inode=$(node_link_inode "$link")
+  fi
+  {
+    [[ -z "$previous_inode" ]] || printf '%s\n' "$previous_inode"
+    printf '%s\n' "$next_inode"
+  } >"$STAGE/node-link-inodes"
+  # Record both the old and new symlink inodes before publishing the link. If
+  # interrupted, either side of that rename remains recognizable on retry.
+  publish_staged_file "$STAGE/node-link-inodes" "$NODE_LINK_STATE"
+  publish_staged_file "$STAGE/link" "$link"
   rm -rf -- "$STAGE"
   STAGE=""
+  say "Linked $link -> $target"
 }
 
 # Lanes do not see mise's shims, so they miss Node and Go that mise installed.
@@ -448,13 +466,12 @@ converge_node() {
   target=$(readlink "$link" 2>/dev/null) || target=""
   if [[ "$target" == "$root/bin/node" ]]; then
     say "node links to $target."
-  elif [[ -e "$link" || -L "$link" ]] && ! node_link_is_owned "$target"; then
+  elif [[ -e "$link" || -L "$link" ]] && ! node_link_is_owned "$link"; then
     say "$link was not installed by this script; leaving it."
   elif [[ "$MODE" == check ]]; then
     say "[dry-run] Would link $link to $root/bin/node."
   else
-    link_to "$link" "$root/bin/node"
-    record_node_link "$root/bin/node"
+    link_node "$link" "$root/bin/node"
   fi
 }
 

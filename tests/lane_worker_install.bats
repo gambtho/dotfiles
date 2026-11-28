@@ -533,6 +533,17 @@ mise_node_version() {
   [ "$status" -eq 0 ]
   [ "$("$HOME/.local/bin/node")" = "node 24.11.2" ]
   [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_NODE/bin/node" ]
+
+  # Recreating the same-target symlink by hand transfers it out of the
+  # installer's ownership, even though its text target is unchanged.
+  rm "$HOME/.local/bin/node"
+  ln -s "$MISE_NODE/bin/node" "$HOME/.local/bin/node"
+  mise_node_version 24.11.3
+  rm -rf "$MISE_NODE"
+  export MISE_NODE="$MISE_INSTALLS/node/24.11.3"
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_INSTALLS/node/24.11.2/bin/node" ]
 }
 
 @test "node lanes already find or a foreign non-symlink is left alone" {
