@@ -536,6 +536,46 @@ mise_node_version() {
   [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_INSTALLS/node/24.11.1/bin/node" ]
 }
 
+@test "node publication does not overwrite an entry created concurrently" {
+  system_jq
+  stub_mise_node
+  mise_node_version 24.11.1
+  export MISE_NODE="$MISE_INSTALLS/node/24.11.1"
+  export REAL_LN="$(command -v ln)" REAL_MV="$(command -v mv)" RACE_KIND=file
+  stub_command ln '
+    destination=""
+    for argument in "$@"; do destination=$argument; done
+    if [[ "$destination" == "$HOME/.local/bin/node" && ! -e "$destination" && ! -L "$destination" ]]; then
+      if [[ "$RACE_KIND" == symlink ]]; then "$REAL_LN" -s "$TEST_ROOT/foreign-node" "$destination"
+      else printf "foreign node\n" >"$destination"
+      fi
+    fi
+    exec "$REAL_LN" "$@"
+  '
+  stub_command mv '
+    destination=""
+    for argument in "$@"; do destination=$argument; done
+    if [[ "$destination" == "$HOME/.local/bin/node" && ! -e "$destination" && ! -L "$destination" ]]; then
+      if [[ "$RACE_KIND" == symlink ]]; then "$REAL_LN" -s "$TEST_ROOT/foreign-node" "$destination"
+      else printf "foreign node\n" >"$destination"
+      fi
+    fi
+    exec "$REAL_MV" "$@"
+  '
+
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [ ! -L "$HOME/.local/bin/node" ]
+  [ "$(cat "$HOME/.local/bin/node")" = "foreign node" ]
+
+  rm "$HOME/.local/bin/node"
+  printf '#!/bin/sh\necho foreign node\n' >"$TEST_ROOT/foreign-node"
+  export RACE_KIND=symlink
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$TEST_ROOT/foreign-node" ]
+}
+
 @test "node lanes already find or a foreign non-symlink is left alone" {
   system_jq
   printf '#!/bin/sh\necho system node\n' >"$SYSTEM_BIN/node"

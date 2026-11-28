@@ -413,6 +413,19 @@ link_to() {
   say "Linked $1 -> $2"
 }
 
+# Create a symlink without a separate check-and-rename race. `ln` fails when a
+# file or link appears at the destination; it is not ours to replace.
+link_if_absent() {
+  mkdir -p "$BIN_DIR"
+  if ln -s -- "$2" "$1"; then
+    say "Linked $1 -> $2"
+  elif [[ -e "$1" || -L "$1" ]]; then
+    say "$1 appeared before it could be linked; leaving it."
+  else
+    die "Could not link $1 -> $2."
+  fi
+}
+
 # Lanes do not see mise's shims, so they miss Node and Go that mise installed.
 # Prefer an installed mise Node. Like the Python link, leave any existing file
 # or link alone unless it already points at the selected installation.
@@ -435,7 +448,7 @@ converge_node() {
   elif [[ "$MODE" == check ]]; then
     say "[dry-run] Would link $link to $root/bin/node."
   else
-    link_to "$link" "$root/bin/node"
+    link_if_absent "$link" "$root/bin/node"
   fi
 }
 
