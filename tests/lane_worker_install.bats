@@ -567,6 +567,16 @@ mise_node_version() {
   run bash "$INSTALLER" --apply
   [ "$status" -eq 0 ]
   [ "$(readlink "$HOME/.local/bin/node")" = "$FOREIGN_NODE" ]
+
+  # Shape alone cannot prove ownership: a manually linked old mise version is
+  # still foreign and must not be relinked to the currently selected version.
+  rm "$HOME/.local/bin/node"
+  mise_node_version 24.10.0
+  FOREIGN_NODE="$MISE_INSTALLS/node/24.10.0/bin/node"
+  ln -s "$FOREIGN_NODE" "$HOME/.local/bin/node"
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$FOREIGN_NODE" ]
 }
 
 # A fake mise whose `mise where go` names $MISE_GO when that has bin/go, as

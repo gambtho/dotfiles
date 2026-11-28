@@ -413,12 +413,22 @@ link_to() {
   say "Linked $1 -> $2"
 }
 
-is_mise_node_link() {
-  local target="$1" parent="$2" relative version
-  [[ "$target" == "$parent/"* ]] || return 1
-  relative=${target#"$parent/"}
-  version=${relative%%/*}
-  [[ -n "$version" && "${relative#*/}" == bin/node ]]
+NODE_LINK_STATE="$SHARE_DIR/node-link-target"
+
+node_link_is_owned() {
+  local recorded=""
+  [[ -f "$NODE_LINK_STATE" ]] || return 1
+  IFS= read -r recorded <"$NODE_LINK_STATE" || true
+  [[ "$recorded" == "$1" ]]
+}
+
+record_node_link() {
+  mkdir -p "$SHARE_DIR"
+  STAGE=$(mktemp -d "$SHARE_DIR/.staging-XXXXXX")
+  printf '%s\n' "$1" >"$STAGE/node-link-target"
+  publish_staged_file "$STAGE/node-link-target" "$NODE_LINK_STATE"
+  rm -rf -- "$STAGE"
+  STAGE=""
 }
 
 # Lanes do not see mise's shims, so they miss Node and Go that mise installed.
@@ -438,12 +448,13 @@ converge_node() {
   target=$(readlink "$link" 2>/dev/null) || target=""
   if [[ "$target" == "$root/bin/node" ]]; then
     say "node links to $target."
-  elif [[ -e "$link" || -L "$link" ]] && ! is_mise_node_link "$target" "${root%/*}"; then
+  elif [[ -e "$link" || -L "$link" ]] && ! node_link_is_owned "$target"; then
     say "$link was not installed by this script; leaving it."
   elif [[ "$MODE" == check ]]; then
     say "[dry-run] Would link $link to $root/bin/node."
   else
     link_to "$link" "$root/bin/node"
+    record_node_link "$root/bin/node"
   fi
 }
 
