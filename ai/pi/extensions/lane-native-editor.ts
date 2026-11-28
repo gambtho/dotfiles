@@ -1,5 +1,7 @@
 type EditorComponent = unknown;
 
+const RALPH_UI_NAME = "ralph";
+
 const POWERLINE_WIDGETS = [
   "powerline-status",
   "powerline-top",
@@ -14,6 +16,7 @@ type LaneEditorUi = {
   setEditorComponent(component: EditorComponent | undefined): void;
   getEditorText(): string;
   setFooter(component: unknown | undefined): void;
+  setStatus(name: string, component: unknown | undefined): void;
   setWidget(name: string, component: unknown | undefined, options?: unknown): void;
   onTerminalInput(listener: (data: string) => unknown): () => void;
 };
@@ -51,15 +54,23 @@ export default function installLaneNativeEditor(pi: ExtensionApi): void {
 
     const setEditorComponent = ctx.ui.setEditorComponent.bind(ctx.ui);
     const setFooter = ctx.ui.setFooter.bind(ctx.ui);
+    const setStatus = ctx.ui.setStatus.bind(ctx.ui);
     const setWidget = ctx.ui.setWidget.bind(ctx.ui);
 
     // Lane startup needs Pi's complete native input frame. Suppress Powerline
-    // regardless of whether this extension's session_start listener runs before
-    // or after Powerline's listener, without changing ordinary interactive Pi.
+    // and pi-ralph-wiggum's exact registered status/widget name regardless of
+    // extension listener order, without changing ordinary interactive Pi.
     ctx.ui.setEditorComponent = () => setEditorComponent(undefined);
     ctx.ui.setFooter = () => setFooter(undefined);
+    ctx.ui.setStatus = (name, component) => {
+      if (name === RALPH_UI_NAME) {
+        setStatus(name, undefined);
+        return;
+      }
+      setStatus(name, component);
+    };
     ctx.ui.setWidget = (name, component, options) => {
-      if (name.startsWith("powerline-")) {
+      if (name.startsWith("powerline-") || name === RALPH_UI_NAME) {
         setWidget(name, undefined);
         return;
       }
@@ -68,6 +79,8 @@ export default function installLaneNativeEditor(pi: ExtensionApi): void {
 
     setEditorComponent(undefined);
     setFooter(undefined);
+    setStatus(RALPH_UI_NAME, undefined);
+    setWidget(RALPH_UI_NAME, undefined);
     for (const name of POWERLINE_WIDGETS) setWidget(name, undefined);
 
     // Powerline checks the editor text before opening its delayed welcome

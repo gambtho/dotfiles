@@ -162,7 +162,7 @@ pins-update: ## Interactively update managed dependency pins
 validate: ## Validate tracked Pi configuration and repository symlinks
 	bash libexec/validate-ai --verbose
 
-pi-permission-report: ## Show last week's Pi permission prompts grouped by rule
+pi-permission-report: ## Show last week's Pi permission prompt shapes and trim older logs
 	python3 libexec/pi-permission-report
 
 # ── Verification ───────────────────────────────────────────────────────────────

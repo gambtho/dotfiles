@@ -6,6 +6,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
+import stat
+import tempfile
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -47,22 +50,61 @@ def decision_kinds(value: object) -> set[str]:
     return kinds | {"unavailable"}
 
 
-def permission_rules(config: dict[str, object]) -> set[str]:
-    rules: set[str] = set()
+SAFE_LABEL = re.compile(r"^[A-Za-z0-9_.:/-]{1,80}$")
+SAFE_ACTIONS = {"allow", "ask", "deny"}
+
+
+def permission_action(value: object) -> str | None:
+    action = value.get("action") if isinstance(value, dict) else value
+    return action if isinstance(action, str) and action in SAFE_ACTIONS else None
+
+
+def permission_shapes(config: dict[str, object]) -> tuple[set[str], dict[tuple[str, str], str], dict[str, str]]:
+    tools: set[str] = {"bash", "path", "external_directory", "skill"}
+    by_surface: dict[tuple[str, str], str] = {}
+    by_pattern: defaultdict[str, set[str]] = defaultdict(set)
     permission = config.get("permission")
     if not isinstance(permission, dict):
-        return rules
+        return tools, by_surface, {}
 
-    def visit(value: object) -> None:
-        if not isinstance(value, dict):
-            return
-        for key, nested in value.items():
-            if key not in {"action", "reason"}:
-                rules.add(key)
-            visit(nested)
+    for surface, surface_rules in permission.items():
+        if not isinstance(surface, str):
+            continue
+        tools.add(surface)
+        if isinstance(surface_rules, str):
+            scalar_action = permission_action(surface_rules)
+            if scalar_action is not None:
+                by_surface[(surface, "*")] = scalar_action
+                by_pattern["*"].add(scalar_action)
+            continue
+        if not isinstance(surface_rules, dict):
+            continue
+        for pattern, value in surface_rules.items():
+            action = permission_action(value)
+            if isinstance(pattern, str) and action is not None:
+                by_surface[(surface, pattern)] = action
+                by_pattern[pattern].add(action)
 
-    visit(permission)
-    return rules
+    unique = {pattern: next(iter(actions)) for pattern, actions in by_pattern.items() if len(actions) == 1}
+    return tools, by_surface, unique
+
+
+def safe_shape(
+    prompt: dict[str, object],
+    tools: set[str],
+    by_surface: dict[tuple[str, str], str],
+    by_pattern: dict[str, str],
+) -> tuple[str, str, str]:
+    raw_tool = prompt.get("surface")
+    tool = raw_tool if isinstance(raw_tool, str) and raw_tool in tools and SAFE_LABEL.fullmatch(raw_tool) else "<tool unavailable>"
+    raw_pattern = prompt.get("matchedPattern")
+    if not isinstance(raw_pattern, str):
+        return tool, "<rule unavailable>", "<pattern redacted>"
+    pattern = raw_pattern
+    rule = by_surface.get((str(raw_tool), pattern)) or by_pattern.get(pattern)
+    if rule is None:
+        return tool, "<rule unavailable>", "<pattern redacted>"
+    return tool, rule, pattern
 
 
 def summarize(
@@ -70,8 +112,10 @@ def summarize(
     *,
     days: int,
     now: datetime,
-    allowed_rules: set[str],
-) -> tuple[Counter[str], dict[str, Counter[str]], int, int]:
+    tools: set[str],
+    by_surface: dict[tuple[str, str], str],
+    by_pattern: dict[str, str],
+) -> tuple[Counter[tuple[str, str, str]], dict[tuple[str, str, str], Counter[str]], int, int]:
     cutoff = now - timedelta(days=days)
     prompts: dict[str, dict[str, object]] = {}
     outcomes: defaultdict[str, set[str]] = defaultdict(set)
@@ -107,8 +151,8 @@ def summarize(
                     kinds.add(str(record.get("resolution") or event))
                 outcomes[request_id].update(kinds)
 
-    counts: Counter[str] = Counter()
-    resolutions: dict[str, Counter[str]] = {}
+    counts: Counter[tuple[str, str, str]] = Counter()
+    resolutions: dict[tuple[str, str, str], Counter[str]] = {}
     for prompt in prompts.values():
         request_outcomes = outcomes.get(str(prompt.get("requestId")), set())
         # "waiting" is written before the authorizer chain. Automatic chain
@@ -123,11 +167,70 @@ def summarize(
             and "user" not in request_outcomes
         ):
             continue
-        raw_rule = prompt.get("matchedPattern")
-        key = raw_rule if isinstance(raw_rule, str) and raw_rule in allowed_rules else "<rule unavailable>"
+        key = safe_shape(prompt, tools, by_surface, by_pattern)
         counts[key] += 1
         resolutions.setdefault(key, Counter()).update(request_outcomes)
     return counts, resolutions, sum(counts.values()), malformed
+
+
+def prune_review_log(path: Path, *, cutoff: datetime) -> tuple[int, str | None]:
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError:
+        return 0, None
+    if not stat.S_ISREG(metadata.st_mode) or stat.S_ISLNK(metadata.st_mode):
+        return 0, "refused to prune a non-regular or symbolic-link review log"
+
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as source:
+            retained: list[str] = []
+            pruned = 0
+            for line in source:
+                try:
+                    record = json.loads(line)
+                    timestamp = (
+                        parse_timestamp(record.get("timestamp"))
+                        if isinstance(record, dict) and "\ufffd" not in line
+                        else None
+                    )
+                except (json.JSONDecodeError, UnicodeError, RecursionError):
+                    timestamp = None
+                if timestamp is not None and timestamp >= cutoff:
+                    retained.append(line if line.endswith("\n") else line + "\n")
+                else:
+                    pruned += 1
+        current = path.lstat()
+        if current.st_ino != metadata.st_ino or current.st_size != metadata.st_size or current.st_mtime_ns != metadata.st_mtime_ns:
+            return 0, "review log changed during retention pruning; nothing was replaced"
+        if pruned == 0:
+            os.chmod(path, 0o600)
+            return 0, None
+
+        fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as target:
+                target.writelines(retained)
+                target.flush()
+                os.fsync(target.fileno())
+            latest = path.lstat()
+            if (
+                latest.st_ino != metadata.st_ino
+                or latest.st_size != metadata.st_size
+                or latest.st_mtime_ns != metadata.st_mtime_ns
+            ):
+                os.unlink(temporary)
+                return 0, "review log changed during retention pruning; nothing was replaced"
+            os.replace(temporary, path)
+        except BaseException:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
+            raise
+        return pruned, None
+    except OSError as error:
+        return 0, f"review-log retention pruning failed: {error}"
 
 
 def main() -> int:
@@ -164,16 +267,21 @@ def main() -> int:
         return 0
 
     try:
+        tools, by_surface, by_pattern = permission_shapes(config)
         counts, resolutions, prompt_count, malformed = summarize(
             args.log,
             days=args.days,
             now=now,
-            allowed_rules=permission_rules(config),
+            tools=tools,
+            by_surface=by_surface,
+            by_pattern=by_pattern,
         )
     except FileNotFoundError:
         print("Pi permission prompts: log unavailable.")
         print("No prompt count can be claimed. Enable /permission-system review logging on this host.")
         return 0
+
+    pruned, pruning_error = prune_review_log(args.log, cutoff=now - timedelta(days=args.days))
 
     if malformed:
         print(f"Pi permission prompt count is provisional: {prompt_count} valid prompts in the last {args.days} days; log rows were discarded.")
@@ -182,13 +290,19 @@ def main() -> int:
     if not counts and not malformed:
         print("No permission prompts recorded.")
     else:
-        for rule, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
-            outcomes = resolutions.get(rule, Counter())
+        for shape, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
+            outcomes = resolutions.get(shape, Counter())
             outcome_text = ", ".join(f"{name}={total}" for name, total in sorted(outcomes.items())) or "unanswered=unknown"
-            print(f"- {count:>4}  {rule}  [{outcome_text}]")
+            tool, rule, pattern = shape
+            displayed_rule = f"current:{rule}" if rule in SAFE_ACTIONS else rule
+            print(f"- {count:>4}  tool={tool} rule={displayed_rule} pattern={pattern}  [{outcome_text}]")
     if malformed:
         print(f"Ignored malformed log lines: {malformed}")
-    print("Payload values and command text are intentionally omitted; logs may still contain sensitive data.")
+    if pruned:
+        print(f"Pruned {pruned} expired or malformed review-log rows.")
+    if pruning_error:
+        print(f"Retention pruning warning: {pruning_error}.")
+    print("Only configured tool/rule/pattern shapes are shown; command and payload values are omitted. Logs may still contain sensitive data.")
     return 0
 
 
