@@ -69,7 +69,7 @@ class PermissionReportTest(unittest.TestCase):
             output = self.run_report(log)
 
         self.assertIn("Pi permission prompts: 1 in the last 7 days", output)
-        self.assertIn("tool=bash rule=ask pattern=git push*", output)
+        self.assertIn("tool=bash rule=current:ask pattern=git push*", output)
         self.assertNotIn("authorizer=1", output)
         self.assertNotIn("token-value", output)
         self.assertNotIn("origin lane/task", output)
@@ -101,7 +101,7 @@ class PermissionReportTest(unittest.TestCase):
 
             output = self.run_report(log)
 
-        self.assertIn("tool=mcp rule=ask pattern=*", output)
+        self.assertIn("tool=mcp rule=current:ask pattern=*", output)
         self.assertNotIn("<rule unavailable>", output)
 
     def test_reports_supported_scalar_permission_shorthand(self):
@@ -130,7 +130,7 @@ class PermissionReportTest(unittest.TestCase):
 
             output = self.run_report(log)
 
-        self.assertIn("tool=mcp rule=ask pattern=*", output)
+        self.assertIn("tool=mcp rule=current:ask pattern=*", output)
         self.assertNotIn("<rule unavailable>", output)
 
     def test_pattern_named_action_does_not_replace_the_surface_map(self):
@@ -159,8 +159,8 @@ class PermissionReportTest(unittest.TestCase):
 
             output = self.run_report(log)
 
-        self.assertIn("tool=mcp rule=ask pattern=*", output)
-        self.assertNotIn("rule=deny", output)
+        self.assertIn("tool=mcp rule=current:ask pattern=*", output)
+        self.assertNotIn("rule=current:deny", output)
 
     def test_hardens_recent_owner_log_even_without_expired_rows(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -186,6 +186,28 @@ class PermissionReportTest(unittest.TestCase):
             mode = stat.S_IMODE(log.stat().st_mode)
 
         self.assertEqual(mode, 0o600)
+
+    def test_retention_keeps_rows_newer_than_report_now(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            log = pathlib.Path(temporary) / "review.jsonl"
+            recent = {
+                "timestamp": "2026-11-28T10:00:00Z",
+                "event": "permission_request.waiting",
+                "requestId": "recent",
+                "surface": "bash",
+                "matchedPattern": "git push*",
+            }
+            future = {**recent, "timestamp": "2026-11-29T10:00:00Z", "requestId": "future"}
+            expired = {**recent, "timestamp": "2026-11-20T10:00:00Z", "requestId": "expired"}
+            log.write_text("\n".join(json.dumps(row) for row in [recent, future, expired]) + "\n")
+            (log.parent / "config.json").write_text(
+                json.dumps({"permissionReviewLog": True, "permission": {"bash": {"git push*": "ask"}}})
+            )
+
+            self.run_report(log)
+            retained = [json.loads(row) for row in log.read_text().splitlines()]
+
+        self.assertEqual(retained, [recent, future])
 
     def test_prunes_expired_and_unparseable_rows_but_keeps_recent_shapes(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -315,7 +337,7 @@ class PermissionReportTest(unittest.TestCase):
             output = self.run_report(log)
 
         self.assertIn("Pi permission prompts: 1 in the last 7 days", output)
-        self.assertIn("tool=bash rule=ask pattern=git push*", output)
+        self.assertIn("tool=bash rule=current:ask pattern=git push*", output)
         self.assertIn("forwarded=1", output)
         self.assertIn("user=1", output)
 

@@ -473,13 +473,13 @@ make pi-permission-report
 
 The installed package has no time-based retention setting, so the report enforces a seven-day window. It atomically replaces the log with recent rows, removes expired or malformed rows, and restores mode `0600`. The report detects many concurrent changes, leaves the file unchanged, and prints a retention warning when that happens; rerun after Pi becomes idle. There is no shared writer lock: a process can still append between the final check and atomic replacement. Run this report with Pi stopped when retention matters; do not interpret a warning-free result from an active session as a concurrency guarantee. A run with a warning still shows recent shape counts, but retention is incomplete.
 
-Each output row groups matching permission prompts by the tool surface, policy decision, and configured wildcard rule. For example:
+Each output row groups matching permission prompts by the tool surface, current configured action, and configured wildcard rule. For example:
 
 ```text
--    2  tool=bash rule=ask pattern=git push*  [user=2]
+-    2  tool=bash rule=current:ask pattern=git push*  [user=2]
 ```
 
-Here the leading `2` is the number of matching prompts, `bash` is the tool surface, `ask` is the policy decision that opened or forwarded the prompt, `git push*` is the configured wildcard, and `user=2` is the recorded terminal outcome. This is a command shape, not a command. The report never prints command, path, target, tool-input, session, or forwarding payload values. Unrecognized rules and patterns are shown as unavailable or redacted. A missing log or disabled logging is reported as unknown—not as zero prompts. Treat these files as sensitive: structured redaction is not secret detection, so keep the underlying log local and never copy or publish it.
+Here the leading `2` is the number of matching prompts, `bash` is the tool surface, `current:ask` is the action in the current configuration (not a historical claim), `git push*` is the configured wildcard, and `user=2` is the recorded final outcome. This is a command shape, not a command. The report never prints command, path, target, tool-input, session, or forwarding payload values. Unrecognized rules and patterns are shown as unavailable or redacted. A missing log or disabled logging is reported as unknown—not as zero prompts. Treat these files as sensitive: structured redaction is not secret detection, so keep the underlying log local and never copy or publish it.
 
 ### Live permission-policy smoke checklist
 

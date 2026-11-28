@@ -173,7 +173,7 @@ def summarize(
     return counts, resolutions, sum(counts.values()), malformed
 
 
-def prune_review_log(path: Path, *, cutoff: datetime, now: datetime) -> tuple[int, str | None]:
+def prune_review_log(path: Path, *, cutoff: datetime) -> tuple[int, str | None]:
     try:
         metadata = path.lstat()
     except FileNotFoundError:
@@ -195,7 +195,7 @@ def prune_review_log(path: Path, *, cutoff: datetime, now: datetime) -> tuple[in
                     )
                 except (json.JSONDecodeError, UnicodeError, RecursionError):
                     timestamp = None
-                if timestamp is not None and cutoff <= timestamp <= now:
+                if timestamp is not None and timestamp >= cutoff:
                     retained.append(line if line.endswith("\n") else line + "\n")
                 else:
                     pruned += 1
@@ -281,7 +281,7 @@ def main() -> int:
         print("No prompt count can be claimed. Enable /permission-system review logging on this host.")
         return 0
 
-    pruned, pruning_error = prune_review_log(args.log, cutoff=now - timedelta(days=args.days), now=now)
+    pruned, pruning_error = prune_review_log(args.log, cutoff=now - timedelta(days=args.days))
 
     if malformed:
         print(f"Pi permission prompt count is provisional: {prompt_count} valid prompts in the last {args.days} days; log rows were discarded.")
@@ -294,7 +294,8 @@ def main() -> int:
             outcomes = resolutions.get(shape, Counter())
             outcome_text = ", ".join(f"{name}={total}" for name, total in sorted(outcomes.items())) or "unanswered=unknown"
             tool, rule, pattern = shape
-            print(f"- {count:>4}  tool={tool} rule={rule} pattern={pattern}  [{outcome_text}]")
+            displayed_rule = f"current:{rule}" if rule in SAFE_ACTIONS else rule
+            print(f"- {count:>4}  tool={tool} rule={displayed_rule} pattern={pattern}  [{outcome_text}]")
     if malformed:
         print(f"Ignored malformed log lines: {malformed}")
     if pruned:
