@@ -413,6 +413,14 @@ link_to() {
   say "Linked $1 -> $2"
 }
 
+is_mise_node_link() {
+  local target="$1" parent="$2" relative version
+  [[ "$target" == "$parent/"* ]] || return 1
+  relative=${target#"$parent/"}
+  version=${relative%%/*}
+  [[ -n "$version" && "${relative#*/}" == bin/node ]]
+}
+
 # Lanes do not see mise's shims, so they miss Node and Go that mise installed.
 # Prefer an installed mise Node. When mise has none, leave any Node lanes already
 # find alone, as with a foreign file or link. Another mise Node version is ours to move.
@@ -430,7 +438,7 @@ converge_node() {
   target=$(readlink "$link" 2>/dev/null) || target=""
   if [[ "$target" == "$root/bin/node" ]]; then
     say "node links to $target."
-  elif [[ -e "$link" || -L "$link" ]] && [[ "$target" != "${root%/*}/"*"/bin/node" ]]; then
+  elif [[ -e "$link" || -L "$link" ]] && ! is_mise_node_link "$target" "${root%/*}"; then
     say "$link was not installed by this script; leaving it."
   elif [[ "$MODE" == check ]]; then
     say "[dry-run] Would link $link to $root/bin/node."

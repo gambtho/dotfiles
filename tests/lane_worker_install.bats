@@ -555,6 +555,18 @@ mise_node_version() {
   run bash "$INSTALLER" --apply
   [ "$status" -eq 0 ]
   [ "$("$HOME/.local/bin/node")" = "own node" ]
+
+  # A foreign link nested below the mise Node directory is not ours to move;
+  # Bash's `*` spans slashes, so this also proves the ownership match is exact.
+  rm "$HOME/.local/bin/node"
+  FOREIGN_NODE="$MISE_INSTALLS/node/scratch/custom/bin/node"
+  mkdir -p "$(dirname "$FOREIGN_NODE")"
+  printf '#!/bin/sh\necho foreign node\n' >"$FOREIGN_NODE"
+  chmod +x "$FOREIGN_NODE"
+  ln -s "$FOREIGN_NODE" "$HOME/.local/bin/node"
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$FOREIGN_NODE" ]
 }
 
 # A fake mise whose `mise where go` names $MISE_GO when that has bin/go, as
