@@ -381,7 +381,9 @@ converge_az_macos() {
 # the python3 lanes find, like python-is-python3 but without sudo.
 converge_python() {
   local link="$BIN_DIR/python" found python3_path
-  python3_path=$(PATH="${LANE_PATH#"$BIN_DIR:"}" command -v python3 2>/dev/null) || python3_path=""
+  # Resolve in a fresh shell: an earlier installer-side python3 call can leave
+  # a command hash that ignores the restricted lane PATH on macOS.
+  python3_path=$(env PATH="${LANE_PATH#"$BIN_DIR:"}" /bin/sh -c 'command -v python3' 2>/dev/null) || python3_path=""
   if [[ -L "$link" && -n "$python3_path" && "$(readlink "$link")" == "$python3_path" ]]; then
     say "python links to $python3_path."
   elif [[ -e "$link" || -L "$link" ]]; then

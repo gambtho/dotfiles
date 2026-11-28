@@ -1,4 +1,4 @@
-.PHONY: install bootstrap update relink ai ai-check skills-update skills-pin lane-worker lane-worker-check cluster-tools cluster-tools-check codex-sandbox codex-sandbox-check coordinator-lanes ai-heeler ai-heeler-check ai-heeler-setup automations automations-check automation-run pins pins-check pins-update pi-permission-report check syntax lint test python-test pi-runtime-test pi-security-gate validate
+.PHONY: install bootstrap update relink ai ai-check skills-update skills-pin lane-worker lane-worker-check cluster-tools cluster-tools-check codex-sandbox codex-sandbox-check coordinator-lanes ai-heeler ai-heeler-check ai-heeler-setup automations automations-check automation-run pins pins-check pins-update pi-permission-report macos-defaults check syntax lint test python-test pi-runtime-test pi-security-gate validate
 
 # ── Main targets ──────────────────────────────────────────────────────────────
 
@@ -13,6 +13,9 @@ update: ## Update packages/runtimes; restore Neovim plugins to the tracked lockf
 
 relink: ## Remove dead symlinks and re-create from current layout
 	bash libexec/relink
+
+macos-defaults: ## Apply reviewed macOS desktop defaults explicitly
+	bash platforms/macos/set-defaults.sh
 
 # ── Opt-in host cache maintenance ─────────────────────────────────────────────
 

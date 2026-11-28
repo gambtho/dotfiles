@@ -12,11 +12,16 @@ source "$DOTFILES_ROOT/libexec/lib/tool-path.sh"
 # ── Phase 1: OS packages ──────────────────────────────────────────────────────
 
 update_homebrew() {
-  log_info "Updating Homebrew packages..."
+  local brewfile="$DOTFILES_ROOT/platforms/macos/brewfile"
+  if [[ "${PROFILE:-personal}" == worker ]]; then
+    brewfile="$DOTFILES_ROOT/platforms/macos/brewfile.worker"
+  fi
+
+  log_info "Updating Homebrew packages for profile: ${PROFILE:-personal}..."
   brew update &&
     brew upgrade &&
     brew cleanup &&
-    brew bundle --file="$DOTFILES_ROOT/platforms/macos/brewfile" || return
+    brew bundle --file="$brewfile" || return
   # The snapshot only records what is installed, so failing to write it warns
   # instead of failing the phase. Homebrew dumps every package type by default.
   brew bundle dump --force --file="$DOTFILES_ROOT/tmp/brewfile" ||
@@ -275,10 +280,13 @@ setup_agent_knowledge() {
 # stays optional, and the Claude installer skips machines without Claude Code.
 setup_ai() {
   local pi_requirement=optional
+  local profile="${PROFILE:-personal}"
   ! pi_was_set_up || pi_requirement=required
   run_phase "$pi_requirement" ai-pi bash "$DOTFILES_ROOT/ai/pi/install.sh"
   run_phase required ai-claude bash "$DOTFILES_ROOT/ai/claude/install.sh"
-  run_phase optional ai-copilot bash "$DOTFILES_ROOT/ai/copilot/install.sh"
+  if [[ "$profile" != worker ]]; then
+    run_phase optional ai-copilot bash "$DOTFILES_ROOT/ai/copilot/install.sh"
+  fi
 }
 
 # ── Last: lanes worker next step ─────────────────────────────────────────────
@@ -346,8 +354,10 @@ main() {
   run_phase required shell setup_shell
   run_phase required git setup_git
   run_phase required runtimes install_languages
-  run_phase optional neovim setup_neovim
-  if [[ "$PROFILE" != "server" ]]; then
+  if [[ "$PROFILE" != worker ]]; then
+    run_phase optional neovim setup_neovim
+  fi
+  if [[ "$PROFILE" != "server" && "$PROFILE" != worker ]]; then
     run_phase optional fonts setup_fonts
     # Same server exclusion as fonts: a headless box has no Windows Terminal to
     # theme, and on WSL the two together are what make the terminal match.
