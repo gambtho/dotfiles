@@ -35,10 +35,14 @@ setup_dotfiles_test() {
   # nothing installed beside them.
   export SANDBOX_TOOL_BIN="$TEST_ROOT/tool-bin"
   mkdir -p "$SANDBOX_TOOL_BIN"
+  export SANDBOX_TOOL_NAMES=""
   local tool tool_path
   for tool in yq node jq rg sha256sum shasum; do
     tool_path="$(resolve_host_tool "$tool")" || continue
-    ln -sf "$tool_path" "$SANDBOX_TOOL_BIN/$tool"
+    if [[ "$tool_path" != "$SANDBOX_TOOL_BIN/$tool" ]]; then
+      ln -sf "$tool_path" "$SANDBOX_TOOL_BIN/$tool"
+    fi
+    SANDBOX_TOOL_NAMES="$SANDBOX_TOOL_NAMES $tool"
   done
   if ! resolve_host_tool sha256sum >/dev/null 2>&1 && resolve_host_tool shasum >/dev/null 2>&1; then
     cat >"$SANDBOX_TOOL_BIN/sha256sum" <<'SCRIPT'
@@ -46,7 +50,9 @@ setup_dotfiles_test() {
 exec shasum -a 256 "$@"
 SCRIPT
     chmod +x "$SANDBOX_TOOL_BIN/sha256sum"
+    SANDBOX_TOOL_NAMES="$SANDBOX_TOOL_NAMES sha256sum"
   fi
+  SANDBOX_TOOL_NAMES="${SANDBOX_TOOL_NAMES# }"
 
   export HOME="$TEST_ROOT/home"
   export XDG_CONFIG_HOME="$HOME/.config"

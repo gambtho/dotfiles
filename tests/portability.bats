@@ -95,9 +95,9 @@ setup() {
 @test "the sandbox exposes only the named tools, not their neighbours" {
   # The symlink farm exposes explicit test dependencies without leaking every
   # executable installed beside them in a user-level bin directory.
-  run find "$SANDBOX_TOOL_BIN" -mindepth 1 -maxdepth 1 -printf '%f\n'
+  run find "$SANDBOX_TOOL_BIN" -mindepth 1 -maxdepth 1 \( -type f -o -type l \) -exec basename {} \;
   [ "$status" -eq 0 ]
-  run bash -c 'comm -23 <(printf "%s\n" "$@" | sort) <(printf "%s\n" jq node yq | sort)' _ "${lines[@]}"
+  run bash -c 'comm -23 <(printf "%s\n" "$@" | sort) <(printf "%s\n" $SANDBOX_TOOL_NAMES | sort)' _ "${lines[@]}"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
