@@ -10,7 +10,8 @@
 #   az          the Azure CLI: on Linux `uv tool install azure-cli==<pin>` (uv
 #               pinned, unpacked privately), on macOS Homebrew; sign-in stays manual
 # and links ~/.local/bin/python to the system python3 when lanes find no python,
-# and ~/.local/bin/go and gofmt to mise's Go when mise has one installed.
+# ~/.local/bin/node to mise's Node when mise has one installed, and
+# ~/.local/bin/go and gofmt to mise's Go when mise has one installed.
 #
 # Each tool unpacks into its own versioned folder under
 # ~/.local/share/lane-worker, and ~/.local/bin/<tool> (where claude already
@@ -412,8 +413,33 @@ link_to() {
   say "Linked $1 -> $2"
 }
 
-# Lanes do not see mise's shims, so they miss a Go that mise installed. Link
-# go and gofmt to mise's Go when it has one (the README names a pinned
+# Lanes do not see mise's shims, so they miss Node and Go that mise installed.
+# Prefer an installed mise Node. When mise has none, leave any Node lanes already
+# find alone, as with a foreign file or link. Another mise Node version is ours to move.
+converge_node() {
+  local root link="$BIN_DIR/node" target found
+  if ! command -v mise >/dev/null 2>&1 ||
+    ! root=$(cd "$HOME" && mise where node 2>/dev/null </dev/null) || [[ ! -x "$root/bin/node" ]]; then
+    if found=$(PATH="$LANE_PATH" /bin/sh -c 'command -v node' 2>/dev/null); then
+      say "node is already at $found; leaving it."
+    else
+      say "mise has no Node installed, so no node link. Run mise install node first."
+    fi
+    return 0
+  fi
+  target=$(readlink "$link" 2>/dev/null) || target=""
+  if [[ "$target" == "$root/bin/node" ]]; then
+    say "node links to $target."
+  elif [[ -e "$link" || -L "$link" ]] && [[ "$target" != "${root%/*}/"*"/bin/node" ]]; then
+    say "$link was not installed by this script; leaving it."
+  elif [[ "$MODE" == check ]]; then
+    say "[dry-run] Would link $link to $root/bin/node."
+  else
+    link_to "$link" "$root/bin/node"
+  fi
+}
+
+# Link go and gofmt to mise's Go when it has one (the README names a pinned
 # alternative). A link into another mise Go version is ours to move.
 converge_go() {
   local root name link target found
@@ -482,6 +508,7 @@ else
   converge_az_linux
 fi
 converge_python
+converge_node
 converge_go
 note_codex_sandbox
 

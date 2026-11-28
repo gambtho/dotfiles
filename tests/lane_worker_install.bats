@@ -284,7 +284,8 @@ plugin install gambtho-skills@gambtho-skills --scope user" ]
   [ -z "$(grep '^<' <<<"$output")" ]
   [ -z "$(grep '^>' <<<"$output" | grep -v -e '^> ./.local/bin/codex -> ' -e '^> ./.local/bin/coderabbit -> ' \
     -e '^> ./.local/bin/jq -> ' -e '^> ./.local/bin/git-lfs -> ' -e '^> ./.local/bin/python -> ' \
-    -e '^> ./.local/bin/kubectl -> ' -e '^> ./.local/bin/az -> ' -e '^> ./.local/share/uv[/ ]' \
+    -e '^> ./.local/bin/node -> ' -e '^> ./.local/bin/kubectl -> ' -e '^> ./.local/bin/az -> ' \
+    -e '^> ./.local/share/uv[/ ]' \
     -e '^> ./.local/share/lane-worker[/ ]' -e '^> ./.claude/ ' -e '^> ./.claude/settings.json ')" ]
 }
 
@@ -483,6 +484,79 @@ plugin install gambtho-skills@gambtho-skills --scope user" ]
   [ "$("$HOME/.local/bin/python")" = own ]
 }
 
+# A fake mise whose `mise where node` names $MISE_NODE when that has bin/node,
+# as the real one does for an installed Node and fails for a missing one.
+stub_mise_node() {
+  MISE_INSTALLS="$HOME/.local/share/mise/installs"
+  stub_command mise '
+    [[ "$*" == "where node" && "$PWD" == "$HOME" && -x "$MISE_NODE/bin/node" ]] || { echo "node not installed" >&2; exit 1; }
+    echo "$MISE_NODE"
+  '
+}
+
+mise_node_version() {
+  mkdir -p "$MISE_INSTALLS/node/$1/bin"
+  printf '#!/bin/sh\necho node %s\n' "$1" >"$MISE_INSTALLS/node/$1/bin/node"
+  chmod +x "$MISE_INSTALLS/node/$1/bin/node"
+}
+
+@test "node links to mise's Node, resolves on the lane PATH, and follows a new version" {
+  system_jq
+  stub_mise_node
+  export MISE_NODE="$MISE_INSTALLS/node/24.11.1"
+
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"mise has no Node installed, so no node link. Run mise install node first."* ]]
+  [ ! -e "$HOME/.local/bin/node" ]
+
+  # A clean-PATH system Node must not beat an installed mise Node.
+  printf '#!/bin/sh\necho system node\n' >"$SYSTEM_BIN/node"
+  chmod +x "$SYSTEM_BIN/node"
+  mise_node_version 24.11.1
+  run bash "$INSTALLER" --check
+  [[ "$output" == *"[dry-run] Would link $HOME/.local/bin/node to $MISE_NODE/bin/node."* ]]
+  [ ! -e "$HOME/.local/bin/node" ]
+
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_NODE/bin/node" ]
+  [ "$(/bin/sh -c 'PATH="$HOME/.local/bin:$LANE_WORKER_SYSTEM_PATH"; command -v node')" = "$HOME/.local/bin/node" ]
+  [ "$("$HOME/.local/bin/node")" = "node 24.11.1" ]
+  run bash "$INSTALLER" --apply
+  [[ "$output" == *"node links to $MISE_NODE/bin/node."* ]]
+
+  mise_node_version 24.11.2
+  rm -rf "$MISE_NODE"
+  export MISE_NODE="$MISE_INSTALLS/node/24.11.2"
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [ "$("$HOME/.local/bin/node")" = "node 24.11.2" ]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_NODE/bin/node" ]
+}
+
+@test "node lanes already find or a foreign non-symlink is left alone" {
+  system_jq
+  printf '#!/bin/sh\necho system node\n' >"$SYSTEM_BIN/node"
+  chmod +x "$SYSTEM_BIN/node"
+
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"node is already at $SYSTEM_BIN/node; leaving it."* ]]
+  [ ! -e "$HOME/.local/bin/node" ]
+
+  rm "$SYSTEM_BIN/node"
+  mkdir -p "$HOME/.local/bin"
+  printf '#!/bin/sh\necho own node\n' >"$HOME/.local/bin/node"
+  chmod +x "$HOME/.local/bin/node"
+  stub_mise_node
+  mise_node_version 24.11.1
+  export MISE_NODE="$MISE_INSTALLS/node/24.11.1"
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [ "$("$HOME/.local/bin/node")" = "own node" ]
+}
+
 # A fake mise whose `mise where go` names $MISE_GO when that has bin/go, as
 # the real one does for an installed Go and fails for a missing one.
 stub_mise_go() {
@@ -630,6 +704,20 @@ stub_darwin() {
   [ "$("$HOME/.local/bin/git-lfs")" = "git-lfs darwin amd64" ]
   [ "$("$HOME/.local/bin/kubectl")" = "kubectl darwin amd64" ]
   grep -qx 'https://example.test/jq/jq-macos-amd64' "$PAYLOADS/downloads"
+}
+
+@test "macOS links mise-managed Node for lanes" {
+  stub_darwin
+  system_jq
+  stub_mise_node
+  mise_node_version 24.11.1
+  export MISE_NODE="$MISE_INSTALLS/node/24.11.1"
+
+  run bash "$INSTALLER" --apply
+
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_NODE/bin/node" ]
+  [ "$(/bin/sh -c 'PATH="$HOME/.local/bin:$LANE_WORKER_SYSTEM_PATH"; command -v node')" = "$HOME/.local/bin/node" ]
 }
 
 @test "macOS links python to the system python3 like Linux" {
