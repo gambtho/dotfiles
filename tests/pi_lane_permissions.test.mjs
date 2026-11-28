@@ -19,7 +19,10 @@ test("lane authorizer resolves the installed permission service", () => {
 });
 
 function git(cwd, ...args) {
-  return execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
+  );
+  return execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", env }).trim();
 }
 
 function setupLinkedWorktree(t) {
@@ -37,7 +40,7 @@ function setupLinkedWorktree(t) {
   git(primary, "push", "origin", "main");
   git(primary, "remote", "set-head", "origin", "main");
   git(primary, "worktree", "add", "-b", "lane/task", worktree, "main");
-  t.after(() => execFileSync("git", ["-C", primary, "worktree", "remove", "--force", worktree]));
+  t.after(() => git(primary, "worktree", "remove", "--force", worktree));
   return { root, primary, worktree };
 }
 
@@ -97,9 +100,12 @@ test("lane authorizer allows bare rm only for existing files canonically inside 
   const outside = join(root, "outside.txt");
   writeFileSync(inside, "inside\n");
   writeFileSync(outside, "outside\n");
+  writeFileSync(join(worktree, "outside.txt"), "decoy\n");
   mkdirSync(join(worktree, "directory"));
+  mkdirSync(join(root, "subdirectory"));
   symlinkSync(outside, join(worktree, "outside-link"));
   symlinkSync(root, join(worktree, "outside-dir"));
+  symlinkSync(join(root, "subdirectory"), join(worktree, "outside-subdirectory"));
 
   assert.deepEqual(authorizeLaneBashCommand("rm inside.txt", worktree), { kind: "allow" });
   assert.deepEqual(authorizeLaneBashCommand("git rm tracked.txt", worktree), { kind: "allow" });
@@ -109,6 +115,7 @@ test("lane authorizer allows bare rm only for existing files canonically inside 
   assert.deepEqual(authorizeLaneBashCommand(`rm ${outside}`, primary), { kind: "defer" });
   assert.deepEqual(authorizeLaneBashCommand("rm outside-link", worktree), { kind: "defer" });
   assert.deepEqual(authorizeLaneBashCommand("rm outside-dir/outside.txt", worktree), { kind: "defer" });
+  assert.deepEqual(authorizeLaneBashCommand("rm outside-subdirectory/../outside.txt", worktree), { kind: "defer" });
   assert.deepEqual(authorizeLaneBashCommand("rm directory", worktree), { kind: "defer" });
   assert.deepEqual(authorizeLaneBashCommand("rm -rf directory", worktree), { kind: "allow" });
   assert.deepEqual(authorizeLaneBashCommand("rm -rf outside-dir", worktree), { kind: "defer" });

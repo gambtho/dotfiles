@@ -131,6 +131,7 @@ function authorizeRemove(words: string[], cwd: string): AuthorizerVerdict {
   if (operands.length === 0) return { kind: "defer" };
 
   for (const operand of operands) {
+    if (operand.split(/[\\/]/).includes("..")) return { kind: "defer" };
     try {
       const target = resolve(cwd, operand);
       const stat = lstatSync(target);

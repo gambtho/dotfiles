@@ -73,6 +73,20 @@ class PermissionReportTest(unittest.TestCase):
         self.assertNotIn("origin lane/task", output)
         self.assertNotIn("old-rule", output)
 
+    def test_decoder_recursion_counts_as_malformed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            log = pathlib.Path(temporary) / "review.jsonl"
+            nested = "[" * 1200 + "]" * 1200 + "\n"
+            log.write_text(nested)
+            (log.parent / "config.json").write_text(
+                json.dumps({"permissionReviewLog": True, "permission": {"bash": {}}})
+            )
+
+            output = self.run_report(log)
+
+        self.assertIn("prompt count is incomplete", output)
+        self.assertIn("Ignored malformed log lines: 1", output)
+
     def test_unrecognized_rule_values_are_not_printed(self):
         with tempfile.TemporaryDirectory() as temporary:
             log = pathlib.Path(temporary) / "review.jsonl"
@@ -201,7 +215,7 @@ class PermissionReportTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             log = pathlib.Path(temporary) / "review.jsonl"
             decision: object = {"kind": "user"}
-            for _ in range(1200):
+            for _ in range(80):
                 decision = {"kind": "forwarded", "decision": decision}
             rows = [
                 {
@@ -301,8 +315,9 @@ class PermissionReportTest(unittest.TestCase):
             )
             output = self.run_report(log)
 
+        self.assertIn("prompt count is incomplete", output)
         self.assertIn("Ignored malformed log lines: 3", output)
-        self.assertIn("No permission prompts recorded", output)
+        self.assertNotIn("No permission prompts recorded", output)
 
 
 if __name__ == "__main__":

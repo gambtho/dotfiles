@@ -85,7 +85,7 @@ def summarize(
         for line in lines:
             try:
                 record = json.loads(line)
-            except (json.JSONDecodeError, UnicodeError):
+            except (json.JSONDecodeError, UnicodeError, RecursionError):
                 malformed += 1
                 continue
             if not isinstance(record, dict) or "\ufffd" in line:
@@ -175,8 +175,11 @@ def main() -> int:
         print("No prompt count can be claimed. Enable /permission-system review logging on this host.")
         return 0
 
-    print(f"Pi permission prompts: {prompt_count} in the last {args.days} days")
-    if not counts:
+    if malformed:
+        print(f"Pi permission prompt count is incomplete: at least {prompt_count} in the last {args.days} days.")
+    else:
+        print(f"Pi permission prompts: {prompt_count} in the last {args.days} days")
+    if not counts and not malformed:
         print("No permission prompts recorded.")
     else:
         for rule, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
