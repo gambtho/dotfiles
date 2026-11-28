@@ -284,7 +284,8 @@ plugin install gambtho-skills@gambtho-skills --scope user" ]
   [ -z "$(grep '^<' <<<"$output")" ]
   [ -z "$(grep '^>' <<<"$output" | grep -v -e '^> ./.local/bin/codex -> ' -e '^> ./.local/bin/coderabbit -> ' \
     -e '^> ./.local/bin/jq -> ' -e '^> ./.local/bin/git-lfs -> ' -e '^> ./.local/bin/python -> ' \
-    -e '^> ./.local/bin/kubectl -> ' -e '^> ./.local/bin/az -> ' -e '^> ./.local/share/uv[/ ]' \
+    -e '^> ./.local/bin/node -> ' -e '^> ./.local/bin/kubectl -> ' -e '^> ./.local/bin/az -> ' \
+    -e '^> ./.local/share/uv[/ ]' \
     -e '^> ./.local/share/lane-worker[/ ]' -e '^> ./.claude/ ' -e '^> ./.claude/settings.json ')" ]
 }
 
@@ -483,6 +484,140 @@ plugin install gambtho-skills@gambtho-skills --scope user" ]
   [ "$("$HOME/.local/bin/python")" = own ]
 }
 
+# A fake mise whose `mise where node` names $MISE_NODE when that has bin/node,
+# as the real one does for an installed Node and fails for a missing one.
+stub_mise_node() {
+  MISE_INSTALLS="$HOME/.local/share/mise/installs"
+  stub_command mise '
+    [[ "$*" == "where node" && "$PWD" == "$HOME" && -x "$MISE_NODE/bin/node" ]] || { echo "node not installed" >&2; exit 1; }
+    echo "$MISE_NODE"
+  '
+}
+
+mise_node_version() {
+  mkdir -p "$MISE_INSTALLS/node/$1/bin"
+  printf '#!/bin/sh\necho node %s\n' "$1" >"$MISE_INSTALLS/node/$1/bin/node"
+  chmod +x "$MISE_INSTALLS/node/$1/bin/node"
+}
+
+@test "node links to mise's Node, resolves on the lane PATH, and is idempotent" {
+  system_jq
+  stub_mise_node
+  export MISE_NODE="$MISE_INSTALLS/node/24.11.1"
+
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"mise has no Node installed, so no node link. Run mise install node first."* ]]
+  [ ! -e "$HOME/.local/bin/node" ]
+
+  # A clean-PATH system Node must not beat an installed mise Node.
+  printf '#!/bin/sh\necho system node\n' >"$SYSTEM_BIN/node"
+  chmod +x "$SYSTEM_BIN/node"
+  mise_node_version 24.11.1
+  run bash "$INSTALLER" --check
+  [[ "$output" == *"[dry-run] Would link $HOME/.local/bin/node to $MISE_NODE/bin/node."* ]]
+  [ ! -e "$HOME/.local/bin/node" ]
+
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_NODE/bin/node" ]
+  [ "$(/bin/sh -c 'PATH="$HOME/.local/bin:$LANE_WORKER_SYSTEM_PATH"; command -v node')" = "$HOME/.local/bin/node" ]
+  [ "$("$HOME/.local/bin/node")" = "node 24.11.1" ]
+  run bash "$INSTALLER" --apply
+  [[ "$output" == *"node links to $MISE_NODE/bin/node."* ]]
+
+  # As with the Python link, an existing symlink is not replaced when the
+  # selected runtime moves. Removing a foreign entry is an operator action.
+  mise_node_version 24.11.2
+  rm -rf "$MISE_NODE"
+  export MISE_NODE="$MISE_INSTALLS/node/24.11.2"
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_INSTALLS/node/24.11.1/bin/node" ]
+}
+
+@test "node publication does not overwrite an entry created concurrently" {
+  system_jq
+  stub_mise_node
+  mise_node_version 24.11.1
+  export MISE_NODE="$MISE_INSTALLS/node/24.11.1"
+  export REAL_PYTHON="$(command -v python3)" RACE_KIND=file
+  stub_command python3 '
+    if [[ "$2 $3" == "-c "*"os.symlink"* && "$5" == "$HOME/.local/bin/node" &&
+      ! -e "$5" && ! -L "$5" ]]; then
+      case "$RACE_KIND" in
+        symlink) ln -s "$TEST_ROOT/foreign-node" "$5" ;;
+        directory) mkdir "$5" ;;
+        *) printf "foreign node\n" >"$5" ;;
+      esac
+    fi
+    exec "$REAL_PYTHON" "$@"
+  '
+
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [ ! -L "$HOME/.local/bin/node" ]
+  [ "$(cat "$HOME/.local/bin/node")" = "foreign node" ]
+
+  printf '#!/bin/sh\necho foreign node\n' >"$TEST_ROOT/foreign-node"
+  for kind in symlink directory; do
+    rm -rf "$HOME/.local/bin/node"
+    export RACE_KIND="$kind"
+    run bash "$INSTALLER" --apply
+    [ "$status" -eq 0 ]
+    if [[ "$kind" == symlink ]]; then
+      [ "$(readlink "$HOME/.local/bin/node")" = "$TEST_ROOT/foreign-node" ]
+    else
+      [ -d "$HOME/.local/bin/node" ]
+      [ ! -e "$HOME/.local/bin/node/node" ]
+    fi
+  done
+}
+
+@test "node lanes already find or a foreign non-symlink is left alone" {
+  system_jq
+  printf '#!/bin/sh\necho system node\n' >"$SYSTEM_BIN/node"
+  chmod +x "$SYSTEM_BIN/node"
+
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"node is already at $SYSTEM_BIN/node; leaving it."* ]]
+  [ ! -e "$HOME/.local/bin/node" ]
+
+  rm "$SYSTEM_BIN/node"
+  mkdir -p "$HOME/.local/bin"
+  printf '#!/bin/sh\necho own node\n' >"$HOME/.local/bin/node"
+  chmod +x "$HOME/.local/bin/node"
+  stub_mise_node
+  mise_node_version 24.11.1
+  export MISE_NODE="$MISE_INSTALLS/node/24.11.1"
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [ "$("$HOME/.local/bin/node")" = "own node" ]
+
+  # A foreign link nested below the mise Node directory is not ours to move;
+  # Bash's `*` spans slashes, so this also proves the ownership match is exact.
+  rm "$HOME/.local/bin/node"
+  FOREIGN_NODE="$MISE_INSTALLS/node/scratch/custom/bin/node"
+  mkdir -p "$(dirname "$FOREIGN_NODE")"
+  printf '#!/bin/sh\necho foreign node\n' >"$FOREIGN_NODE"
+  chmod +x "$FOREIGN_NODE"
+  ln -s "$FOREIGN_NODE" "$HOME/.local/bin/node"
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$FOREIGN_NODE" ]
+
+  # Shape alone cannot prove ownership: a manually linked old mise version is
+  # still foreign and must not be relinked to the currently selected version.
+  rm "$HOME/.local/bin/node"
+  mise_node_version 24.10.0
+  FOREIGN_NODE="$MISE_INSTALLS/node/24.10.0/bin/node"
+  ln -s "$FOREIGN_NODE" "$HOME/.local/bin/node"
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$FOREIGN_NODE" ]
+}
+
 # A fake mise whose `mise where go` names $MISE_GO when that has bin/go, as
 # the real one does for an installed Go and fails for a missing one.
 stub_mise_go() {
@@ -630,6 +765,41 @@ stub_darwin() {
   [ "$("$HOME/.local/bin/git-lfs")" = "git-lfs darwin amd64" ]
   [ "$("$HOME/.local/bin/kubectl")" = "kubectl darwin amd64" ]
   grep -qx 'https://example.test/jq/jq-macos-amd64' "$PAYLOADS/downloads"
+}
+
+@test "macOS links mise-managed Node for lanes" {
+  stub_darwin
+  system_jq
+  stub_mise_node
+  mise_node_version 24.11.1
+  export MISE_NODE="$MISE_INSTALLS/node/24.11.1"
+
+  run bash "$INSTALLER" --apply
+
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_NODE/bin/node" ]
+  [ "$(/bin/sh -c 'PATH="$HOME/.local/bin:$LANE_WORKER_SYSTEM_PATH"; command -v node')" = "$HOME/.local/bin/node" ]
+}
+
+@test "macOS finds Homebrew's mise outside the invoking PATH" {
+  stub_darwin
+  system_jq
+  MISE_INSTALLS="$HOME/.local/share/mise/installs"
+  mise_node_version 24.11.1
+  export MISE_NODE="$MISE_INSTALLS/node/24.11.1"
+  mkdir -p "$BREW_PREFIX/bin"
+  cat >"$BREW_PREFIX/bin/mise" <<'SCRIPT'
+#!/usr/bin/env bash
+[[ "$*" == "where node" && "$PWD" == "$HOME" && -x "$MISE_NODE/bin/node" ]] || exit 1
+echo "$MISE_NODE"
+SCRIPT
+  chmod +x "$BREW_PREFIX/bin/mise"
+
+  run bash "$INSTALLER" --apply
+
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_NODE/bin/node" ]
+  [ "$(/bin/sh -c 'PATH="$HOME/.local/bin:$LANE_WORKER_SYSTEM_PATH"; command -v node')" = "$HOME/.local/bin/node" ]
 }
 
 @test "macOS links python to the system python3 like Linux" {

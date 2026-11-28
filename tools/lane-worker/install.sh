@@ -10,7 +10,8 @@
 #   az          the Azure CLI: on Linux `uv tool install azure-cli==<pin>` (uv
 #               pinned, unpacked privately), on macOS Homebrew; sign-in stays manual
 # and links ~/.local/bin/python to the system python3 when lanes find no python,
-# and ~/.local/bin/go and gofmt to mise's Go when mise has one installed.
+# ~/.local/bin/node to mise's Node when mise has one installed, and
+# ~/.local/bin/go and gofmt to mise's Go when mise has one installed.
 #
 # Each tool unpacks into its own versioned folder under
 # ~/.local/share/lane-worker, and ~/.local/bin/<tool> (where claude already
@@ -412,8 +413,75 @@ link_to() {
   say "Linked $1 -> $2"
 }
 
-# Lanes do not see mise's shims, so they miss a Go that mise installed. Link
-# go and gofmt to mise's Go when it has one (the README names a pinned
+# Create the symlink with the filesystem syscall, avoiding both a check-rename
+# race and `ln` treating a destination directory as a container.
+link_if_absent() {
+  local status=0
+  mkdir -p "$BIN_DIR"
+  command -v python3 >/dev/null 2>&1 || die "python3 is needed to link $1 safely."
+  python3 -I -c 'import os, sys
+try:
+    os.symlink(sys.argv[1], sys.argv[2])
+except FileExistsError:
+    raise SystemExit(17)' "$2" "$1" || status=$?
+  case "$status" in
+    0) say "Linked $1 -> $2" ;;
+    17) say "$1 appeared before it could be linked; leaving it." ;;
+    *) die "Could not link $1 -> $2." ;;
+  esac
+}
+
+find_mise() {
+  local found prefix
+  if found=$(command -v mise 2>/dev/null); then
+    printf '%s\n' "$found"
+    return 0
+  fi
+  [[ "$(uname -s)" == Darwin ]] || return 1
+  # Homebrew is often off PATH on Apple silicon. Use the same prefix lookup as
+  # the Azure CLI convergence rather than assuming an interactive shell set up
+  # mise for this installer run.
+  # shellcheck disable=SC2086
+  for found in "$(command -v brew 2>/dev/null || true)" $BREW_CANDIDATES; do
+    [[ -n "$found" && -x "$found" ]] || continue
+    prefix=$("$found" --prefix 2>/dev/null) || continue
+    if [[ -x "$prefix/bin/mise" ]]; then
+      printf '%s\n' "$prefix/bin/mise"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Lanes do not see mise's shims, so they miss Node and Go that mise installed.
+# Prefer an installed mise Node. Like the Python link, leave any existing file
+# or link alone unless it already points at the selected installation.
+converge_node() {
+  local root mise link="$BIN_DIR/node" target found
+  mise=$(find_mise 2>/dev/null) || mise=""
+  if [[ -z "$mise" ]] ||
+    ! root=$(cd "$HOME" && "$mise" where node 2>/dev/null </dev/null) || [[ ! -x "$root/bin/node" ]]; then
+    if found=$(PATH="$LANE_PATH" /bin/sh -c 'command -v node' 2>/dev/null) &&
+      [[ "$found" == */* && -x "$found" ]]; then
+      say "node is already at $found; leaving it."
+    else
+      say "mise has no Node installed, so no node link. Run mise install node first."
+    fi
+    return 0
+  fi
+  target=$(readlink "$link" 2>/dev/null) || target=""
+  if [[ "$target" == "$root/bin/node" ]]; then
+    say "node links to $target."
+  elif [[ -e "$link" || -L "$link" ]]; then
+    say "$link was not installed by this script; leaving it."
+  elif [[ "$MODE" == check ]]; then
+    say "[dry-run] Would link $link to $root/bin/node."
+  else
+    link_if_absent "$link" "$root/bin/node"
+  fi
+}
+
+# Link go and gofmt to mise's Go when it has one (the README names a pinned
 # alternative). A link into another mise Go version is ours to move.
 converge_go() {
   local root name link target found
@@ -482,6 +550,7 @@ else
   converge_az_linux
 fi
 converge_python
+converge_node
 converge_go
 note_codex_sandbox
 
