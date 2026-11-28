@@ -176,7 +176,7 @@ def main() -> int:
         return 0
 
     if malformed:
-        print(f"Pi permission prompt count is incomplete: at least {prompt_count} in the last {args.days} days.")
+        print(f"Pi permission prompt count is provisional: {prompt_count} valid prompts in the last {args.days} days; log rows were discarded.")
     else:
         print(f"Pi permission prompts: {prompt_count} in the last {args.days} days")
     if not counts and not malformed:

@@ -84,7 +84,7 @@ class PermissionReportTest(unittest.TestCase):
 
             output = self.run_report(log)
 
-        self.assertIn("prompt count is incomplete", output)
+        self.assertIn("prompt count is provisional", output)
         self.assertIn("Ignored malformed log lines: 1", output)
 
     def test_unrecognized_rule_values_are_not_printed(self):
@@ -294,6 +294,28 @@ class PermissionReportTest(unittest.TestCase):
         self.assertIn("No prompt count can be claimed", output)
         self.assertNotIn("permission prompts: 0", output)
 
+    def test_malformed_decision_makes_valid_waiting_count_provisional(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            log = pathlib.Path(temporary) / "review.jsonl"
+            waiting = json.dumps(
+                {
+                    "timestamp": "2026-11-28T10:00:00Z",
+                    "event": "permission_request.waiting",
+                    "requestId": "automatic",
+                    "surface": "bash",
+                    "matchedPattern": "git push*",
+                }
+            )
+            log.write_text(waiting + "\n{\"timestamp\":\"broken\"\n")
+            (log.parent / "config.json").write_text(
+                json.dumps({"permissionReviewLog": True, "permission": {"bash": {"git push*": "ask"}}})
+            )
+
+            output = self.run_report(log)
+
+        self.assertIn("prompt count is provisional: 1", output)
+        self.assertNotIn("at least 1", output)
+
     def test_non_object_and_invalid_timestamp_rows_are_reported_malformed(self):
         with tempfile.TemporaryDirectory() as temporary:
             log = pathlib.Path(temporary) / "review.jsonl"
@@ -315,7 +337,7 @@ class PermissionReportTest(unittest.TestCase):
             )
             output = self.run_report(log)
 
-        self.assertIn("prompt count is incomplete", output)
+        self.assertIn("prompt count is provisional", output)
         self.assertIn("Ignored malformed log lines: 3", output)
         self.assertNotIn("No permission prompts recorded", output)
 
