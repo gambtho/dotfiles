@@ -1,4 +1,3 @@
-tap "mas-cli/tap"
 brew "ack"
 brew "readline"
 brew "bash"
@@ -25,7 +24,6 @@ brew "krew"
 brew "kustomize"
 brew "libyaml"
 brew "linkerd"
-brew "mas"
 brew "maven"
 brew "ripgrep"
 brew "sbt"
@@ -46,7 +44,6 @@ brew "zsh"
 # a one-time: brew uninstall --formula azure-cli && brew install --cask azure-cli
 cask "azure-cli"
 cask "docker-desktop"
-cask "dropbox", args: { appdir: "/Applications" }
 cask "goland", args: { appdir: "/Applications" }
 cask "google-chrome", args: { appdir: "/Applications" }
 cask "iterm2", args: { appdir: "/Applications" }
@@ -54,12 +51,6 @@ cask "lens"
 cask "microsoft-edge"
 cask "postman"
 cask "visual-studio-code", args: { appdir: "/Applications" }
-mas "Azure VPN Client", id: 1553936137
-mas "HP Smart", id: 1474276998
-mas "Magnet", id: 441258766
-mas "Microsoft Remote Desktop", id: 1295203466
-mas "Slack", id: 803453959
-mas "Todoist", id: 585829637
 vscode "aksdev.aksdev"
 vscode "dan-c-underwood.arm"
 vscode "donjayamanne.githistory"

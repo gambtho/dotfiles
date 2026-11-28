@@ -86,7 +86,6 @@ $apps = @(
     @{name = "Microsoft.VisualStudioCode"},
     @{name = "Microsoft.WindowsTerminal"},
     @{name = "AgileBits.1Password"},
-    @{name = "Doist.Todoist"},
     @{name = "Microsoft.AzureCLI"}
 )
 foreach ($app in $apps) {

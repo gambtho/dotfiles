@@ -89,7 +89,7 @@ custom units. The installer never performs that migration for you.
   platforms/      # OS-specific: linux/, macos/, windows/
   work/           # Work context: only sourced when work profile is active
   ai/             # Pi configuration, skills plugin pin, standalone Copilot CLI bootstrap
-  profiles/       # Machine profiles: personal.zsh, work.zsh
+  profiles/       # Machine profiles: personal.zsh, work.zsh, server.zsh
   config/         # XDG config files, symlinked to ~/.config/<name>
   docs/automation-reports/ # Weekly automation review reports
 ```
@@ -99,10 +99,15 @@ custom units. The installer never performs that migration for you.
 Create `~/.dotfiles-profile` (not git-tracked) to select which profile is active:
 
 ```bash
-echo "personal" > ~/.dotfiles-profile   # or "work"
+echo "personal" > ~/.dotfiles-profile   # or "work", "server", or "worker"
 ```
 
-`make bootstrap` prompts for this on first run. The `work` profile sources every
+`make bootstrap` prompts for this on first run. On macOS, `worker` uses the small
+`platforms/macos/brewfile.worker` baseline and skips VS Code, Nerd Fonts, Neovim,
+and the standalone Copilot CLI. Other profiles keep the broad manifest.
+
+The reviewed macOS defaults are opt-in: run `make macos-defaults` explicitly.
+They are not applied by bootstrap or dot-install. The `work` profile sources every
 `work/*.zsh` on disk. Tracked files there hold only generic tooling (paths, krew,
 apt repositories); employer-specific aliases, identities, and endpoints belong in
 a machine-local `work/*.local.zsh` (gitignored — copy

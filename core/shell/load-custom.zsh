@@ -30,7 +30,7 @@ if [[ -r "$HOME/.dotfiles-profile" ]]; then
   profile="$(tr -d '[:space:]' <"$HOME/.dotfiles-profile")"
 fi
 case "$profile" in
-  personal) source "$DOTFILES/profiles/personal.zsh" ;;
+  personal | worker) source "$DOTFILES/profiles/personal.zsh" ;;
   work) source "$DOTFILES/profiles/work.zsh" ;;
   server) source "$DOTFILES/profiles/server.zsh" ;;
   *) source "$DOTFILES/profiles/personal.zsh" ;;

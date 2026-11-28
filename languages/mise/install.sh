@@ -6,13 +6,23 @@ source "$(dirname "$0")/../../libexec/common.sh"
 
 install_tools() {
   local profile="${DOTFILES_PROFILE:-personal}"
-  if [[ "$profile" == server ]]; then
-    # git-lfs is here because the global gitconfig and hooks call it on every
-    # profile; without it every commit and push warns.
-    mise install --yes node python git-lfs
-  else
-    mise install --yes
-  fi
+  case "$profile" in
+    server)
+      # git-lfs is here because the global gitconfig and hooks call it on every
+      # profile; without it every commit and push warns.
+      mise install --yes node python git-lfs
+      ;;
+    worker)
+      local root
+      root=$(cd "$(dirname "$0")/../.." && pwd -P)
+      MISE_PYTHON_DEFAULT_PACKAGES_FILE="$root/languages/python/worker-python-packages" \
+        mise install --yes node python git-lfs ruff ty npm:@biomejs/biome \
+        npm:bash-language-server npm:yaml-language-server
+      ;;
+    *)
+      mise install --yes
+      ;;
+  esac
 }
 
 main() {
