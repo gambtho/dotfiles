@@ -190,13 +190,27 @@ test("lane session markers stay outside the real agent root", () => {
   const agent = join(root, "agent");
   mkdirSync(join(agent, "dotfiles-6"), { recursive: true });
   const linked = join(root, "linked-agent");
+  const external = join(root, "runtime", "dotfiles-6", "pi-sessions");
+  mkdirSync(external, { recursive: true });
   symlinkSync(agent, linked);
+  const savedAgentDir = process.env.PI_CODING_AGENT_DIR;
   try {
     assert.equal(
       sessionDirMatchesAlias(join(linked, "dotfiles-6"), "dotfiles-6", agent),
       false,
     );
+    assert.equal(sessionDirMatchesAlias(`${external}/.`, "dotfiles-6", agent), true);
+    process.env.PI_CODING_AGENT_DIR = "";
+    assert.equal(
+      sessionDirMatchesAlias(
+        join(process.env.HOME, ".pi", "agent", "sessions", "dotfiles-6"),
+        "dotfiles-6",
+      ),
+      false,
+    );
   } finally {
+    if (savedAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = savedAgentDir;
     rmSync(root, { recursive: true, force: true });
   }
 });

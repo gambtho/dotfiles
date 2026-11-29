@@ -134,7 +134,7 @@ export function withoutPiDirectoryEnvironment(
 }
 
 function normalizeShellPath(input: string | undefined): string | undefined {
-  if (!input) return input;
+  if (!input) return undefined;
   let normalized = input;
   if (process.platform === "win32" && normalized.startsWith("/") && !normalized.startsWith("//") && !normalized.includes("\\")) {
     const drive = normalized.match(/^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i);
@@ -189,11 +189,12 @@ export function sessionDirMatchesAlias(
 ): boolean {
   if (!sessionDir) return false;
   if (isInside(configuredAgentDir, sessionDir)) return false;
+  const normalized = resolve(sessionDir);
   const compare = process.platform === "win32" ? (value: string) => value.toLowerCase() : (value: string) => value;
   const aliasName = compare(alias);
-  return compare(basename(sessionDir)) === aliasName ||
-    (compare(basename(sessionDir)) === "pi-sessions" &&
-      compare(basename(dirname(sessionDir))) === aliasName);
+  return compare(basename(normalized)) === aliasName ||
+    (compare(basename(normalized)) === "pi-sessions" &&
+      compare(basename(dirname(normalized))) === aliasName);
 }
 
 function laneShellEnvironment(env: Readonly<Record<string, string | undefined>>): Record<string, string | undefined> {
