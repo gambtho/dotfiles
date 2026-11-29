@@ -87,11 +87,14 @@ type ExtensionApi<Tool> = {
   on(event: "session_shutdown", listener: (event: SessionShutdownEvent, ctx: SessionShutdownContext) => void): void;
   on(event: "user_bash", listener: () => { operations: BashOperations } | undefined): void;
   registerTool(tool: Tool): void;
+  getActiveTools(): string[];
+  setActiveTools(names: string[]): void;
   getSettings(): { shellCommandPrefix?: string; shellPath?: string };
 };
 
 const LANE_SESSION_IDS = Symbol.for("dotfiles.pi.lane-session-ids");
 const LANE_SESSION_TRANSITIONS = Symbol.for("dotfiles.pi.lane-session-transitions");
+const LANE_FILELESS_TRANSITIONS = Symbol.for("dotfiles.pi.lane-fileless-transitions");
 
 function laneSessionIds(): Map<string, number> {
   const root = globalThis as unknown as Record<symbol, unknown>;
@@ -108,6 +111,15 @@ function laneSessionTransitions(): Map<string, number> {
   if (existing instanceof Map) return existing as Map<string, number>;
   const created = new Map<string, number>();
   root[LANE_SESSION_TRANSITIONS] = created;
+  return created;
+}
+
+function laneFilelessTransitions(): { count: number } {
+  const root = globalThis as unknown as Record<symbol, unknown>;
+  const existing = root[LANE_FILELESS_TRANSITIONS];
+  if (existing && typeof existing === "object") return existing as { count: number };
+  const created = { count: 0 };
+  root[LANE_FILELESS_TRANSITIONS] = created;
   return created;
 }
 
@@ -217,14 +229,19 @@ export function installLaneNativeEditor<Tool>(
     const transitionFile = event.reason === "reload"
       ? sessionFile
       : event.previousSessionFile;
-    const transitioned = Boolean(
-      event.reason && event.reason !== "resume" && event.reason !== "startup" &&
-      transitionFile && (transitions.get(transitionFile) ?? 0) > 0,
+    const transitionAllowed = event.reason === "new" || event.reason === "reload" ||
+      event.reason === "fork";
+    const filelessTransitions = laneFilelessTransitions();
+    let transitioned = Boolean(
+      transitionAllowed && transitionFile && (transitions.get(transitionFile) ?? 0) > 0,
     );
     if (transitioned && transitionFile) {
       const count = transitions.get(transitionFile) ?? 0;
       if (count <= 1) transitions.delete(transitionFile);
       else transitions.set(transitionFile, count - 1);
+    } else if (transitionAllowed && !transitionFile && filelessTransitions.count > 0) {
+      filelessTransitions.count -= 1;
+      transitioned = true;
     }
     const laneBashSession = laneBashRoot || transitioned ||
       Boolean(parentSession && ids.has(parentSession));
@@ -234,6 +251,7 @@ export function installLaneNativeEditor<Tool>(
     }
     if (laneBashSession && !laneBashRegistered) {
       const settings = pi.getSettings();
+      const activeTools = pi.getActiveTools();
       const shellPath = normalizeShellPath(settings.shellPath);
       pi.registerTool(createBashTool(process.cwd(), {
         commandPrefix: settings.shellCommandPrefix,
@@ -243,6 +261,7 @@ export function installLaneNativeEditor<Tool>(
           env: withoutPiDirectoryEnvironment(spawn.env),
         }),
       }));
+      if (!activeTools.includes("bash")) pi.setActiveTools(activeTools);
       const operations = createBashOperations({ shellPath });
       laneUserBashOperations = {
         exec: (command, cwd, options) => operations.exec(command, cwd, {
@@ -317,9 +336,14 @@ export function installLaneNativeEditor<Tool>(
     const sessionFile = ctx.sessionManager?.getSessionFile?.();
     const keepTransition = event.reason === "new" || event.reason === "reload" ||
       event.reason === "fork";
-    if (keepTransition && sessionFile) {
-      const transitions = laneSessionTransitions();
-      transitions.set(sessionFile, (transitions.get(sessionFile) ?? 0) + 1);
+    const wasLaneSession = ownedIds.has(sessionId);
+    if (keepTransition && wasLaneSession) {
+      if (sessionFile) {
+        const transitions = laneSessionTransitions();
+        transitions.set(sessionFile, (transitions.get(sessionFile) ?? 0) + 1);
+      } else {
+        laneFilelessTransitions().count += 1;
+      }
     }
     if (ownedIds.delete(sessionId)) {
       const count = ids.get(sessionId) ?? 0;

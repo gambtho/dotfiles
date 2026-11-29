@@ -20,9 +20,12 @@ function sessionHarness(name, editor, initialEditorText = "", identity = {}) {
   const listeners = new Map();
   const sessionId = identity.sessionId ?? `session-${name ?? "unnamed"}`;
   const header = identity.parentSession ? { parentSession: identity.parentSession } : null;
-  const sessionFile = identity.sessionFile ?? `${identity.sessionId ?? name ?? "unnamed"}.jsonl`;
+  const sessionFile = identity.fileless
+    ? undefined
+    : identity.sessionFile ?? `${identity.sessionId ?? name ?? "unnamed"}.jsonl`;
   const cwd = identity.cwd ?? process.cwd();
   const tools = new Map();
+  let activeTools = identity.activeTools ?? ["bash"];
   let bashOptions;
   let userBashEnv;
   let footer = Symbol("custom footer");
@@ -84,9 +87,16 @@ function sessionHarness(name, editor, initialEditorText = "", identity = {}) {
     },
     registerTool(tool) {
       tools.set(tool.name, tool);
+      if (!activeTools.includes(tool.name)) activeTools.push(tool.name);
     },
     getSettings() {
       return identity.settings ?? {};
+    },
+    getActiveTools() {
+      return [...activeTools];
+    },
+    setActiveTools(names) {
+      activeTools = [...names];
     },
   }, (cwd, options) => {
     bashOptions = options;
@@ -165,6 +175,9 @@ function sessionHarness(name, editor, initialEditorText = "", identity = {}) {
     userBashEnv() {
       return userBashEnv;
     },
+    activeTools() {
+      return activeTools;
+    },
     input(value) {
       for (const listener of terminalListeners) listener(value);
     },
@@ -190,6 +203,7 @@ test("lane-started Pi preserves normalized Bash settings", async () => {
   const cwd = laneCheckout();
   const lane = sessionHarness("dotfiles-6", undefined, "", {
     cwd,
+    activeTools: [],
     settings: {
       shellCommandPrefix: "source ~/.profile",
       shellPath: "~/bin/custom-bash",
@@ -198,6 +212,7 @@ test("lane-started Pi preserves normalized Bash settings", async () => {
   await lane.start();
   assert.equal(lane.bashOptions().commandPrefix, "source ~/.profile");
   assert.equal(lane.bashOptions().shellPath, `${process.env.HOME}/bin/custom-bash`);
+  assert.equal(lane.activeTools().includes("bash"), false);
   rmSync(cwd, { recursive: true, force: true });
 });
 
@@ -254,6 +269,18 @@ test("lane identity survives new sessions and duplicate live instances", async (
   });
   assert.equal(resumedOrdinary.tool("bash"), undefined, "resume does not transfer lane identity");
 
+  const ordinary = sessionHarness("ordinary", undefined, "", { sessionId: "ordinary-session" });
+  await ordinary.start();
+  await ordinary.stop({ reason: "new" });
+  const afterOrdinaryNew = sessionHarness(undefined, undefined, "", {
+    sessionId: "after-ordinary-new",
+  });
+  await afterOrdinaryNew.start({
+    reason: "new",
+    previousSessionFile: "ordinary-session.jsonl",
+  });
+  assert.equal(afterOrdinaryNew.tool("bash"), undefined, "ordinary /new stays ordinary");
+
   const child = sessionHarness(undefined, undefined, "", {
     sessionId: "later-lane-child",
     parentSession: "shared-lane-session",
@@ -270,6 +297,22 @@ test("lane identity survives new sessions and duplicate live instances", async (
     previousSessionFile: "/shared/lane.jsonl",
   });
   assert.ok(afterNew.tool("bash"), "/new preserves identity when the final instance stops");
+
+  const filelessLane = sessionHarness("dotfiles-6", undefined, "", {
+    cwd,
+    sessionId: "fileless-lane",
+    fileless: true,
+  });
+  await filelessLane.start();
+  await filelessLane.stop({ reason: "new" });
+  const afterFilelessNew = sessionHarness(undefined, undefined, "", {
+    cwd,
+    sessionId: "after-fileless-new",
+    fileless: true,
+  });
+  await afterFilelessNew.start({ reason: "new" });
+  assert.ok(afterFilelessNew.tool("bash"), "fileless lane /new preserves identity");
+
   const restartedWithSessionDir = sessionHarness(undefined, undefined, "", {
     cwd,
     sessionId: "fresh-process-session",
