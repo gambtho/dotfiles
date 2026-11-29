@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import test from "node:test";
 
 import {
@@ -24,6 +24,7 @@ function sessionHarness(name, editor, initialEditorText = "", identity = {}) {
   const cwd = identity.cwd ?? process.cwd();
   const tools = new Map();
   let bashOptions;
+  let userBashEnv;
   let footer = Symbol("custom footer");
   let editorText = initialEditorText;
   const terminalListeners = new Set();
@@ -107,6 +108,7 @@ function sessionHarness(name, editor, initialEditorText = "", identity = {}) {
     };
   }, ({ shellPath }) => ({
     async exec(command, commandCwd, options) {
+      userBashEnv = { ...options.env };
       const result = spawnSync(shellPath || "bash", ["-lc", command], {
         cwd: commandCwd,
         encoding: "utf8",
@@ -130,6 +132,7 @@ function sessionHarness(name, editor, initialEditorText = "", identity = {}) {
           getSessionName: () => name,
           getSessionId: () => sessionId,
           getSessionFile: () => sessionFile,
+          getSessionDir: () => identity.sessionDir,
           getHeader: () => header,
         },
       });
@@ -158,6 +161,9 @@ function sessionHarness(name, editor, initialEditorText = "", identity = {}) {
     },
     bashOptions() {
       return bashOptions;
+    },
+    userBashEnv() {
+      return userBashEnv;
     },
     input(value) {
       for (const listener of terminalListeners) listener(value);
@@ -215,10 +221,10 @@ test("lane identity survives new sessions and duplicate live instances", async (
 
   const restartedWhileLive = sessionHarness(undefined, undefined, "", {
     sessionId: "child-from-live-lane",
-    parentSession: "/shared/lane.jsonl",
+    parentSession: "shared-lane-session",
   });
   await restartedWhileLive.start();
-  assert.ok(restartedWhileLive.tool("bash"), "a child inherits a live lane file identity");
+  assert.ok(restartedWhileLive.tool("bash"), "a child inherits a live lane session identity");
 
   await first.stop({ reason: "new" });
   const afterFirstNew = sessionHarness(undefined, undefined, "", {
@@ -264,6 +270,14 @@ test("lane identity survives new sessions and duplicate live instances", async (
     previousSessionFile: "/shared/lane.jsonl",
   });
   assert.ok(afterNew.tool("bash"), "/new preserves identity when the final instance stops");
+  const restartedWithSessionDir = sessionHarness(undefined, undefined, "", {
+    cwd,
+    sessionId: "fresh-process-session",
+    sessionFile: "/runtime/pi-sessions/dotfiles-6/current.jsonl",
+    sessionDir: "/runtime/pi-sessions/dotfiles-6",
+  });
+  await restartedWithSessionDir.start({ reason: "startup" });
+  assert.ok(restartedWithSessionDir.tool("bash"), "a per-lane session directory identifies restarts");
   rmSync(cwd, { recursive: true, force: true });
 });
 
@@ -320,6 +334,10 @@ test("lane-started Pi strips agent directories from bash children only in lanes"
     const userResult = await laneUserBash.operations.exec(command, process.cwd(), { onData: () => {} });
     assert.equal(userResult.exitCode, 0);
     assert.ok(!userResult.output?.includes("/shared/pi-agent"));
+    assert.ok(
+      lane.userBashEnv().PATH.split(delimiter).includes("/shared/pi-agent/bin"),
+      "interactive Bash keeps Pi's managed bin directory",
+    );
 
     const interactive = sessionHarness("Refactor auth", undefined);
     await interactive.start();
