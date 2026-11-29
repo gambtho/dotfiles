@@ -747,7 +747,7 @@ ai/
 make ai                  # converge Pi/update extensions, pin the Claude skills plugin, bootstrap missing Copilot CLI
 make ai-check            # dry-run without changing the machine
 make skills-update       # git pull --ff-only, then make ai (stop Pi sessions first)
-make skills-pin VERSION=v0.3.1  # move the skills pin for Pi and Claude Code (in a PR)
+make skills-pin VERSION=v0.3.2  # move the skills pin for Pi and Claude Code (in a PR)
 pi update --extensions   # independently update extension packages (stop Pi sessions first)
 pi update                # update the managed Pi release independently of make ai
 ```

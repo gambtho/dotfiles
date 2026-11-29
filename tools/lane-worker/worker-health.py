@@ -285,6 +285,25 @@ def check_herdr() -> dict[str, str]:
             timeout=30,
         )
         active = code == 0
+        if not active:
+            code, output = run(
+                [
+                    "systemctl",
+                    "--user",
+                    "list-units",
+                    "--type=service",
+                    "--state=active",
+                    "--plain",
+                    "--no-legend",
+                    "lanes-herdr-*.service",
+                ],
+                timeout=30,
+            )
+            active = code == 0 and any(
+                re.fullmatch(r"lanes-herdr-[0-9a-f]{16}\.service", line.split()[0])
+                for line in output.splitlines()
+                if line.split()
+            )
     return result("ok" if active else "needs owner", "Herdr lane unit is active" if active else "Herdr lane unit is not active")
 
 

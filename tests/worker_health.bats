@@ -219,6 +219,33 @@ SH
   ! grep -Fq hidden-auth-detail <<<"$output"
 }
 
+@test "legacy Herdr systemd unit is active" {
+  stub_command systemctl '[[ "$*" == "--user is-active --quiet dotfiles-herdr.service" ]] || exit 3; exit 0'
+
+  run env PATH="$STUB_BIN:/usr/bin:/bin" /usr/bin/python3 "$SCRIPT"
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ok herdr"* ]]
+}
+
+@test "lane-owned Herdr systemd unit is active" {
+  stub_command systemctl 'case "$*" in "--user is-active --quiet dotfiles-herdr.service") exit 3 ;; "--user list-units --type=service --state=active --plain --no-legend lanes-herdr-*.service") printf "%s\n" "lanes-herdr-0123456789abcdef.service loaded active running lanes Herdr server" ;; *) exit 3 ;; esac'
+
+  run env PATH="$STUB_BIN:/usr/bin:/bin" /usr/bin/python3 "$SCRIPT"
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ok herdr"* ]]
+}
+
+@test "malformed lane-owned Herdr unit is not active" {
+  stub_command systemctl 'case "$*" in "--user is-active --quiet dotfiles-herdr.service") exit 3 ;; *) printf "%s\n" "lanes-herdr-1234.service loaded active running not a lane Herdr server" ;; esac'
+
+  run env PATH="$STUB_BIN:/usr/bin:/bin" /usr/bin/python3 "$SCRIPT"
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"needs owner herdr"* ]]
+}
+
 @test "inactive Herdr unit is needs owner" {
   stub_command systemctl 'exit 3'
 
@@ -226,6 +253,24 @@ SH
 
   [ "$status" -eq 1 ]
   [[ "$output" == *"needs owner herdr"* ]]
+}
+
+@test "legacy launchd Herdr job is active" {
+  stub_command launchctl $'printf -- "1234\\t0\\tio.herdr.server\\n"'
+
+  run env WORKER_HEALTH_OS=Darwin PATH="$STUB_BIN:/usr/bin:/bin" /usr/bin/python3 "$SCRIPT"
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ok herdr"* ]]
+}
+
+@test "lane-owned launchd Herdr job is active" {
+  stub_command launchctl $'printf -- "1234\\t0\\tlanes.herdr.0123456789abcdef\\n"'
+
+  run env WORKER_HEALTH_OS=Darwin PATH="$STUB_BIN:/usr/bin:/bin" /usr/bin/python3 "$SCRIPT"
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ok herdr"* ]]
 }
 
 @test "crashed launchd Herdr job is not active" {

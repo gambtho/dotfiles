@@ -100,7 +100,7 @@ skills-update: ## Shortcut: fast-forward this checkout, then make ai (stop Pi fi
 	git pull --ff-only
 	$(MAKE) ai
 
-skills-pin: ## Pin the skills package for Pi and Claude Code: make skills-pin VERSION=v0.3.1
+skills-pin: ## Pin the skills package for Pi and Claude Code: make skills-pin VERSION=v0.3.2
 	@printf '%s\n' "$(VERSION)" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' || { echo "usage: make skills-pin VERSION=vX.Y.Z" >&2; exit 2; }
 	@sed -E 's|(git:github.com/gambtho/gambtho-skills@)v[0-9]+\.[0-9]+\.[0-9]+|\1$(VERSION)|' ai/pi/settings.json >ai/pi/settings.json.tmp \
 		&& mv ai/pi/settings.json.tmp ai/pi/settings.json
