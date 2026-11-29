@@ -114,6 +114,15 @@ lane-worker: ## Lanes worker box: pinned skills plugin, review CLIs (codex, code
 lane-worker-check: ## Dry-run: show what make lane-worker would install
 	bash tools/lane-worker/install.sh --check
 
+worker-health: ## Check this lane worker and safely repair a stopped, missing Pi install
+	python3 tools/lane-worker/worker-health.py
+
+worker-health-timer: ## Install and enable the 30-minute worker health timer
+	bash tools/lane-worker/worker-health-timer.sh --apply
+
+worker-health-timer-check: ## Dry-run: show the worker health timer installation
+	bash tools/lane-worker/worker-health-timer.sh --check
+
 cluster-tools: ## Opt-in, Ubuntu/Debian lanes worker: Docker with gVisor runsc, kind and Go (sudo)
 	bash tools/lane-worker/cluster-tools.sh --apply
 

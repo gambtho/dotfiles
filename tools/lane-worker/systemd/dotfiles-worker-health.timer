@@ -1,0 +1,12 @@
+[Unit]
+Description=Run the Pi lane worker health check every 30 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=30min
+Persistent=true
+AccuracySec=2min
+Unit=dotfiles-worker-health.service
+
+[Install]
+WantedBy=timers.target
