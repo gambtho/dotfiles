@@ -59,6 +59,41 @@ ends by printing `make -C ~/.dotfiles lane-worker` as the next step when `lane` 
 installed and lanes cannot find `codex` or `coderabbit`. It does not run it, because
 `--apply` may re-pin the skills plugin while a lane is in a review.
 
+## Worker health
+
+Each worker can check its own tooling without signing in or changing credentials:
+
+```bash
+make -C ~/.dotfiles worker-health
+```
+
+The check reports one `ok`, `repaired`, `deferred`, or `needs owner` line for Pi,
+its authored links and permission rules, Copilot sign-in shape, `gh` auth, the
+Herdr unit, `node`/`python3`, and disk space. Pi version is checked against the
+release selected in its managed install metadata. Auth checks parse only the
+shape of the local Copilot entry; they never print or copy credential values.
+Disk must stay above the 10 GiB fleet floor; `WORKER_HEALTH_DISK_FLOOR_GIB` can
+override that value for a deliberately isolated check.
+
+If a Pi install or managed link is missing, the check runs only `ai/pi/install.sh`
+when no Pi process is running. That restores Pi's packages and authored resources
+without running the other AI installers. A missing sign-in or Pi version mismatch
+always says `needs owner`. A running Pi turns repair into `deferred` instead of
+risking a live configuration update.
+
+Opt in to a user timer from the primary `~/.dotfiles` checkout:
+
+```bash
+make -C ~/.dotfiles worker-health-timer-check
+make -C ~/.dotfiles worker-health-timer
+```
+
+Linux uses a systemd user timer; macOS uses a LaunchAgent. Both run every 30
+minutes and write owner-only status to
+`~/.local/state/dotfiles-worker-health/worker-health.json`, with command output in
+`worker-health.log` beside it. The timer remains opt-in and does not install or
+start anything on a real worker until the operator runs the target.
+
 ## Sign-in afterwards
 
 The script never signs in or copies credentials. Once per box, as the user the lanes

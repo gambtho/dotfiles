@@ -1,0 +1,14 @@
+[Unit]
+Description=Pi lane worker health check and repair
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.dotfiles
+Environment=PATH=%h/.local/bin:%h/.pi/agent/bin:%h/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
+Environment="XDG_STATE_HOME=@XDG_STATE_HOME@"
+ExecStart=/usr/bin/env python3 %h/.dotfiles/tools/lane-worker/worker-health.py --timer
+TimeoutStartSec=90min
+Nice=10
+UMask=0077
