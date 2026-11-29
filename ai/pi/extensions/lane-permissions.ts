@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { closeSync, fstatSync, lstatSync, openSync, realpathSync, statSync } from "node:fs";
+import { closeSync, fstatSync, lstatSync, openSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -318,6 +318,21 @@ function scratchIdentityKey(context: LaneAuthorizationContext, repo: RepoInfo): 
   ]);
 }
 
+function containsGitMetadata(root: string): boolean | undefined {
+  try {
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      if (entry.name === ".git") return true;
+      if (entry.isDirectory()) {
+        const nested = containsGitMetadata(join(root, entry.name));
+        if (nested !== false) return nested;
+      }
+    }
+    return false;
+  } catch {
+    return undefined;
+  }
+}
+
 function authorizeRemove(words: string[], cwd: string, repo: RepoInfo, context: LaneAuthorizationContext): AuthorizerVerdict {
   const operands = words.slice(1);
   let recursive = false;
@@ -345,6 +360,7 @@ function authorizeRemove(words: string[], cwd: string, repo: RepoInfo, context: 
       ) return { kind: "defer" };
       const stat = lstatSync(target);
       if (stat.isDirectory() && !recursive) return { kind: "defer" };
+      if (stat.isDirectory() && recursive && containsGitMetadata(target) !== false) return { kind: "defer" };
       const canonical = realpathSync(target);
       const lexicalInsideWorktree = inside(repo.root, target);
       const canonicalWorktreePath = relative(repo.root, canonical);
@@ -458,6 +474,7 @@ function chainIsConservative(
   if (commands.some((command) => {
     const parsed = simpleWords(command);
     const words = parsed ? stripLiteralEnvironment(parsed) : undefined;
+    if (words && ["cd", "pushd", "popd"].includes(words[0]!)) return true;
     if (words && RM_PROGRAMS.has(words[0]!) && words.slice(1).some((word) => word === ".git")) return true;
     const invocation = words && GIT_PROGRAMS.has(words[0]!) ? parseGitC(words, cwd, repo) : undefined;
     if (!invocation) return false;
@@ -551,29 +568,30 @@ export function registerLaneScratchRoot(identity: LaneScratchIdentity, root: str
   const store = scratchRoots();
   const roots = store.get(identityKey) ?? new Map<string, ScratchGrant>();
   const existing = roots.get(canonical);
-  if (existing) {
+  let acquired: ScratchGrant;
+  if (existing && existing.device === stat.dev && existing.inode === stat.ino) {
     existing.references += 1;
+    acquired = existing;
   } else {
     const handle = openSync(canonical, "r");
     const held = fstatSync(handle);
-    roots.set(canonical, {
+    acquired = {
       references: 1,
       device: held.dev,
       inode: held.ino,
       handle,
-    });
+    };
+    roots.set(canonical, acquired);
   }
   store.set(identityKey, roots);
   let disposed = false;
   return () => {
     if (disposed) return;
     disposed = true;
-    const grant = roots.get(canonical);
-    if (!grant) return;
-    grant.references -= 1;
-    if (grant.references === 0) {
-      closeSync(grant.handle);
-      roots.delete(canonical);
+    acquired.references -= 1;
+    if (acquired.references === 0) {
+      closeSync(acquired.handle);
+      if (roots.get(canonical) === acquired) roots.delete(canonical);
     }
     if (roots.size === 0) store.delete(identityKey);
   };

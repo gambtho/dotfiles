@@ -670,11 +670,16 @@ const RELAXED_PIPELINE_CASES: PipelineCase[] = [
     pattern: "*curl *-sSLo *",
   },
   {
+    label: "URL text resembling a curl short option remains allowed",
+    command: "curl https://example.com/how-to https://example.com/health",
+    expected: "allow",
+  },
+  {
     label: "reordered short curl output asks",
     command: "curl -sSfLo /tmp/archive.tgz https://example.com/archive.tgz",
     expected: "ask",
     surface: "bash",
-    pattern: "*curl *-?*o *",
+    pattern: "*curl -?*o *",
   },
   {
     label: "generic clustered curl output asks",

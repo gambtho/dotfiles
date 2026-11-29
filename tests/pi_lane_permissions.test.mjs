@@ -5,6 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+for (const name of Object.keys(process.env)) {
+  if (name.startsWith("GIT_")) delete process.env[name];
+}
+
 import {
   authorizeLaneBashCommand,
   authorizeLaneBashUnits,
@@ -228,6 +232,12 @@ test("lane authorizer handles literal environment prefixes and conservative Bash
   ], worktree, {
     fullCommand: "rm .git && git push",
   }), { kind: "defer" });
+  assert.deepEqual(laneUnits([
+    "cd /tmp/other",
+    "rm notes.txt",
+  ], worktree, {
+    fullCommand: "cd /tmp/other && rm notes.txt",
+  }), { kind: "defer" });
   git(worktree, "config", "core.fsmonitor", "true");
   assert.deepEqual(laneUnits([
     `git push origin ${branch}`,
@@ -351,9 +361,19 @@ test("lane authorizer allows canonical existing deletion only in registered root
   mkdirSync(replacement);
   writeFileSync(join(replacement, "artifact.txt"), "replacement\n");
   assert.deepEqual(laneCommand(`rm ${join(replacement, "artifact.txt")}`, worktree), { kind: "defer" });
+  const replacementAgainDisposer = registerLaneScratchRoot({
+    sessionId: "session-42",
+    sessionName: SESSION_NAME,
+    workspaceId: LANE_ENV.HERDR_WORKSPACE_ID,
+    paneId: LANE_ENV.HERDR_PANE_ID,
+    repoRoot: worktree,
+  }, replacement);
   replacementDisposer();
+  assert.deepEqual(laneCommand(`rm ${join(replacement, "artifact.txt")}`, worktree), { kind: "allow" });
+  replacementAgainDisposer();
 
   assert.deepEqual(laneCommand("rm metadata-alias/config", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("rm -rf nested-meta", worktree), { kind: "defer" });
   assert.deepEqual(laneCommand("rm outside-link", worktree), { kind: "defer" });
   assert.deepEqual(laneCommand("rm outside-dir/outside.txt", worktree), { kind: "defer" });
   assert.deepEqual(laneCommand("rm directory", worktree), { kind: "defer" });
@@ -439,8 +459,10 @@ test("explicit ASK policy keeps broad allows from covering risky classes", () =>
   assert.equal(bash["*curl * -o*"], "ask");
   assert.equal(bash["*curl *-fLo *"], "ask");
   assert.equal(bash["*curl *-LsfO*"], "ask");
-  assert.equal(bash["*curl *-?*o *"], "ask");
-  assert.equal(bash["*curl *-?*O *"], "ask");
+  assert.equal(bash["*curl -?*o *"], "ask");
+  assert.equal(bash["*curl * -?*o *"], "ask");
+  assert.equal(bash["*curl * -?*O *"], "ask");
+  assert.equal(bash["git stash list*"], "allow");
   assert.equal(bash["*curl *--remote-name*"], "ask");
   assert.equal(bash["python3 -c *"], "ask");
   assert.equal(bash["python3 -m *"], "ask");
