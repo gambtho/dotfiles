@@ -73,17 +73,13 @@ aarch64 fb77c2232a05a8035421382c894392f4174e4e38a18e48af3dd0290157c3a7e2
 ASSETS
 }
 
-@test "the dashboard and lanes modes stay Linux-only on macOS" {
-  local mode
-  for mode in --install-dashboard --install-lanes; do
-    source_installer HERDR_OS=Darwin bash -c '
-      source "$1/tools/herdr/install.sh"
-      main "$2"
-    ' _ "$REPO_ROOT" "$mode"
-
-    [ "$status" -ne 0 ]
-    [[ "$output" == *"Linux only"* ]]
-  done
+@test "the dashboard mode stays Linux-only on macOS" {
+  source_installer HERDR_OS=Darwin bash -c '
+    source "$1/tools/herdr/install.sh"
+    main --install-dashboard
+  ' _ "$REPO_ROOT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Linux only"* ]]
 }
 
 @test "an unsupported architecture is refused" {
@@ -409,7 +405,7 @@ PY
   cat >"$TEST_ROOT/bin/herdr" <<'SH'
 #!/bin/sh
 [ "$1 $2" = 'plugin link' ] || exit 80
-[ -x "$3/dashboard.py" ] && [ -f "$3/herdr-plugin.toml" ] || exit 81
+[ -x "$3/dashboard.py" ] && [ -x "$3/dashboard-open.py" ] && [ -f "$3/herdr-plugin.toml" ] || exit 81
 printf '%s\n' "$3" >>"$HOME/dashboard-links"
 SH
   chmod +x "$TEST_ROOT/bin/herdr"
@@ -422,13 +418,14 @@ SH
   local destination="$TEST_ROOT/data with spaces/dotfiles/herdr-dashboard"
   [ -L "$destination" ]
   cmp "$REPO_ROOT/tools/herdr/dashboard/dashboard.py" "$destination/dashboard.py"
+  cmp "$REPO_ROOT/tools/herdr/dashboard/dashboard-open.py" "$destination/dashboard-open.py"
   [[ "$(readlink "$destination")" != *".dotfiles-worktrees"* ]]
   [ "$(find "$TEST_ROOT/data with spaces/dotfiles" -maxdepth 1 -type d -name '.herdr-dashboard-*' | wc -l)" -eq 1 ]
 }
 
 @test "dashboard content update switches the copy while retaining the old version" {
   mkdir -p "$TEST_ROOT/source/tools/herdr/dashboard" "$TEST_ROOT/bin"
-  cp "$REPO_ROOT"/tools/herdr/dashboard/{dashboard.py,herdr-plugin.toml} "$TEST_ROOT/source/tools/herdr/dashboard/"
+  cp "$REPO_ROOT"/tools/herdr/dashboard/{dashboard.py,dashboard-open.py,herdr-plugin.toml} "$TEST_ROOT/source/tools/herdr/dashboard/"
   printf '#!/bin/sh\nexit 0\n' >"$TEST_ROOT/bin/herdr"
   chmod +x "$TEST_ROOT/bin/herdr"
   source_installer XDG_DATA_HOME="$TEST_ROOT/data" bash -c '
@@ -445,315 +442,43 @@ SH
   [ "$status" -eq 0 ]
 }
 
-# Independent source fixtures keep installer coverage separate from the runtime.
-lanes_fixture() {
-  mkdir -p "$TEST_ROOT/source/tools/herdr/lanes"
-  printf '#!/usr/bin/env python3\nprint("installed lane fixture")\n' >"$TEST_ROOT/source/tools/herdr/lanes/lane.py"
-  printf 'NEEDS = "fixture"\n' >"$TEST_ROOT/source/tools/herdr/lanes/needs.py"
-  printf 'DASHBOARD = "fixture"\n' >"$TEST_ROOT/source/tools/herdr/lanes/dashboard-open.py"
-  printf 'REMOTE = "fixture"\n' >"$TEST_ROOT/source/tools/herdr/lanes/remote.py"
-}
-
-@test "make herdr-lanes exposes only the explicit installer mode" {
+@test "legacy Herdr lane launcher surfaces are absent while dashboard stays installed" {
   run make -n -C "$REPO_ROOT" herdr-lanes
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"bash tools/herdr/install.sh --install-lanes"* ]]
-  [ ! -e "$HOME/.local/bin/herdr-lane" ]
-}
+  [ "$status" -ne 0 ]
+  run python3 - "$REPO_ROOT" <<'PY'
+from pathlib import Path
+import sys
 
-@test "lanes installs executable copied content and stable public links without Herdr" {
-  lanes_fixture
-  source_installer XDG_DATA_HOME="$TEST_ROOT/data with spaces" HERDR_INSTALL_DIR="$TEST_ROOT/bin with spaces" bash -c '
-    source "$1/tools/herdr/install.sh"
-    DOTFILES_ROOT="$TEST_ROOT/source"
-    main --install-lanes
-  ' _ "$REPO_ROOT"
-  [ "$status" -eq 0 ]
-  local destination="$TEST_ROOT/data with spaces/dotfiles/herdr-lanes" file version
-  version=$(readlink "$destination")
-  [[ "$version" == "$TEST_ROOT/data with spaces/dotfiles/.herdr-lanes-"* ]]
-  [ -d "$version" ]
-  [ ! -L "$version" ]
-  assert_symlink_target "$TEST_ROOT/bin with spaces/herdr-lane" "$destination/lane.py"
-  for file in lane.py needs.py dashboard-open.py remote.py; do
-    [ -f "$version/$file" ]
-    [ ! -L "$version/$file" ]
-    cmp "$TEST_ROOT/source/tools/herdr/lanes/$file" "$version/$file"
-  done
-  [ "$(stat -c %a "$destination/lane.py")" = 755 ]
-  [ "$(stat -c %a "$destination/needs.py")" = 644 ]
-  [ "$(stat -c %a "$destination/dashboard-open.py")" = 644 ]
-  rm -rf "$TEST_ROOT/source"
-  run "$TEST_ROOT/bin with spaces/herdr-lane"
-  [ "$status" -eq 0 ]
-  [ "$output" = "installed lane fixture" ]
-  [ ! -e "$TEST_ROOT/bin with spaces/herdr" ]
-  [ ! -e "$TEST_ROOT/config/herdr/config.toml" ]
-}
-
-@test "lanes defaults to machine-local data and bin directories" {
-  lanes_fixture
-  source_installer XDG_DATA_HOME= HERDR_INSTALL_DIR= bash -c '
-    source "$1/tools/herdr/install.sh"
-    DOTFILES_ROOT="$TEST_ROOT/source"
-    main --install-lanes
-  ' _ "$REPO_ROOT"
-  [ "$status" -eq 0 ]
-  [ -L "$HOME/.local/share/dotfiles/herdr-lanes" ]
-  assert_symlink_target "$HOME/.local/bin/herdr-lane" "$HOME/.local/share/dotfiles/herdr-lanes/lane.py"
-  [ ! -e "$HOME/.local/bin/lane" ]
-  [[ "$output" == *"No legacy lane command"* ]]
-}
-
-@test "lanes removes only its owned legacy symlink, including dangling links and XDG paths with spaces" {
-  lanes_fixture
-  local data
-  for data in "$HOME/.local/share" "$TEST_ROOT/data with spaces"; do
-    ln -s "$data/dotfiles/herdr-lanes/lane.py" "$TEST_ROOT/bin/lane"
-    source_installer XDG_DATA_HOME="$data" bash -c '
-      source "$1/tools/herdr/install.sh"
-      DOTFILES_ROOT="$TEST_ROOT/source"
-      main --install-lanes
-    ' _ "$REPO_ROOT"
-    [ "$status" -eq 0 ]
-    [[ "$output" == *"Removed legacy lane symlink"* ]]
-    [ ! -L "$TEST_ROOT/bin/lane" ]
-    assert_symlink_target "$TEST_ROOT/bin/herdr-lane" "$data/dotfiles/herdr-lanes/lane.py"
-    cmp "$TEST_ROOT/source/tools/herdr/lanes/lane.py" "$data/dotfiles/herdr-lanes/lane.py"
-  done
-}
-
-@test "lanes preserves regular files, directories and foreign legacy symlinks" {
-  lanes_fixture
-  local kind target legacy="$TEST_ROOT/bin/lane"
-  for kind in file directory foreign lookalike traversal; do
-    target="$TEST_ROOT/foreign-product"
-    case "$kind" in
-      file) printf 'product command\n' >"$legacy" ;;
-      directory)
-        mkdir "$legacy"
-        printf 'keep\n' >"$legacy/sentinel"
-        ;;
-      foreign) ln -s "$target" "$legacy" ;;
-      lookalike)
-        target="$XDG_DATA_HOME/dotfiles/herdr-lanes-foreign/lane.py"
-        ln -s "$target" "$legacy"
-        ;;
-      traversal)
-        target="$XDG_DATA_HOME/dotfiles/herdr-lanes/../foreign/lane.py"
-        ln -s "$target" "$legacy"
-        ;;
-    esac
-    source_installer bash -c '
-      source "$1/tools/herdr/install.sh"
-      DOTFILES_ROOT="$TEST_ROOT/source"
-      main --install-lanes
-    ' _ "$REPO_ROOT"
-    [ "$status" -eq 0 ]
-    [[ "$output" == *"Preserved legacy lane path"* ]]
-    case "$kind" in
-      file) [ "$(<"$legacy")" = 'product command' ] ;;
-      directory) [ "$(<"$legacy/sentinel")" = keep ] ;;
-      *) assert_symlink_target "$legacy" "$target" ;;
-    esac
-    rm -rf "$legacy"
-  done
-}
-
-@test "lanes preserves a foreign relative legacy target under a symlinked command directory" {
-  lanes_fixture
-  local foreign="$TEST_ROOT/elsewhere/share/dotfiles/herdr-lanes"
-  mkdir -p "$HOME/.local" "$TEST_ROOT/elsewhere/bin" "$foreign"
-  printf 'foreign product\n' >"$foreign/lane.py"
-  ln -s "$TEST_ROOT/elsewhere/bin" "$HOME/.local/bin"
-  ln -s '../share/dotfiles/herdr-lanes/lane.py' "$HOME/.local/bin/lane"
-  source_installer XDG_DATA_HOME= HERDR_INSTALL_DIR= bash -c '
-    source "$1/tools/herdr/install.sh"
-    DOTFILES_ROOT="$TEST_ROOT/source"
-    main --install-lanes
-  ' _ "$REPO_ROOT"
-  [ "$status" -eq 0 ]
-  assert_symlink_target "$HOME/.local/bin/lane" '../share/dotfiles/herdr-lanes/lane.py'
-  [[ "$output" == *"Preserved legacy lane path"* ]]
-  [ "$(<"$foreign/lane.py")" = 'foreign product' ]
-  assert_symlink_target "$HOME/.local/bin/herdr-lane" "$HOME/.local/share/dotfiles/herdr-lanes/lane.py"
-}
-
-@test "lanes preserves the owned legacy command if new executable publication fails" {
-  lanes_fixture
-  local legacy="$TEST_ROOT/bin/lane" destination="$XDG_DATA_HOME/dotfiles/herdr-lanes"
-  ln -s "$destination/lane.py" "$legacy"
-  source_installer bash -c '
-    source "$1/tools/herdr/install.sh"
-    DOTFILES_ROOT="$TEST_ROOT/source"
-    publish_staged_file() { return 77; }
-    main --install-lanes
-  ' _ "$REPO_ROOT"
-  [ "$status" -eq 77 ]
-  assert_symlink_target "$legacy" "$destination/lane.py"
-  [ -x "$legacy" ]
-  [ ! -L "$TEST_ROOT/bin/herdr-lane" ]
-  [[ "$output" != *"Removed legacy"* ]]
-}
-
-@test "lanes replaces existing symlinks without writing through their targets" {
-  lanes_fixture
-  mkdir -p "$XDG_DATA_HOME/dotfiles" "$TEST_ROOT/untouched"
-  printf 'keep\n' >"$TEST_ROOT/untouched/sentinel"
-  ln -s "$TEST_ROOT/untouched" "$XDG_DATA_HOME/dotfiles/herdr-lanes"
-  ln -s "$TEST_ROOT/untouched" "$TEST_ROOT/bin/herdr-lane"
-  source_installer bash -c '
-    source "$1/tools/herdr/install.sh"
-    DOTFILES_ROOT="$TEST_ROOT/source"
-    main --install-lanes
-  ' _ "$REPO_ROOT"
-  [ "$status" -eq 0 ]
-  assert_symlink_target "$TEST_ROOT/bin/herdr-lane" "$XDG_DATA_HOME/dotfiles/herdr-lanes/lane.py"
-  cmp "$TEST_ROOT/source/tools/herdr/lanes/lane.py" "$XDG_DATA_HOME/dotfiles/herdr-lanes/lane.py"
-  [ "$(find "$TEST_ROOT/untouched" -mindepth 1 | wc -l)" -eq 1 ]
-  [ "$(<"$TEST_ROOT/untouched/sentinel")" = keep ]
-}
-
-@test "lanes refuses a regular file or directory at either public link" {
-  lanes_fixture
-  local path kind
-  mkdir -p "$XDG_DATA_HOME/dotfiles"
-  for path in "$TEST_ROOT/bin/herdr-lane" "$XDG_DATA_HOME/dotfiles/herdr-lanes"; do
-    for kind in file directory; do
-      if [ "$kind" = file ]; then
-        printf 'keep\n' >"$path"
-      else
-        mkdir "$path"
-        printf 'keep\n' >"$path/sentinel"
-      fi
-      source_installer bash -c '
-        source "$1/tools/herdr/install.sh"
-        DOTFILES_ROOT="$TEST_ROOT/source"
-        main --install-lanes
-      ' _ "$REPO_ROOT"
-      [ "$status" -ne 0 ]
-      [[ "$output" == *"Refusing to replace non-symlink"* ]]
-      if [ "$kind" = file ]; then
-        [ "$(<"$path")" = keep ]
-        rm "$path"
-      else
-        [ "$(<"$path/sentinel")" = keep ]
-        rm -r "$path"
-      fi
-      [ ! -L "$TEST_ROOT/bin/herdr-lane" ]
-      [ ! -L "$XDG_DATA_HOME/dotfiles/herdr-lanes" ]
-      [ "$(find "$XDG_DATA_HOME/dotfiles" -mindepth 1 | wc -l)" -eq 0 ]
-    done
-  done
-}
-
-@test "lanes repeated install reuses one version without staging litter" {
-  lanes_fixture
-  source_installer bash -c '
-    source "$1/tools/herdr/install.sh"
-    DOTFILES_ROOT="$TEST_ROOT/source"
-    main --install-lanes
-    before=$(readlink "$XDG_DATA_HOME/dotfiles/herdr-lanes")
-    main --install-lanes
-    [[ "$(readlink "$XDG_DATA_HOME/dotfiles/herdr-lanes")" == "$before" ]]
-  ' _ "$REPO_ROOT"
-  [ "$status" -eq 0 ]
-  [ "$(find "$XDG_DATA_HOME/dotfiles" -mindepth 1 -maxdepth 1 -type d -name '.herdr-lanes-*' | wc -l)" -eq 1 ]
-  [ "$(find "$XDG_DATA_HOME/dotfiles" -mindepth 1 -maxdepth 1 | wc -l)" -eq 2 ]
-  [ "$(find "$TEST_ROOT/bin" -mindepth 1 -maxdepth 1 | wc -l)" -eq 1 ]
-}
-
-@test "lanes each runtime content update retains the previous copied version" {
-  lanes_fixture
-  source_installer bash -c '
-    source "$1/tools/herdr/install.sh"
-    DOTFILES_ROOT="$TEST_ROOT/source"
-    main --install-lanes
-    for file in lane.py needs.py dashboard-open.py remote.py; do
-      before=$(readlink "$XDG_DATA_HOME/dotfiles/herdr-lanes")
-      cp "$before/$file" "$TEST_ROOT/previous"
-      printf "\n# refreshed\n" >>"$DOTFILES_ROOT/tools/herdr/lanes/$file"
-      main --install-lanes
-      after=$(readlink "$XDG_DATA_HOME/dotfiles/herdr-lanes")
-      [[ "$before" != "$after" ]]
-      cmp "$TEST_ROOT/previous" "$before/$file"
-      cmp "$DOTFILES_ROOT/tools/herdr/lanes/$file" "$after/$file"
-    done
-  ' _ "$REPO_ROOT"
-  [ "$status" -eq 0 ]
-  [ "$(find "$XDG_DATA_HOME/dotfiles" -maxdepth 1 -type d -name '.herdr-lanes-*' | wc -l)" -eq 5 ]
-}
-
-@test "lanes updates the directory symlink even when mv is not GNU" {
-  lanes_fixture
-  local actual_mv
-  actual_mv=$(command -v mv)
-  stub_command mv 'if [ "$1" = --version ]; then printf "other mv\n"; exit 0; fi; exec "$REAL_MV" "$@"'
-  source_installer REAL_MV="$actual_mv" bash -c '
-    source "$1/tools/herdr/install.sh"
-    DOTFILES_ROOT="$TEST_ROOT/source"
-    main --install-lanes
-    before=$(readlink "$XDG_DATA_HOME/dotfiles/herdr-lanes")
-    printf "\n# refreshed\n" >>"$DOTFILES_ROOT/tools/herdr/lanes/needs.py"
-    main --install-lanes
-    after=$(readlink "$XDG_DATA_HOME/dotfiles/herdr-lanes")
-    [[ "$before" != "$after" ]]
-    cmp "$DOTFILES_ROOT/tools/herdr/lanes/needs.py" "$after/needs.py"
-    [[ -z "$(find "$before" -name ".lanes-link.*")" ]]
-  ' _ "$REPO_ROOT"
+root = Path(sys.argv[1])
+config = (root / 'tools/herdr/config.toml.template').read_text()
+assert 'prefix+shift+l' not in config
+assert 'herdr-lane' not in config
+assert 'herdr-lanes/dashboard-open.py' not in config
+assert 'herdr-dashboard/dashboard-open.py' in config
+for name in ('Makefile', 'tools/herdr/install.sh', 'tools/herdr/README.md'):
+    assert 'herdr-lane' not in (root / name).read_text(), name
+assert not (root / 'tools/herdr/lanes').exists()
+PY
   [ "$status" -eq 0 ]
 }
 
-@test "lanes failed copy removes staging and leaves no public links" {
-  lanes_fixture
-  stub_command cp 'exit 73'
-  source_installer bash -c '
-    source "$1/tools/herdr/install.sh"
-    DOTFILES_ROOT="$TEST_ROOT/source"
-    main --install-lanes
-  ' _ "$REPO_ROOT"
-  [ "$status" -eq 73 ]
-  [ "$(find "$XDG_DATA_HOME/dotfiles" -mindepth 1 | wc -l)" -eq 0 ]
-  [ ! -L "$TEST_ROOT/bin/herdr-lane" ]
-}
+@test "dashboard keybinding runs the installed opener with spaced data roots" {
+  mkdir -p "$TEST_ROOT/data with spaces/dotfiles/herdr-dashboard"
+  printf 'print("installed opener ran")\n' >"$TEST_ROOT/data with spaces/dotfiles/herdr-dashboard/dashboard-open.py"
+  python3 - "$REPO_ROOT/tools/herdr/config.toml.template" "$TEST_ROOT/command" <<'PY'
+from pathlib import Path
+import sys
+import tomllib
 
-@test "lanes failed data link publication preserves old links and removes staging" {
-  lanes_fixture
-  source_installer bash -c '
-    source "$1/tools/herdr/install.sh"
-    DOTFILES_ROOT="$TEST_ROOT/source"
-    main --install-lanes
-  ' _ "$REPO_ROOT"
+config = tomllib.loads(Path(sys.argv[1]).read_text())
+command = next(item['command'] for item in config['keys']['command']
+               if item['key'] == 'prefix+shift+o')
+Path(sys.argv[2]).write_text(command)
+PY
+  run env HOME="$TEST_ROOT/home" XDG_DATA_HOME="$TEST_ROOT/data with spaces" \
+    /bin/sh -c "$(<"$TEST_ROOT/command")"
   [ "$status" -eq 0 ]
-  readlink "$XDG_DATA_HOME/dotfiles/herdr-lanes" >"$TEST_ROOT/previous-link"
-  printf '\n# refreshed\n' >>"$TEST_ROOT/source/tools/herdr/lanes/needs.py"
-  local actual_mv
-  actual_mv=$(command -v mv)
-  stub_command mv 'for arg in "$@"; do case "$arg" in */.lanes-link.*) exit 77;; esac; done; exec "$REAL_MV" "$@"'
-  source_installer REAL_MV="$actual_mv" bash -c '
-    source "$1/tools/herdr/install.sh"
-    DOTFILES_ROOT="$TEST_ROOT/source"
-    main --install-lanes
-  ' _ "$REPO_ROOT"
-  [ "$status" -eq 77 ]
-  [ "$(readlink "$XDG_DATA_HOME/dotfiles/herdr-lanes")" = "$(<"$TEST_ROOT/previous-link")" ]
-  assert_symlink_target "$TEST_ROOT/bin/herdr-lane" "$XDG_DATA_HOME/dotfiles/herdr-lanes/lane.py"
-  run find "$XDG_DATA_HOME/dotfiles" "$TEST_ROOT/bin" -name '.lanes.*' -o -name '.lanes-link.*' -o -name '.herdr-lane-link.*'
-  [ -z "$output" ]
-}
-
-@test "installed remote command resolves its sibling without source path discovery" {
-  mkdir -p "$HOME/orchard-local"
-  source_installer bash -c '
-    source "$1/tools/herdr/install.sh"
-    main --install-lanes
-  ' _ "$REPO_ROOT"
-  [ "$status" -eq 0 ]
-  run "$TEST_ROOT/bin/herdr-lane" --host fictional orchard-7 task.md
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"lane-hosts.json"* ]]
-  [[ "$output" != *"Traceback"* ]]
-  [[ "$output" != *"remote.py"* ]]
+  [ "$output" = 'installed opener ran' ]
 }
 
 @test "normal convergence never invokes Herdr plugin commands" {

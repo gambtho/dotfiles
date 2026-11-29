@@ -15,8 +15,8 @@ already has it.
 `install.sh` runs as the `herdr` phase of `bin/dot-install`:
 
 1. Refuses anything but Linux and macOS, and picks the upstream asset for the
-   host (`herdr-linux-*` or `herdr-macos-*`). The `--install-dashboard` and
-   `--install-lanes` modes stay Linux-only: they swap directories with GNU
+   host (`herdr-linux-*` or `herdr-macos-*`). The `--install-dashboard`
+   mode stays Linux-only: it swaps directories with GNU
    `mv -T`.
 2. Downloads the release pinned in `config/versions.env`, verifies it against
    the committed digest, and publishes it to `~/.local/bin/herdr` through a
@@ -46,278 +46,13 @@ Then run `herdr config check` and, only if it passes, apply with
 `herdr server reload-config`, not a server restart.
 
 Defaults keep priority Agent rows icon-only and show optional `$needs` workspace
-metadata (hidden at zero). Machine identity stays visible in the dashboard. This does not
-produce counts by itself: the optional heading reporter below sets them.
+metadata (hidden at zero). Machine identity stays visible in the dashboard. This
+template does not publish the count token itself; another supported integration may
+supply that machine-local metadata.
 
-## Set up a machine as a project home
+## Task and project workflow
 
-A project home has a `◆ <project>` heading, a needs publisher and a coordinator.
-Installing the lane runtime alone does not create these or update an existing config.
-With Herdr installed and running, and the project's `~/<project>-local` folder present,
-use this order (the examples use the fictional project `orchard`):
-
-1. From the canonical dotfiles checkout, run `make herdr-lanes`. This installs
-   the runtime only; it does not change sidebar preferences or start a harness.
-2. For an existing config, make a reviewed copy of its **full current contents**.
-   Change only `[ui.sidebar.spaces].rows` to the `$needs` row in
-   `tools/herdr/config.toml.template`; preserve all other preferences and bindings.
-   Do not refresh straight from the shipped template unless replacing every local
-   preference is intentional. Apply the reviewed copy through the backup path:
-
-   ```sh
-   HERDR_CONFIG_TEMPLATE=/absolute/path/to/reviewed.toml make herdr-config-refresh
-   herdr config check
-   # Only if the check passes:
-   herdr server reload-config
-   ```
-
-   A fresh config installed from the template already has this row. If validation
-   fails, correct the reviewed copy or restore the printed backup; do not reload.
-3. Run `herdr-lane orchard` to create the heading, Git anchor and needs publisher without
-   changing focus. Verify the publisher is running in the heading pane. If shell
-   startup blocks it, finish startup and run the publisher command printed by the
-   error there; do not resend a lane prompt or start Pi in the heading.
-4. Close the old project coordinator, wherever it runs, before starting its replacement.
-   This is a manual handover; the helper does not detect coordinators on other hosts.
-5. Run `herdr-lane orchard-coord`. A new coordinator goes first within its local group
-   and opens a shell in `~/orchard-local`; **no harness starts without a prompt**.
-6. In that coordinator shell, start the chosen harness yourself: for example,
-   `pi --name orchard-coord`, or `claude` for Claude Code. The workspace label and
-   agent session name are separate identities; the label does not name or rename
-   a manually started conversation. Use the chosen harness's own naming controls.
-
-### Open lanes and understand the runtime
-
-`make herdr-lanes` installs copied Python tools under
-`${XDG_DATA_HOME:-$HOME/.local/share}/dotfiles/herdr-lanes` and links
-`~/.local/bin/herdr-lane` to the installed copy. Like the dashboard, installs are
-content-addressed and published atomically; older copies remain for running
-publishers. First-use creation is serialized per project; an anchor with no HEAD
-retries its initial empty commit without overriding signing or hooks.
-No repository checkout is used at runtime, `bin/` stays unchanged,
-and `libexec/` never goes on PATH. An existing regular file at `herdr-lane` is not replaced.
-`HERDR_INSTALL_DIR` can override the command directory; the default popup assumes
-`~/.local/bin/herdr-lane`.
-
-After updating this checkout, run `make herdr-lanes` on each host to migrate.
-Do not run another installer that writes `~/.local/bin/lane` while `make herdr-lanes` runs.
-If `HERDR_INSTALL_DIR` overrides the command directory, serialize installers writing
-its old **lane** path instead. Ownership is checked sequentially; competing
-installers are not coordinated and no lock is taken.
-
-The install removes the old **lane** command only when it is a symlink into
-`${XDG_DATA_HOME:-$HOME/.local/share}/dotfiles/herdr-lanes/`, and only after
-publishing the new command. Regular files, directories and links pointing elsewhere
-are left alone, so another product can own that name. The installer reports whether
-the legacy command was removed, preserved or absent. No old-name alias is installed.
-If an existing popup uses the old command, change just its executable path to
-`~/.local/bin/herdr-lane` in a reviewed config copy, then use the
-[config refresh, check and reload procedure](#explicit-preference-refresh) above; installing
-the command does not overwrite your config.
-
-```sh
-herdr-lane orchard-12 "Read /absolute/orchard-local/lanes/task.md and follow it."
-# From ~/orchard-local, shorthand also works:
-herdr-lane 13
-```
-
-Projects are existing `~/<project>-local` folders. The longest matching folder
-name wins, including dashed names. A lane suffix is a number or `coord`; a bare
-project name prepares only its heading without changing focus. A prompt starts Pi with `--name <project>-<n>` (or `<project>-coord` for a prompted
-coordinator), matching the workspace label. Add `--agent claude` before the label to
-start Claude Code instead; that local form requires a regular
-`~/<project>-local/lanes/claude-lane-settings.json`. Without a prompt, only a shell is
-prepared.
-Avoid folders whose names collide with lane labels (for example `orchard-12-local`).
-
-First use creates an empty Git anchor at `~/.lane-anchors/<project>`, detached
-lane checkouts beside it under `<project>-lanes/`, and a `◆ <project>` workspace.
-The helper first creates its own workspace at the checkout with
-`DOTFILES_KEYRING_PROMPT=0` before shell startup, then attaches stock grouping to
-that exact workspace without relabelling an adopted checkout. Its shell then
-changes to the project folder. Existing matching labels or open checkouts are only focused: no rename,
-regrouping or input, even if a prompt was supplied. Duplicate labels are refused.
-New panes receive commands only after their shell is confirmed alone in the
-foreground. Labels and prompts with terminal control characters are rejected
-(multiline prompt text is supported). If startup still owns the pane (including a keyring prompt), the
-workspace remains open and nothing is typed there; finish startup and run Pi
-manually. This process check is not a general shell-prompt detector.
-
-The template binds **prefix+shift+l** to the lane popup; adding that binding to an
-existing config is separate from the sidebar-only refresh above. The heading pane
-runs `needs.py`, which shows the project's numbered/coord lanes and publishes `$needs`:
-grouped linked lanes blocked or reporting `phase=needs-decision`. Ungrouped lanes
-are marked in the pane summary but excluded from the badge. Zero is not total
-lane count. Count tokens expire within three minutes if updates stop.
-
-### Recover or undo a project home
-
-The needs publisher is pane-bound, stops with Ctrl-C and does not auto-respawn.
-After a Herdr server restart, open each project's heading pane and rerun:
-
-```sh
-python3 -B "${XDG_DATA_HOME:-$HOME/.local/share}/dotfiles/herdr-lanes/needs.py"
-```
-
-Run it in the heading, not a lane or operator shell: it uses that pane's workspace
-identity. Re-running `herdr-lane orchard` only finds the existing heading; it does not
-restart its publisher. Never restart a server just to apply preferences.
-
-For config undo, restore the exact backup printed by the refresh, run
-`herdr config check`, then reload only if valid. To undo project grouping entirely,
-closing the heading alone is insufficient: the unattended launcher refuses flat
-fallback while partial setup remains. First obtain approval and verify no project
-lanes or coordinator are running; close that project's workspaces, remove its
-registered detached worktrees with Git, then remove only that project's
-`~/.lane-anchors/orchard`, `~/.lane-anchors/orchard-lanes/` and
-`~/.lane-anchors/.orchard.lock`. Keep `~/orchard-local` and other projects untouched.
-Do not remove an active lock or worktree; config restoration alone does not undo grouping.
-
-The unattended `launch.py` groups when complete project heading/anchor setup exists:
-create at the lane checkout, attach no-focus, split at the source repo, close only
-its owned temporary shell, then start named Pi with receipt-controlled delivery.
-Wholly absent setup launches flat and says so; partial/broken/ambiguous setup stops.
-New local coordinators go first within their group before startup; existing ones
-stay focus-only. Remote lanes remain flat. Grouped child dragging is still upstream UI behavior.
-
-## Manual remote lanes
-
-`herdr-lane --host` starts a numbered lane on an already-enrolled saved Herdr machine:
-
-```sh
-herdr-lane --host build orchard-12 lanes/task.md
-```
-
-Install with `make herdr-lanes` on the calling machine only. Remote creation is flat,
-not grouped, even if the host has project anchors. It needs a running compatible Herdr
-server, Linux SSH, Python 3, rsync and existing mise/Pi executables (or Claude Code;
-see [Claude Code lanes](#claude-code-lanes)); it never installs,
-updates or starts a server. Selecting a different machine in the TUI does not route
-CLI commands. Every remote API call uses the bound saved-machine ID.
-
-The existing `~/orchard-local` folder holds a private `lane-hosts.json`. The host key
-is an explicit project-policy choice, not a way to send any project to any saved host.
-Prepare the prompt and adapted rules first; the tool does not rewrite paths in prose.
-Relative input paths resolve from that project-local folder, not the current directory.
-Absolute source paths (including a profile outside the project folder) also work.
-For example, after verifying the real saved ID, host, user and paths:
-
-```json
-{
-  "build": {
-    "machine_id": "0123456789abcdef0123456789abcdef",
-    "saved_target": "build-host",
-    "target": "build-host",
-    "session": "default",
-    "hostname": "build-machine",
-    "user": "worker",
-    "root": "/home/worker/projects/orchard-lanes",
-    "herdr": "/home/worker/.local/bin/herdr",
-    "mise": "/home/worker/.local/bin/mise",
-    "pi": "/home/worker/.pi/agent/bin/pi",
-    "transport": "tailscale",
-    "agents": "reports/build-AGENTS.md",
-    "rules": "reports/build-COMMON-RULES.md",
-    "profile": "/home/example/.pi/pr-reviews/example/project/learnings.md"
-  }
-}
-```
-
-`saved_target` and `session` must exactly match `herdr machine list --json` for that
-ID. The separate transfer `target` is a simple host alias (no `user@` or SSH URL).
-`transport` is `tailscale` or `ssh`, never an arbitrary command. Bind the real SSH
-hostname, effective user and HOME; `root` may have any name but must be an absolute,
-concrete path (no `..`) strictly under that user's HOME.
-Control characters and backslashes in interpolated values are refused. Keep this
-private binding out of the public dotfiles repository; no credentials belong in it.
-Locks live under `${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/lane-locks`.
-
-Before any remote change, the command compares a nonempty inventory of
-`(workspace_id, pane_id, terminal_id)` through transfer SSH, the saved-machine API,
-and transfer SSH again. Empty, changing or different inventories fail without a
-copy or launch. Focus and agent-status changes are ignored. This is observational
-session binding, not cryptographic proof against malicious/cloned peers or routing
-changes made concurrently by another operator.
-
-The prompt destination `lanes/<prompt-basename>` is **create-only**. Before any
-delivery or workspace creation, an existing file with different bytes is refused;
-choose a different prompt filename. Identical bytes are fine and the existing file
-is left unchanged. Prompt delivery uses `rsync -a --ignore-existing` and byte read-back,
-so a later launch cannot replace an earlier lane's unread task through this command.
-
-Running the command authorizes replacing the three coordinator-owned support files:
-`AGENTS.md`, `lanes/COMMON-RULES.md` and `review-profile/learnings.md`. A running lane
-reads the current shared rules/profile at those paths, just as local lanes do; these
-are not frozen per-lane copies or an automatic reload of already loaded context.
-The profile is read-only for the lane, not a separately edited cumulative store.
-Other files/profile stores remain untouched. Symlinked source files and existing
-destination symlinks, escaping paths and unexpected file types are refused. Support
-files use plain `rsync -a`; all four inputs receive full byte read-back and local
-sources are rechecked before startup. The coordinator owns semantic rule freshness.
-There is no multi-file rollback: partial delivery must be inspected and rechecked.
-
-A same-name existing workspace is only focused **on the remote server**, with no
-transfer or input, and exits 1 because the requested prompt was not sent. The laptop
-client's selected machine stays unchanged; select the workspace in Herdr to inspect.
-New workspaces preserve focus and set the keyring opt-out before shell startup. Only
-that new shell gets one `/bin/sh` startup command, with the hostname/user guard,
-absolute mise/Pi paths, native Pi `--name`, and the remote prompt path as initial argv.
-Command admission does not prove Pi/provider readiness or task completion.
-
-### Claude Code lanes
-
-Pi is the default. `--agent claude` starts Claude Code for either a local or bound
-remote lane:
-
-```sh
-herdr-lane --agent claude orchard-12 "Read /absolute/orchard-local/lanes/task.md and follow it."
-herdr-lane --host build --agent claude orchard-12 lanes/task.md
-```
-
-Both forms require the project-local `lanes/claude-lane-settings.json`; the local
-launcher refuses before creating a workspace when it is missing or non-regular and
-uses that same file with `--settings`. For a remote launch, the binding then needs
-`claude` (absolute path of the remote `claude` executable) instead of `mise` and `pi`.
-The settings file is a fifth input, delivered to `<root>/lanes/claude-lane-settings.json`.
-If it is missing the command refuses before any remote call. Like the prompt it is **create-only**: an
-existing remote copy with different bytes stops the launch before any delivery, and a
-matching copy is left unchanged, so running lanes keep the permissions they started with.
-To change it, update the project source and the host copy to the same bytes, with no
-Claude lane using it.
-
-The start command is `claude --settings <root>/lanes/claude-lane-settings.json --name
-<label> -- "Read <prompt> and follow it."`, after the same hostname/user guard, `cd`
-and a check that the delivered settings file still exists.
-`--settings` adds to the remote user's own Claude settings; it does not replace them.
-It passes no permission-mode or bypass flag. Claude must already trust `root` (a person
-accepts that once on the host); the command never answers a trust or other dialog.
-
-After the single start, it reads the new pane's Herdr `agent_status` up to ten times,
-one second between reads (each read has the usual 10-second limit), and sends nothing. `blocked` means a trust or other dialog is waiting:
-it exits 1 with "blocked on Claude trust/dialog"; inspect the pane, do not answer it or
-resend. `working`, `idle` or `done` from a pane Herdr identifies as Claude is printed
-as the observed status. If the status is still `unknown`, it reads the pane's processes
-once: a shell alone in the foreground means the start exited at once (for example a bad
-`claude` path or a missing settings file), and it exits 1 with "Claude did not start".
-Otherwise it prints "readiness unconfirmed". An unexpected status value exits 1 as
-uncertain. None of these proves task completion.
-
-Each external operation has a **10-second** outer limit, including connection time.
-Herdr's internal read-only discovery/probe may take longer; a cold call can therefore
-fail safely at this outer limit. No timeout increases or automatic mutation retries.
-After a create/run timeout, inspect the bound host and returned IDs: an error does
-not prove the operation was unapplied. Rerunning an existing label only focuses it;
-it never resumes a partial launch, resends the prompt or creates a replacement.
-
-If equal-size/equal-mtime stale bytes make rsync skip a support file, read-back fails
-and no lane starts. Inspect the intended source and destination, deliberately refresh
-only that source's mtime (for example `touch -- /verified/source`), verify it differs
-from the destination, then rerun delivery after inspection. Read-back still decides
-success; the tool never touches sources or adds force/checksum/delete flags itself.
-Exit 2 means invalid CLI usage; exit 1 means failed, incomplete or uncertain execution;
-exit 0 means the reported verification/admission succeeded, not merge readiness.
-Report return remains the explicit primary-first fetch in the remote-lane runbook.
-This command does not grant coordinator automation, profile maintenance or merge authority.
+Use the installed `lane` command for task creation, start, status and delivery. This repository no longer installs a second Herdr-specific lane launcher or project-home publisher. Herdr remains the pane runtime; task orchestration belongs to developerlanes.
 
 ## Optional project dashboard
 
@@ -328,11 +63,11 @@ atomically switches `herdr-dashboard` to that copy, and registers it with stock
 source checkout or opens a pane. Normal installation still does not touch plugins.
 Python 3.11+ with curses and the pinned Herdr must be on the pane's PATH.
 
-After both `make herdr-lanes` and `make herdr-dashboard`, **prefix+shift+o** focuses
-an existing `Projects` workspace and types nothing. If none is open, it creates `Projects` at the
-installed dashboard directory and runs `./dashboard.py` in its **primary pane**,
-not a plugin tab or split. The new shell has `DOTFILES_KEYRING_PROMPT=0` before
-startup; the opener also checks foreground-shell ownership before sending input.
+After `make herdr-dashboard`, **prefix+shift+o** focuses an existing `Projects`
+workspace and types nothing. If none is open, it creates `Projects` at the installed
+dashboard directory and runs `./dashboard.py` in its **primary pane**, not a plugin
+tab or split. The new shell has `DOTFILES_KEYRING_PROMPT=0` before startup; the
+opener also checks foreground-shell ownership before sending input.
 Duplicate `Projects` labels are refused; missing installs give an error/notification.
 
 Alternatively, the plugin remains available in a chosen workspace without stealing focus:
@@ -467,21 +202,9 @@ asset digests:
 
 API digests corroborate the downloaded bytes, not independent provenance or a
 signature. Matching hashes and installer tests do not certify a running-server
-upgrade. An isolated v0.9.5 server reports snapshot protocol **22**. The
-lane-coordinator launcher accepts integer protocol **19** with legacy version
-metadata unchanged, or integer **22** only with snapshot version exactly `0.9.5`.
-Other protocols, floats and malformed consumed response objects are rejected;
-this is an explicit compatibility allowlist, not a minimum-version rule.
-
-The isolated v0.9.5 Heeler version/ping checks pass. Actual Pi startup/readiness,
-prompt delivery, client-focus preservation, bridge transitions and layout recovery
-are not certified for this upgrade. Default-session panes can omit `HERDR_SESSION`;
-the launcher accepts that only after `herdr session list --json` identifies a unique
-default with the exact inherited socket path and intended name, and the path is an
-absolute local socket. Nothing is guessed or injected. Deterministic fixtures cover
-both accepted protocol/version profiles and matching/mismatched/missing default
-socket cases, not those unperformed live agent paths. This is not
-certification of live Heeler or phone access.
+upgrade. An isolated v0.9.5 server reports snapshot protocol **22**. Herdr integration
+checks cover the retained dashboard, agent-state bridge and prompt-state bridge; task
+launch compatibility is owned and tested by developerlanes rather than this repository.
 
 The intervening release notes include operational changes: v0.9.0 removes
 `--no-session` and changes client/server compatibility; v0.9.2 removes the
@@ -562,8 +285,8 @@ After integrating the reviewed source into the canonical checkout:
 
    For sidebar rows, merge `[ui.sidebar.agents]` and `[ui.sidebar.spaces]` from
    `tools/herdr/config.toml.template`: icon-only Agents and the optional `$needs`
-   token on Spaces. This is the same row used by the project-home setup above;
-   do not replace it with a workspace-only row that hides the count.
+   token on Spaces. Do not replace it with a workspace-only row that hides the count
+   when a supported integration publishes it.
 
 3. Remove only existing `[[keys.command]]` blocks whose `command` is exactly
    `devcontainer.open-shell` or `devcontainer.open-stop`. Preserve all other
