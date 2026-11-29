@@ -46,15 +46,12 @@ keyring-seal: ## Seal the keyring password to this machine's TPM and unlock at e
 keyring-seal-windows: ## WSL: keep a Windows DPAPI copy of the keyring password and unlock each time WSL starts
 	/usr/bin/python3 libexec/keyring seal-windows
 
-# ── Explicit Herdr preferences and project dashboard ───────────────────────────
+# ── Explicit Herdr preferences ─────────────────────────────────────────────────
 
-.PHONY: herdr-config-refresh herdr-dashboard
+.PHONY: herdr-config-refresh
 
 herdr-config-refresh: ## Back up and replace Herdr config with reviewed defaults (no reload)
 	bash tools/herdr/install.sh --refresh-config
-
-herdr-dashboard: ## Install and register an opt-in project dashboard pane (no pane opened)
-	bash tools/herdr/install.sh --install-dashboard
 
 # ── AI tools ──────────────────────────────────────────────────────────────────
 

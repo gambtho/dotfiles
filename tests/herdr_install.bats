@@ -73,15 +73,6 @@ aarch64 fb77c2232a05a8035421382c894392f4174e4e38a18e48af3dd0290157c3a7e2
 ASSETS
 }
 
-@test "the dashboard mode stays Linux-only on macOS" {
-  source_installer HERDR_OS=Darwin bash -c '
-    source "$1/tools/herdr/install.sh"
-    main --install-dashboard
-  ' _ "$REPO_ROOT"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Linux only"* ]]
-}
-
 @test "an unsupported architecture is refused" {
   source_installer HERDR_ARCH=riscv64 bash -c '
     source "$1/tools/herdr/install.sh"
@@ -400,49 +391,26 @@ PY
   done
 }
 
-@test "dashboard installs a stable copy and can be registered again" {
-  mkdir -p "$TEST_ROOT/bin"
-  cat >"$TEST_ROOT/bin/herdr" <<'SH'
-#!/bin/sh
-[ "$1 $2" = 'plugin link' ] || exit 80
-[ -x "$3/dashboard.py" ] && [ -x "$3/dashboard-open.py" ] && [ -f "$3/herdr-plugin.toml" ] || exit 81
-printf '%s\n' "$3" >>"$HOME/dashboard-links"
-SH
-  chmod +x "$TEST_ROOT/bin/herdr"
-  source_installer XDG_DATA_HOME="$TEST_ROOT/data with spaces" bash -c '
-    source "$1/tools/herdr/install.sh"
-    main --install-dashboard
-    main --install-dashboard
-  ' _ "$REPO_ROOT"
-  [ "$status" -eq 0 ]
-  local destination="$TEST_ROOT/data with spaces/dotfiles/herdr-dashboard"
-  [ -L "$destination" ]
-  cmp "$REPO_ROOT/tools/herdr/dashboard/dashboard.py" "$destination/dashboard.py"
-  cmp "$REPO_ROOT/tools/herdr/dashboard/dashboard-open.py" "$destination/dashboard-open.py"
-  [[ "$(readlink "$destination")" != *".dotfiles-worktrees"* ]]
-  [ "$(find "$TEST_ROOT/data with spaces/dotfiles" -maxdepth 1 -type d -name '.herdr-dashboard-*' | wc -l)" -eq 1 ]
-}
+@test "Projects dashboard and its binding are absent" {
+  run make -n -C "$REPO_ROOT" herdr-dashboard
+  [ "$status" -ne 0 ]
+  run python3 - "$REPO_ROOT" <<'PY'
+from pathlib import Path
+import sys
 
-@test "dashboard content update switches the copy while retaining the old version" {
-  mkdir -p "$TEST_ROOT/source/tools/herdr/dashboard" "$TEST_ROOT/bin"
-  cp "$REPO_ROOT"/tools/herdr/dashboard/{dashboard.py,dashboard-open.py,herdr-plugin.toml} "$TEST_ROOT/source/tools/herdr/dashboard/"
-  printf '#!/bin/sh\nexit 0\n' >"$TEST_ROOT/bin/herdr"
-  chmod +x "$TEST_ROOT/bin/herdr"
-  source_installer XDG_DATA_HOME="$TEST_ROOT/data" bash -c '
-    source "$1/tools/herdr/install.sh"
-    DOTFILES_ROOT="$TEST_ROOT/source"
-    main --install-dashboard
-    before=$(readlink "$TEST_ROOT/data/dotfiles/herdr-dashboard")
-    printf "\n# refreshed\n" >>"$DOTFILES_ROOT/tools/herdr/dashboard/dashboard.py"
-    main --install-dashboard
-    after=$(readlink "$TEST_ROOT/data/dotfiles/herdr-dashboard")
-    [[ "$before" != "$after" && -f "$before/dashboard.py" ]]
-    cmp "$DOTFILES_ROOT/tools/herdr/dashboard/dashboard.py" "$after/dashboard.py"
-  ' _ "$REPO_ROOT"
+root = Path(sys.argv[1])
+config = (root / 'tools/herdr/config.toml.template').read_text()
+assert 'prefix+shift+o' not in config
+assert 'herdr-dashboard' not in config
+assert 'Projects dashboard' not in (root / 'tools/herdr/README.md').read_text()
+assert not (root / 'tools/herdr/dashboard').exists()
+for name in ('Makefile', 'tools/herdr/install.sh'):
+    assert '--install-dashboard' not in (root / name).read_text(), name
+PY
   [ "$status" -eq 0 ]
 }
 
-@test "legacy Herdr lane launcher surfaces are absent while dashboard stays installed" {
+@test "legacy Herdr lane launcher surfaces are absent" {
   run make -n -C "$REPO_ROOT" herdr-lanes
   [ "$status" -ne 0 ]
   run python3 - "$REPO_ROOT" <<'PY'
@@ -454,31 +422,12 @@ config = (root / 'tools/herdr/config.toml.template').read_text()
 assert 'prefix+shift+l' not in config
 assert 'herdr-lane' not in config
 assert 'herdr-lanes/dashboard-open.py' not in config
-assert 'herdr-dashboard/dashboard-open.py' in config
+assert 'dashboard-open.py' not in config
 for name in ('Makefile', 'tools/herdr/install.sh', 'tools/herdr/README.md'):
     assert 'herdr-lane' not in (root / name).read_text(), name
 assert not (root / 'tools/herdr/lanes').exists()
 PY
   [ "$status" -eq 0 ]
-}
-
-@test "dashboard keybinding runs the installed opener with spaced data roots" {
-  mkdir -p "$TEST_ROOT/data with spaces/dotfiles/herdr-dashboard"
-  printf 'print("installed opener ran")\n' >"$TEST_ROOT/data with spaces/dotfiles/herdr-dashboard/dashboard-open.py"
-  python3 - "$REPO_ROOT/tools/herdr/config.toml.template" "$TEST_ROOT/command" <<'PY'
-from pathlib import Path
-import sys
-import tomllib
-
-config = tomllib.loads(Path(sys.argv[1]).read_text())
-command = next(item['command'] for item in config['keys']['command']
-               if item['key'] == 'prefix+shift+o')
-Path(sys.argv[2]).write_text(command)
-PY
-  run env HOME="$TEST_ROOT/home" XDG_DATA_HOME="$TEST_ROOT/data with spaces" \
-    /bin/sh -c "$(<"$TEST_ROOT/command")"
-  [ "$status" -eq 0 ]
-  [ "$output" = 'installed opener ran' ]
 }
 
 @test "normal convergence never invokes Herdr plugin commands" {
