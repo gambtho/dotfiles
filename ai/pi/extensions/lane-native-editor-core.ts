@@ -200,18 +200,16 @@ export function sessionDirMatchesAlias(
   const normalized = resolve(sessionDir);
   const compare = process.platform === "win32" ? (value: string) => value.toLowerCase() : (value: string) => value;
   const aliasName = compare(alias);
-  return compare(basename(normalized)) === aliasName ||
-    (compare(basename(normalized)) === "pi-sessions" &&
-      compare(basename(dirname(normalized))) === aliasName);
+  return compare(basename(normalized)) === "pi-sessions" &&
+    compare(basename(dirname(normalized))) === aliasName;
 }
 
 function sessionDirLaneAlias(sessionDir: string | undefined): string | undefined {
   if (!sessionDir) return undefined;
   const normalized = resolve(sessionDir);
   const finalName = basename(normalized);
-  const candidate = finalName.toLowerCase() === "pi-sessions"
-    ? basename(dirname(normalized))
-    : finalName;
+  if (finalName.toLowerCase() !== "pi-sessions") return undefined;
+  const candidate = basename(dirname(normalized));
   if (!/^[a-z0-9][a-z0-9-]*-\d+$/i.test(candidate)) return undefined;
   return sessionDirMatchesAlias(sessionDir, candidate) ? candidate : undefined;
 }

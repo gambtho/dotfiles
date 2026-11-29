@@ -339,6 +339,15 @@ test("lane identity survives new sessions and duplicate live instances", async (
   assert.ok(afterNew.tool("bash"), "/new preserves identity when the final instance stops");
 
   const customEditor = Symbol("custom editor");
+  const genericNumericSessionDir = sessionHarness(undefined, undefined, "", {
+    cwd: tmpdir(),
+    sessionId: "ordinary-numeric-session-dir",
+    sessionFile: "/runtime/review-42/current.jsonl",
+    sessionDir: "/runtime/review-42",
+  });
+  await genericNumericSessionDir.start({ reason: "startup" });
+  assert.equal(genericNumericSessionDir.tool("bash"), undefined);
+
   const restartedWithSessionDir = sessionHarness(undefined, customEditor, "", {
     cwd,
     sessionId: "fresh-process-session",
