@@ -443,6 +443,8 @@ test("lane authorizer allows only parsed read-only GraphQL API commands", (t) =>
     `gh api graphql -f query='query Safe { node(id: """x \\""" ) { id } } # """) { id } } mutation Unsafe { updateIssue(input: {}) { issue { id } } }' -f operationName=Unsafe`,
     `gh api graphql -f query='query Safe { node(id: [01]) { id } }'`,
     `gh api graphql -F query='{repo}'`,
+    `gh api graphql -f query='query Safe($term: String!) { search(query: $term, type: REPOSITORY) { repositoryCount } }' -F term=@secrets.txt`,
+    `gh api graphql -f query='query Safe($term: String!) { search(query: $term, type: REPOSITORY) { repositoryCount } }' -F term=@-`,
     `gh api graphql -f query='query Safe { node(id: "\\uD800") { id } }'`,
     `gh api graphql -f query='query Safe($x: Int @validate(value: $other)) { viewer { login } }'`,
   ];

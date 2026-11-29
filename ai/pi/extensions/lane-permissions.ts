@@ -853,6 +853,8 @@ function authorizeGraphql(words: string[]): AuthorizerVerdict {
     const key = field.slice(0, separator);
     const value = field.slice(separator + 1);
     if (!key) return { kind: "defer" };
+    // gh expands typed @file and @- values outside the permission pipeline.
+    if (typed && value.startsWith("@")) return { kind: "defer" };
     if (key === "query") {
       if (typed || query !== undefined) return { kind: "defer" };
       query = value;
