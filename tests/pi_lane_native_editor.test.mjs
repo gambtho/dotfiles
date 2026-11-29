@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
 
 import {
   installLaneNativeEditor,
+  sessionDirMatchesAlias,
   withoutPiDirectoryEnvironment,
 } from "../ai/pi/extensions/lane-native-editor-core.ts";
 
@@ -184,6 +185,22 @@ function sessionHarness(name, editor, initialEditorText = "", identity = {}) {
   };
 }
 
+test("lane session markers stay outside the real agent root", () => {
+  const root = mkdtempSync(join(tmpdir(), "pi-lane-session-root-"));
+  const agent = join(root, "agent");
+  mkdirSync(join(agent, "dotfiles-6"), { recursive: true });
+  const linked = join(root, "linked-agent");
+  symlinkSync(agent, linked);
+  try {
+    assert.equal(
+      sessionDirMatchesAlias(join(linked, "dotfiles-6"), "dotfiles-6", agent),
+      false,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("lane bash cleanup matches Pi's Windows environment casing", () => {
   const environment = {
     pi_coding_agent_dir: "shared-agent",
@@ -243,6 +260,7 @@ test("lane identity survives new sessions and duplicate live instances", async (
 
   await first.stop({ reason: "new" });
   const afterFirstNew = sessionHarness(undefined, undefined, "", {
+    cwd,
     sessionId: "after-first-new",
     sessionDir: "/runtime/dotfiles-6/pi-sessions",
   });
@@ -292,6 +310,7 @@ test("lane identity survives new sessions and duplicate live instances", async (
 
   await duplicate.stop({ reason: "new" });
   const afterNew = sessionHarness(undefined, undefined, "", {
+    cwd,
     sessionId: "after-new-session",
     sessionDir: "/runtime/dotfiles-6/pi-sessions",
   });

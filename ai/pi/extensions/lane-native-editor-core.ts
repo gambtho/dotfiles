@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -165,7 +166,12 @@ function laneBranchAlias(cwd: string): string | undefined {
 }
 
 function pathKey(path: string, platform = process.platform): string {
-  const resolved = resolve(path);
+  let resolved = resolve(path);
+  try {
+    resolved = realpathSync(resolved);
+  } catch {
+    // A not-yet-created session directory still needs lexical containment checks.
+  }
   return platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 
@@ -176,10 +182,13 @@ function isInside(root: string, target: string, platform = process.platform): bo
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
-function sessionDirMatchesAlias(sessionDir: string | undefined, alias: string): boolean {
+export function sessionDirMatchesAlias(
+  sessionDir: string | undefined,
+  alias: string,
+  configuredAgentDir = normalizeShellPath(process.env.PI_CODING_AGENT_DIR) ?? join(homedir(), ".pi", "agent"),
+): boolean {
   if (!sessionDir) return false;
-  const agentDir = normalizeShellPath(process.env.PI_CODING_AGENT_DIR) ?? join(homedir(), ".pi", "agent");
-  if (isInside(agentDir, sessionDir)) return false;
+  if (isInside(configuredAgentDir, sessionDir)) return false;
   const compare = process.platform === "win32" ? (value: string) => value.toLowerCase() : (value: string) => value;
   const aliasName = compare(alias);
   return compare(basename(sessionDir)) === aliasName ||
