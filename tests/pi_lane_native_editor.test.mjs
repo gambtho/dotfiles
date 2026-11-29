@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +9,12 @@ import {
   installLaneNativeEditor,
   withoutPiDirectoryEnvironment,
 } from "../ai/pi/extensions/lane-native-editor-core.ts";
+
+function laneCheckout() {
+  const root = mkdtempSync(join(tmpdir(), "pi-lane-worktree-"));
+  execFileSync("git", ["init", "-q", "-b", "lane/dotfiles-6", root]);
+  return root;
+}
 
 function sessionHarness(name, editor, initialEditorText = "", identity = {}) {
   const listeners = new Map();
@@ -99,7 +105,20 @@ function sessionHarness(name, editor, initialEditorText = "", identity = {}) {
       return { status: result.status, stdout: result.stdout, stderr: result.stderr };
     },
     };
-  });
+  }, ({ shellPath }) => ({
+    async exec(command, commandCwd, options) {
+      const result = spawnSync(shellPath || "bash", ["-lc", command], {
+        cwd: commandCwd,
+        encoding: "utf8",
+        env: options.env,
+      });
+      options.onData?.(Buffer.from(result.stdout + result.stderr));
+      return {
+        exitCode: result.status,
+        output: result.stdout + result.stderr,
+      };
+    },
+  }));
   return {
     async start(event = {}) {
       await ready;
@@ -121,6 +140,16 @@ function sessionHarness(name, editor, initialEditorText = "", identity = {}) {
         sessionManager: {
           getSessionId: () => sessionId,
           getSessionFile: () => sessionFile,
+        },
+      });
+    },
+    async userBash(command) {
+      const event = { type: "user_bash", command, cwd, excludeFromContext: false };
+      return listeners.get("user_bash")?.(event, {
+        cwd,
+        sessionManager: {
+          getSessionName: () => name,
+          getSessionId: () => sessionId,
         },
       });
     },
@@ -152,7 +181,9 @@ test("lane-started Pi preserves normalized Bash settings", async () => {
   process.env.HERDR_ENV = "1";
   process.env.HERDR_PANE_ID = "lane:p1";
   process.env.HERDR_WORKSPACE_ID = "lane";
-  const lane = sessionHarness("dotfiles-186", undefined, "", {
+  const cwd = laneCheckout();
+  const lane = sessionHarness("dotfiles-6", undefined, "", {
+    cwd,
     settings: {
       shellCommandPrefix: "source ~/.profile",
       shellPath: "~/bin/custom-bash",
@@ -161,17 +192,21 @@ test("lane-started Pi preserves normalized Bash settings", async () => {
   await lane.start();
   assert.equal(lane.bashOptions().commandPrefix, "source ~/.profile");
   assert.equal(lane.bashOptions().shellPath, `${process.env.HOME}/bin/custom-bash`);
+  rmSync(cwd, { recursive: true, force: true });
 });
 
 test("lane identity survives new sessions and duplicate live instances", async () => {
   process.env.HERDR_ENV = "1";
   process.env.HERDR_PANE_ID = "lane:p1";
   process.env.HERDR_WORKSPACE_ID = "lane";
-  const first = sessionHarness("dotfiles-187", undefined, "", {
+  const cwd = laneCheckout();
+  const first = sessionHarness("dotfiles-6", undefined, "", {
+    cwd,
     sessionId: "shared-lane-session",
     sessionFile: "/shared/lane.jsonl",
   });
-  const duplicate = sessionHarness("dotfiles-187", undefined, "", {
+  const duplicate = sessionHarness("dotfiles-6", undefined, "", {
+    cwd,
     sessionId: "shared-lane-session",
     sessionFile: "/shared/lane.jsonl",
   });
@@ -185,28 +220,51 @@ test("lane identity survives new sessions and duplicate live instances", async (
   await restartedWhileLive.start();
   assert.ok(restartedWhileLive.tool("bash"), "a child inherits a live lane file identity");
 
-  const transition = sessionHarness("dotfiles-188", undefined, "", {
-    sessionId: "transition-lane-session",
-    sessionFile: "/shared/transition-lane.jsonl",
+  await first.stop({ reason: "new" });
+  const afterFirstNew = sessionHarness(undefined, undefined, "", {
+    sessionId: "after-first-new",
   });
-  await transition.start();
-  await transition.stop({ reason: "new" });
-  const afterNew = sessionHarness(undefined, undefined, "", {
-    sessionId: "after-new-session",
-  });
-  await afterNew.start({
+  await afterFirstNew.start({
     reason: "new",
-    previousSessionFile: "/shared/transition-lane.jsonl",
+    previousSessionFile: "/shared/lane.jsonl",
   });
-  assert.ok(afterNew.tool("bash"), "/new preserves the lane identity through shutdown/start");
+  assert.ok(afterFirstNew.tool("bash"), "/new preserves one live instance's outgoing identity");
+  await afterFirstNew.stop({ reason: "reload" });
+  const reloaded = sessionHarness(undefined, undefined, "", {
+    cwd,
+    sessionId: "after-first-new",
+    sessionFile: "after-first-new.jsonl",
+  });
+  await reloaded.start({ reason: "reload" });
+  assert.ok(reloaded.tool("bash"), "/reload preserves the current lane session identity");
+  await reloaded.stop({ reason: "resume" });
+  const resumedOrdinary = sessionHarness(undefined, undefined, "", {
+    cwd,
+    sessionId: "ordinary-resume",
+  });
+  await resumedOrdinary.start({
+    reason: "resume",
+    previousSessionFile: "after-first-new.jsonl",
+  });
+  assert.equal(resumedOrdinary.tool("bash"), undefined, "resume does not transfer lane identity");
 
-  await first.stop();
   const child = sessionHarness(undefined, undefined, "", {
     sessionId: "later-lane-child",
     parentSession: "shared-lane-session",
   });
   await child.start();
   assert.ok(child.tool("bash"), "one duplicate shutdown does not erase a live lane identity");
+
+  await duplicate.stop({ reason: "new" });
+  const afterNew = sessionHarness(undefined, undefined, "", {
+    sessionId: "after-new-session",
+  });
+  await afterNew.start({
+    reason: "new",
+    previousSessionFile: "/shared/lane.jsonl",
+  });
+  assert.ok(afterNew.tool("bash"), "/new preserves identity when the final instance stops");
+  rmSync(cwd, { recursive: true, force: true });
 });
 
 test("lane-started Pi strips agent directories from bash children only in lanes", async () => {
@@ -215,6 +273,8 @@ test("lane-started Pi strips agent directories from bash children only in lanes"
   const savedBashEnv = process.env.BASH_ENV;
   const fixture = mkdtempSync(join(tmpdir(), "pi-lane-bash-env-"));
   const bashEnv = join(fixture, "startup.sh");
+  const cwd = join(fixture, "lane-worktree");
+  execFileSync("git", ["init", "-q", "-b", "lane/dotfiles-6", cwd]);
   writeFileSync(
     bashEnv,
     "printf '%s|%s\\n' \"$PI_CODING_AGENT_DIR\" \"$PI_CODING_AGENT_SESSION_DIR\" >&2\n",
@@ -241,22 +301,36 @@ test("lane-started Pi strips agent directories from bash children only in lanes"
       return { stdout: result.stdout, stderr: result.stderr };
     };
 
-    const lane = sessionHarness("dotfiles-185", undefined, "", {
+    const lane = sessionHarness("dotfiles-6", undefined, "", {
+      cwd,
       sessionId: "lane-session",
     });
     await lane.start();
     assert.deepEqual(await runBash(lane), { stdout: "[null,null]", stderr: "|\n" });
 
     const laneChild = sessionHarness(undefined, undefined, "", {
+      cwd,
       sessionId: "lane-child",
       parentSession: "lane-session",
     });
     await laneChild.start();
     assert.deepEqual(await runBash(laneChild), { stdout: "[null,null]", stderr: "|\n" });
+    const laneUserBash = await lane.userBash(command);
+    assert.ok(laneUserBash?.operations, "lane user Bash must supply sanitized operations");
+    const userResult = await laneUserBash.operations.exec(command, process.cwd(), { onData: () => {} });
+    assert.equal(userResult.exitCode, 0);
+    assert.ok(!userResult.output?.includes("/shared/pi-agent"));
 
     const interactive = sessionHarness("Refactor auth", undefined);
     await interactive.start();
     assert.deepEqual(await runBash(interactive), {
+      stdout: '["/shared/pi-agent","/shared/pi-sessions"]',
+      stderr: "/shared/pi-agent|/shared/pi-sessions\n",
+    });
+
+    const numericSameBranch = sessionHarness("review-42", undefined, "", { cwd });
+    await numericSameBranch.start();
+    assert.deepEqual(await runBash(numericSameBranch), {
       stdout: '["/shared/pi-agent","/shared/pi-sessions"]',
       stderr: "/shared/pi-agent|/shared/pi-sessions\n",
     });

@@ -68,9 +68,23 @@ type BashToolOptions = {
 
 type BashToolFactory<Tool> = (cwd: string, options: BashToolOptions) => Tool;
 
+type BashOperationOptions = {
+  onData(data: Buffer): void;
+  signal?: AbortSignal;
+  timeout?: number;
+  env?: Record<string, string | undefined>;
+};
+
+type BashOperations = {
+  exec(command: string, cwd: string, options: BashOperationOptions): Promise<{ exitCode: number | null }>;
+};
+
+type BashOperationsFactory = (options: { shellPath?: string }) => BashOperations;
+
 type ExtensionApi<Tool> = {
   on(event: "session_start", listener: (event: SessionStartEvent, ctx: SessionStartContext) => void): void;
   on(event: "session_shutdown", listener: (event: SessionShutdownEvent, ctx: SessionShutdownContext) => void): void;
+  on(event: "user_bash", listener: () => { operations: BashOperations } | undefined): void;
   registerTool(tool: Tool): void;
   getSettings(): { shellCommandPrefix?: string; shellPath?: string };
 };
@@ -130,7 +144,8 @@ function normalizeShellPath(input: string | undefined): string | undefined {
   return normalized;
 }
 
-function isLaneBranch(cwd: string): boolean {
+function isLaneBranch(cwd: string, sessionName: string | undefined): boolean {
+  if (!sessionName) return false;
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
   );
@@ -141,7 +156,7 @@ function isLaneBranch(cwd: string): boolean {
       timeout: 5_000,
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();
-    return branch.startsWith("lane/");
+    return branch === `lane/${sessionName}`;
   } catch {
     return false;
   }
@@ -165,21 +180,29 @@ export function isLaneSession(
 export function installLaneNativeEditor<Tool>(
   pi: ExtensionApi<Tool>,
   createBashTool: BashToolFactory<Tool>,
+  createBashOperations: BashOperationsFactory,
 ): void {
   let laneBashRegistered = false;
+  let laneUserBashOperations: BashOperations | undefined;
   const ownedRefs = new Map<string, Set<string>>();
 
   pi.on("session_start", (event, ctx) => {
     const sessionId = ctx.sessionManager?.getSessionId?.();
     const sessionFile = ctx.sessionManager?.getSessionFile?.();
     const parentSession = ctx.sessionManager?.getHeader?.()?.parentSession;
-    const laneSession = isLaneSession(ctx.sessionManager?.getSessionName?.());
-    const laneBashRoot = laneSession && isLaneBranch(ctx.cwd);
+    const sessionName = ctx.sessionManager?.getSessionName?.();
+    const laneSession = isLaneSession(sessionName);
+    const laneBashRoot = laneSession && isLaneBranch(ctx.cwd, sessionName);
     const refs = laneSessionRefs();
     const transitions = laneSessionTransitions();
-    const previousSessionFile = event.previousSessionFile;
-    const transitioned = Boolean(previousSessionFile && transitions.has(previousSessionFile));
-    if (transitioned && previousSessionFile) transitions.delete(previousSessionFile);
+    const transitionFile = event.reason === "reload"
+      ? sessionFile
+      : event.previousSessionFile;
+    const transitioned = Boolean(
+      event.reason && event.reason !== "resume" && event.reason !== "startup" &&
+      transitionFile && transitions.has(transitionFile),
+    );
+    if (transitioned && transitionFile) transitions.delete(transitionFile);
     const laneBashSession = laneBashRoot || transitioned ||
       Boolean(parentSession && refs.has(parentSession));
     if (laneBashSession && sessionId) {
@@ -193,14 +216,22 @@ export function installLaneNativeEditor<Tool>(
     }
     if (laneBashSession && !laneBashRegistered) {
       const settings = pi.getSettings();
+      const shellPath = normalizeShellPath(settings.shellPath);
       pi.registerTool(createBashTool(process.cwd(), {
         commandPrefix: settings.shellCommandPrefix,
-        shellPath: normalizeShellPath(settings.shellPath),
+        shellPath,
         spawnHook: (spawn) => ({
           ...spawn,
           env: withoutPiDirectoryEnvironment(spawn.env),
         }),
       }));
+      const operations = createBashOperations({ shellPath });
+      laneUserBashOperations = {
+        exec: (command, cwd, options) => operations.exec(command, cwd, {
+          ...options,
+          env: withoutPiDirectoryEnvironment(options.env ?? process.env),
+        }),
+      };
       laneBashRegistered = true;
     }
     if (!ctx.hasUI || !laneSession) return;
@@ -257,20 +288,22 @@ export function installLaneNativeEditor<Tool>(
     }
   });
 
+  pi.on("user_bash", () => laneUserBashOperations ? {
+    operations: laneUserBashOperations,
+  } : undefined);
+
   pi.on("session_shutdown", (event, ctx) => {
     const sessionId = ctx.sessionManager?.getSessionId?.();
     if (!sessionId) return;
     const refs = laneSessionRefs();
     const sessionFile = ctx.sessionManager?.getSessionFile?.();
-    const keepTransition = event.reason !== undefined && event.reason !== "quit";
+    const keepTransition = event.reason === "new" || event.reason === "reload" ||
+      event.reason === "fork";
     for (const ref of ownedRefs.get(sessionId) ?? []) {
+      if (keepTransition && ref === sessionFile) laneSessionTransitions().add(ref);
       const count = refs.get(ref) ?? 0;
-      if (count <= 1) {
-        refs.delete(ref);
-        if (keepTransition && ref === sessionFile) laneSessionTransitions().add(ref);
-      } else {
-        refs.set(ref, count - 1);
-      }
+      if (count <= 1) refs.delete(ref);
+      else refs.set(ref, count - 1);
     }
     ownedRefs.delete(sessionId);
   });
