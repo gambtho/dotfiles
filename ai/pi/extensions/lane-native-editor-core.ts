@@ -31,6 +31,7 @@ type SessionStartContext = {
   sessionManager?: {
     getSessionName?(): string | undefined;
     getSessionId?(): string;
+    getSessionFile?(): string | undefined;
     getHeader?(): { parentSession?: string } | null;
   };
 };
@@ -62,15 +63,34 @@ type ExtensionApi<Tool> = {
   getSettings(): { shellCommandPrefix?: string; shellPath?: string };
 };
 
-const LANE_SESSION_IDS = Symbol.for("dotfiles.pi.lane-session-ids");
+const LANE_SESSION_REFS = Symbol.for("dotfiles.pi.lane-session-refs");
 
-function laneSessionIds(): Set<string> {
+function laneSessionRefs(): Map<string, number> {
   const root = globalThis as unknown as Record<symbol, unknown>;
-  const existing = root[LANE_SESSION_IDS];
-  if (existing instanceof Set) return existing as Set<string>;
-  const created = new Set<string>();
-  root[LANE_SESSION_IDS] = created;
+  const existing = root[LANE_SESSION_REFS];
+  if (existing instanceof Map) return existing as Map<string, number>;
+  const created = new Map<string, number>();
+  root[LANE_SESSION_REFS] = created;
   return created;
+}
+
+export function withoutPiDirectoryEnvironment(
+  env: Readonly<Record<string, string | undefined>>,
+  platform = process.platform,
+): Record<string, string | undefined> {
+  const cleaned = { ...env };
+  if (platform === "win32") {
+    for (const name of Object.keys(cleaned)) {
+      const key = name.toLowerCase();
+      if (key === "pi_coding_agent_dir" || key === "pi_coding_agent_session_dir") {
+        delete cleaned[name];
+      }
+    }
+    return cleaned;
+  }
+  delete cleaned.PI_CODING_AGENT_DIR;
+  delete cleaned.PI_CODING_AGENT_SESSION_DIR;
+  return cleaned;
 }
 
 function normalizeShellPath(input: string | undefined): string | undefined {
@@ -108,25 +128,33 @@ export function installLaneNativeEditor<Tool>(
   createBashTool: BashToolFactory<Tool>,
 ): void {
   let laneBashRegistered = false;
+  const ownedRefs = new Map<string, Set<string>>();
 
   pi.on("session_start", (_event, ctx) => {
     const sessionId = ctx.sessionManager?.getSessionId?.();
+    const sessionFile = ctx.sessionManager?.getSessionFile?.();
     const parentSession = ctx.sessionManager?.getHeader?.()?.parentSession;
     const laneSession = isLaneSession(ctx.sessionManager?.getSessionName?.());
-    const ids = laneSessionIds();
-    const laneBashSession = laneSession || Boolean(parentSession && ids.has(parentSession));
-    if (laneBashSession && sessionId) ids.add(sessionId);
+    const refs = laneSessionRefs();
+    const laneBashSession = laneSession || Boolean(parentSession && refs.has(parentSession));
+    if (laneBashSession && sessionId) {
+      const owned = ownedRefs.get(sessionId) ?? new Set<string>();
+      for (const ref of [sessionId, sessionFile].filter((value): value is string => Boolean(value))) {
+        if (owned.has(ref)) continue;
+        refs.set(ref, (refs.get(ref) ?? 0) + 1);
+        owned.add(ref);
+      }
+      ownedRefs.set(sessionId, owned);
+    }
     if (laneBashSession && !laneBashRegistered) {
       const settings = pi.getSettings();
       pi.registerTool(createBashTool(process.cwd(), {
         commandPrefix: settings.shellCommandPrefix,
         shellPath: normalizeShellPath(settings.shellPath),
-        spawnHook: (spawn) => {
-          const env = { ...spawn.env };
-          delete env.PI_CODING_AGENT_DIR;
-          delete env.PI_CODING_AGENT_SESSION_DIR;
-          return { ...spawn, env };
-        },
+        spawnHook: (spawn) => ({
+          ...spawn,
+          env: withoutPiDirectoryEnvironment(spawn.env),
+        }),
       }));
       laneBashRegistered = true;
     }
@@ -186,6 +214,13 @@ export function installLaneNativeEditor<Tool>(
 
   pi.on("session_shutdown", (_event, ctx) => {
     const sessionId = ctx.sessionManager?.getSessionId?.();
-    if (sessionId) laneSessionIds().delete(sessionId);
+    if (!sessionId) return;
+    const refs = laneSessionRefs();
+    for (const ref of ownedRefs.get(sessionId) ?? []) {
+      const count = refs.get(ref) ?? 0;
+      if (count <= 1) refs.delete(ref);
+      else refs.set(ref, count - 1);
+    }
+    ownedRefs.delete(sessionId);
   });
 }

@@ -5,12 +5,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { installLaneNativeEditor } from "../ai/pi/extensions/lane-native-editor-core.ts";
+import {
+  installLaneNativeEditor,
+  withoutPiDirectoryEnvironment,
+} from "../ai/pi/extensions/lane-native-editor-core.ts";
 
 function sessionHarness(name, editor, initialEditorText = "", identity = {}) {
   const listeners = new Map();
   const sessionId = identity.sessionId ?? `session-${name ?? "unnamed"}`;
   const header = identity.parentSession ? { parentSession: identity.parentSession } : null;
+  const sessionFile = identity.sessionFile ?? `${identity.sessionId ?? name ?? "unnamed"}.jsonl`;
   const tools = new Map();
   let bashOptions;
   let footer = Symbol("custom footer");
@@ -104,11 +108,17 @@ function sessionHarness(name, editor, initialEditorText = "", identity = {}) {
         sessionManager: {
           getSessionName: () => name,
           getSessionId: () => sessionId,
+          getSessionFile: () => sessionFile,
           getHeader: () => header,
         },
       });
     },
     ui,
+    async stop() {
+      await listeners.get("session_shutdown")?.({}, {
+        sessionManager: { getSessionId: () => sessionId },
+      });
+    },
     tool(name) {
       return tools.get(name);
     },
@@ -120,6 +130,18 @@ function sessionHarness(name, editor, initialEditorText = "", identity = {}) {
     },
   };
 }
+
+test("lane bash cleanup matches Pi's Windows environment casing", () => {
+  const environment = {
+    pi_coding_agent_dir: "shared-agent",
+    PI_CODING_AGENT_SESSION_DIR: "shared-sessions",
+    KEEP: "yes",
+  };
+  assert.deepEqual(withoutPiDirectoryEnvironment(environment, "win32"), { KEEP: "yes" });
+  assert.deepEqual(withoutPiDirectoryEnvironment({ pi_coding_agent_dir: "keep" }, "linux"), {
+    pi_coding_agent_dir: "keep",
+  });
+});
 
 test("lane-started Pi preserves normalized Bash settings", async () => {
   process.env.HERDR_ENV = "1";
@@ -134,6 +156,37 @@ test("lane-started Pi preserves normalized Bash settings", async () => {
   await lane.start();
   assert.equal(lane.bashOptions().commandPrefix, "source ~/.profile");
   assert.equal(lane.bashOptions().shellPath, `${process.env.HOME}/bin/custom-bash`);
+});
+
+test("lane identity survives new sessions and duplicate live instances", async () => {
+  process.env.HERDR_ENV = "1";
+  process.env.HERDR_PANE_ID = "lane:p1";
+  process.env.HERDR_WORKSPACE_ID = "lane";
+  const first = sessionHarness("dotfiles-187", undefined, "", {
+    sessionId: "shared-lane-session",
+    sessionFile: "/shared/lane.jsonl",
+  });
+  const duplicate = sessionHarness("dotfiles-187", undefined, "", {
+    sessionId: "shared-lane-session",
+    sessionFile: "/shared/lane.jsonl",
+  });
+  await first.start();
+  await duplicate.start();
+
+  const restarted = sessionHarness(undefined, undefined, "", {
+    sessionId: "new-lane-session",
+    parentSession: "/shared/lane.jsonl",
+  });
+  await restarted.start();
+  assert.ok(restarted.tool("bash"), "a /new session inherits the lane identity");
+
+  await first.stop();
+  const child = sessionHarness(undefined, undefined, "", {
+    sessionId: "later-lane-child",
+    parentSession: "shared-lane-session",
+  });
+  await child.start();
+  assert.ok(child.tool("bash"), "one duplicate shutdown does not erase a live lane identity");
 });
 
 test("lane-started Pi strips agent directories from bash children only in lanes", async () => {
