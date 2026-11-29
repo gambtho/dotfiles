@@ -6,9 +6,23 @@ if [[ -r "$HOME/.zshenv.local" ]]; then
   source "$HOME/.zshenv.local"
 fi
 
-for d in "$HOME/bin" "$HOME/.local/bin"; do
-  if [[ -d "$d" ]]; then
-    path=("$d" "${(@)path:#"$d"}")
+managed_path=false
+for d in "$HOME/.pi/agent/bin" "${DOTFILES:-$HOME/.dotfiles}/bin" \
+  "${ZSH:-$HOME/.dotfiles}/bin"; do
+  if [[ ":$PATH:" == *":$d:"* ]]; then
+    managed_path=true
   fi
 done
+
+# Remove only the user-bin entries so unrelated paths retain their relative
+# order. Keep managed commands first when they were already inherited.
+path=("${(@)path:#"$HOME/.local/bin"}")
+path=("${(@)path:#"$HOME/bin"}")
+if [[ "$managed_path" == true ]]; then
+  [[ -d "$HOME/.local/bin" ]] && path+=("$HOME/.local/bin")
+  [[ -d "$HOME/bin" ]] && path+=("$HOME/bin")
+else
+  [[ -d "$HOME/bin" ]] && path=("$HOME/bin" $path)
+  [[ -d "$HOME/.local/bin" ]] && path=("$HOME/.local/bin" $path)
+fi
 export PATH

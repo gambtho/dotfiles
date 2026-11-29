@@ -394,8 +394,32 @@ install_dotfiles() {
   # shellcheck disable=SC2034  # consumed by the dynamically scoped callee
   local overwrite_all=false backup_all=false skip_all="$NON_INTERACTIVE"
   local -a SKIPPED_DESTINATIONS=()
+  local migrated_zshenv=false
 
-  link_managed_pairs "$DOTFILES_ROOT" "$HOME" interactive
+  # Migrate before the generic linker sees .zshenv. Otherwise choosing its
+  # backup policy strands the old file at an arbitrary backup name that the
+  # managed startup file cannot load.
+  if [[ -f "$HOME/.zshenv" && ! -L "$HOME/.zshenv" ]]; then
+    if [[ -e "$HOME/.zshenv.local" || -L "$HOME/.zshenv.local" ]]; then
+      log_error "Cannot migrate $HOME/.zshenv: $HOME/.zshenv.local already exists."
+    fi
+    mv -- "$HOME/.zshenv" "$HOME/.zshenv.local"
+    migrated_zshenv=true
+  fi
+
+  if ! link_managed_pairs "$DOTFILES_ROOT" "$HOME" interactive; then
+    if [[ "$migrated_zshenv" == true && ! -e "$HOME/.zshenv" && ! -L "$HOME/.zshenv" ]]; then
+      mv -- "$HOME/.zshenv.local" "$HOME/.zshenv"
+    fi
+    return 1
+  fi
+  if [[ "$migrated_zshenv" == true &&
+    "$(readlink "$HOME/.zshenv" 2>/dev/null || true)" != "$DOTFILES_ROOT/core/shell/zshenv.symlink" ]]; then
+    if [[ ! -e "$HOME/.zshenv" && ! -L "$HOME/.zshenv" ]]; then
+      mv -- "$HOME/.zshenv.local" "$HOME/.zshenv"
+    fi
+    return 1
+  fi
 
   if [ ${#SKIPPED_DESTINATIONS[@]} -gt 0 ]; then
     log_warning "${#SKIPPED_DESTINATIONS[@]} destination(s) left UNLINKED because a real file or directory occupies them:"

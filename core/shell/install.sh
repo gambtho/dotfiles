@@ -60,7 +60,7 @@ install_zshenv() {
 
   SKIPPED_DESTINATIONS=()
   if ! link_managed_file \
-      "$ROOT/core/shell/zshenv.symlink" "$HOME/.zshenv" replace-symlinks; then
+    "$ROOT/core/shell/zshenv.symlink" "$HOME/.zshenv" replace-symlinks; then
     if [[ "$migrated" == true && ! -e "$HOME/.zshenv" && ! -L "$HOME/.zshenv" ]]; then
       mv -- "$HOME/.zshenv.local" "$HOME/.zshenv"
     fi

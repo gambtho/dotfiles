@@ -114,6 +114,25 @@ run_loader() {
   [ "${lines[2]}" = "${lines[1]}" ]
 }
 
+@test "non-login zsh preserves managed command precedence from an inherited PATH" {
+  mkdir -p "$HOME/.local/bin" "$HOME/bin" "$HOME/.pi/agent/bin" "$HOME/.dotfiles/bin"
+  for command in "$HOME/.local/bin/pi" "$HOME/.pi/agent/bin/pi" \
+    "$HOME/.local/bin/gh" "$HOME/.dotfiles/bin/gh"; do
+    printf '#!/bin/sh\n' >"$command"
+    chmod +x "$command"
+  done
+  ln -s "$REPO_ROOT/core/shell/zshenv.symlink" "$HOME/.zshenv"
+
+  run env -i HOME="$HOME" \
+    PATH="$HOME/.dotfiles/bin:$HOME/.pi/agent/bin:/usr/bin:/bin:$HOME/.local/bin:$HOME/bin" \
+    zsh -c 'command -v pi; command -v gh; print -r -- "$PATH"'
+
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "$HOME/.pi/agent/bin/pi" ]
+  [ "${lines[1]}" = "$HOME/.dotfiles/bin/gh" ]
+  [ "${lines[2]}" = "$HOME/.dotfiles/bin:$HOME/.pi/agent/bin:/usr/bin:/bin:$HOME/.local/bin:$HOME/bin" ]
+}
+
 @test "login zsh keeps preferring local mise over home bin mise" {
   mkdir -p "$HOME/.local/bin" "$HOME/bin"
   printf '%s\n' '#!/bin/sh' 'printf "printf local"' >"$HOME/.local/bin/mise"
@@ -153,6 +172,19 @@ run_loader() {
   run env -i HOME="$HOME" PATH="/usr/bin:/bin" zsh -c 'print -r -- "$EXISTING_ZSHENV"'
   [ "$status" -eq 0 ]
   [ "$output" = preserved ]
+}
+
+@test "bootstrap preserves an existing zshenv as local startup content" {
+  printf '%s\n' 'export EXISTING_ZSHENV=preserved' >"$HOME/.zshenv"
+
+  run env HOME="$HOME" BOOTSTRAP_SOURCE_ONLY=1 bash -c '
+    source "$1/libexec/bootstrap"
+    install_dotfiles
+  ' _ "$REPO_ROOT"
+
+  [ "$status" -eq 0 ]
+  assert_symlink_target "$HOME/.zshenv" "$REPO_ROOT/core/shell/zshenv.symlink"
+  [ "$(cat "$HOME/.zshenv.local")" = 'export EXISTING_ZSHENV=preserved' ]
 }
 
 @test "shell installer restores zshenv when managed link creation fails" {
