@@ -20,9 +20,7 @@ function sessionHarness(name, editor, initialEditorText = "", identity = {}) {
   const listeners = new Map();
   const sessionId = identity.sessionId ?? `session-${name ?? "unnamed"}`;
   const header = identity.parentSession ? { parentSession: identity.parentSession } : null;
-  const sessionFile = identity.fileless
-    ? undefined
-    : identity.sessionFile ?? `${identity.sessionId ?? name ?? "unnamed"}.jsonl`;
+  const sessionFile = identity.sessionFile ?? `${identity.sessionId ?? name ?? "unnamed"}.jsonl`;
   const cwd = identity.cwd ?? process.cwd();
   const tools = new Map();
   let activeTools = identity.activeTools ?? ["bash"];
@@ -298,26 +296,11 @@ test("lane identity survives new sessions and duplicate live instances", async (
   });
   assert.ok(afterNew.tool("bash"), "/new preserves identity when the final instance stops");
 
-  const filelessLane = sessionHarness("dotfiles-6", undefined, "", {
-    cwd,
-    sessionId: "fileless-lane",
-    fileless: true,
-  });
-  await filelessLane.start();
-  await filelessLane.stop({ reason: "new" });
-  const afterFilelessNew = sessionHarness(undefined, undefined, "", {
-    cwd,
-    sessionId: "after-fileless-new",
-    fileless: true,
-  });
-  await afterFilelessNew.start({ reason: "new" });
-  assert.ok(afterFilelessNew.tool("bash"), "fileless lane /new preserves identity");
-
   const restartedWithSessionDir = sessionHarness(undefined, undefined, "", {
     cwd,
     sessionId: "fresh-process-session",
-    sessionFile: "/runtime/pi-sessions/dotfiles-6/current.jsonl",
-    sessionDir: "/runtime/pi-sessions/dotfiles-6",
+    sessionFile: "/runtime/dotfiles-6/pi-sessions/current.jsonl",
+    sessionDir: "/runtime/dotfiles-6/pi-sessions",
   });
   await restartedWithSessionDir.start({ reason: "startup" });
   assert.ok(restartedWithSessionDir.tool("bash"), "a per-lane session directory identifies restarts");

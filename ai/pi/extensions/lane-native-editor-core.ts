@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
-import { basename, delimiter, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 type EditorComponent = unknown;
@@ -94,7 +94,6 @@ type ExtensionApi<Tool> = {
 
 const LANE_SESSION_IDS = Symbol.for("dotfiles.pi.lane-session-ids");
 const LANE_SESSION_TRANSITIONS = Symbol.for("dotfiles.pi.lane-session-transitions");
-const LANE_FILELESS_TRANSITIONS = Symbol.for("dotfiles.pi.lane-fileless-transitions");
 
 function laneSessionIds(): Map<string, number> {
   const root = globalThis as unknown as Record<symbol, unknown>;
@@ -111,15 +110,6 @@ function laneSessionTransitions(): Map<string, number> {
   if (existing instanceof Map) return existing as Map<string, number>;
   const created = new Map<string, number>();
   root[LANE_SESSION_TRANSITIONS] = created;
-  return created;
-}
-
-function laneFilelessTransitions(): { count: number } {
-  const root = globalThis as unknown as Record<symbol, unknown>;
-  const existing = root[LANE_FILELESS_TRANSITIONS];
-  if (existing && typeof existing === "object") return existing as { count: number };
-  const created = { count: 0 };
-  root[LANE_FILELESS_TRANSITIONS] = created;
   return created;
 }
 
@@ -174,6 +164,12 @@ function laneBranchAlias(cwd: string): string | undefined {
   }
 }
 
+function sessionDirMatchesAlias(sessionDir: string | undefined, alias: string): boolean {
+  if (!sessionDir) return false;
+  return basename(sessionDir) === alias ||
+    (basename(sessionDir) === "pi-sessions" && basename(dirname(sessionDir)) === alias);
+}
+
 function laneShellEnvironment(env: Readonly<Record<string, string | undefined>>): Record<string, string | undefined> {
   const withPiBin = { ...env };
   const pathKey = Object.keys(withPiBin).find((name) => name.toLowerCase() === "path") ?? "PATH";
@@ -219,7 +215,7 @@ export function installLaneNativeEditor<Tool>(
     const branchAlias = laneBranchAlias(ctx.cwd);
     const laneBashRoot = Boolean(branchAlias && (
       (laneSession && branchAlias === sessionName) ||
-      (sessionDir && basename(sessionDir) === branchAlias &&
+      (sessionDirMatchesAlias(sessionDir, branchAlias) &&
         process.env.HERDR_ENV === "1" &&
         Boolean(process.env.HERDR_PANE_ID) &&
         Boolean(process.env.HERDR_WORKSPACE_ID))
@@ -231,7 +227,6 @@ export function installLaneNativeEditor<Tool>(
       : event.previousSessionFile;
     const transitionAllowed = event.reason === "new" || event.reason === "reload" ||
       event.reason === "fork";
-    const filelessTransitions = laneFilelessTransitions();
     let transitioned = Boolean(
       transitionAllowed && transitionFile && (transitions.get(transitionFile) ?? 0) > 0,
     );
@@ -239,9 +234,6 @@ export function installLaneNativeEditor<Tool>(
       const count = transitions.get(transitionFile) ?? 0;
       if (count <= 1) transitions.delete(transitionFile);
       else transitions.set(transitionFile, count - 1);
-    } else if (transitionAllowed && !transitionFile && filelessTransitions.count > 0) {
-      filelessTransitions.count -= 1;
-      transitioned = true;
     }
     const laneBashSession = laneBashRoot || transitioned ||
       Boolean(parentSession && ids.has(parentSession));
@@ -341,8 +333,6 @@ export function installLaneNativeEditor<Tool>(
       if (sessionFile) {
         const transitions = laneSessionTransitions();
         transitions.set(sessionFile, (transitions.get(sessionFile) ?? 0) + 1);
-      } else {
-        laneFilelessTransitions().count += 1;
       }
     }
     if (ownedIds.delete(sessionId)) {
