@@ -39,7 +39,6 @@ STAGED_MARKER=""
 STAGED_CONFIG=""
 DOWNLOAD_DIR=""
 STAGED_DASHBOARD=""
-STAGED_LANES=""
 STAGED_LINK=""
 
 cleanup() {
@@ -49,13 +48,12 @@ cleanup() {
   done
   [[ -n "$DOWNLOAD_DIR" ]] && rm -rf -- "$DOWNLOAD_DIR"
   [[ -n "$STAGED_DASHBOARD" ]] && rm -rf -- "$STAGED_DASHBOARD"
-  [[ -n "$STAGED_LANES" ]] && rm -rf -- "$STAGED_LANES"
   return 0
 }
 trap cleanup EXIT
 
 # The binary and config install runs on Linux and macOS, from the pinned
-# upstream asset for each. The dashboard and lanes modes stay Linux-only: their
+# upstream asset for each. The dashboard mode stays Linux-only: its
 # version-directory swaps rely on GNU mv -T.
 herdr_asset_os() {
   local os="${HERDR_OS:-$(uname -s)}"
@@ -254,7 +252,7 @@ install_dashboard() {
   local root="${XDG_DATA_HOME:-$HOME/.local/share}/dotfiles" digest version destination
   # Versioned copies keep the Python and manifest coherent across updates. The
   # public link switches atomically; an open pane keeps its loaded version.
-  digest=$(cd "$source" && sha256sum dashboard.py herdr-plugin.toml | sha256sum | cut -d ' ' -f 1)
+  digest=$(cd "$source" && sha256sum dashboard.py dashboard-open.py herdr-plugin.toml | sha256sum | cut -d ' ' -f 1)
   prepare_destination_directory "$root"
   version="$root/.herdr-dashboard-$digest"
   destination="$root/herdr-dashboard"
@@ -264,8 +262,8 @@ install_dashboard() {
   fi
   if [[ ! -d "$version" ]]; then
     STAGED_DASHBOARD=$(mktemp -d "$root/.dashboard.XXXXXX")
-    command cp "$source/dashboard.py" "$source/herdr-plugin.toml" "$STAGED_DASHBOARD/"
-    chmod 0755 "$STAGED_DASHBOARD/dashboard.py"
+    command cp "$source/dashboard.py" "$source/dashboard-open.py" "$source/herdr-plugin.toml" "$STAGED_DASHBOARD/"
+    chmod 0755 "$STAGED_DASHBOARD/dashboard.py" "$STAGED_DASHBOARD/dashboard-open.py"
     chmod 0644 "$STAGED_DASHBOARD/herdr-plugin.toml"
     command mv -T -- "$STAGED_DASHBOARD" "$version"
     STAGED_DASHBOARD=""
@@ -279,66 +277,6 @@ install_dashboard() {
   log_success "Dashboard copy installed at $destination."
 }
 
-install_lanes() {
-  local source="$DOTFILES_ROOT/tools/herdr/lanes"
-  local root="${XDG_DATA_HOME:-$HOME/.local/share}/dotfiles" digest version destination path
-  local lane="$HERDR_INSTALL_DIR/herdr-lane" legacy="$HERDR_INSTALL_DIR/lane" target managed
-  destination="$root/herdr-lanes"
-  # Refuse both public-path conflicts before publishing either link.
-  for path in "$destination" "$lane"; do
-    if [[ -e "$path" && ! -L "$path" ]]; then
-      printf 'Refusing to replace non-symlink lanes path: %s\n' "$path" >&2
-      return 1
-    fi
-  done
-  digest=$(cd "$source" && sha256sum lane.py needs.py dashboard-open.py remote.py | sha256sum | cut -d ' ' -f 1)
-  prepare_destination_directory "$root"
-  prepare_destination_directory "$HERDR_INSTALL_DIR"
-  version="$root/.herdr-lanes-$digest"
-  # Copy one coherent runtime; keep older versions for already-running commands.
-  if [[ ! -d "$version" ]]; then
-    STAGED_LANES=$(mktemp -d "$root/.lanes.XXXXXX")
-    command cp "$source/lane.py" "$source/needs.py" "$source/dashboard-open.py" "$source/remote.py" "$STAGED_LANES/"
-    chmod 0755 "$STAGED_LANES/lane.py"
-    chmod 0644 "$STAGED_LANES/needs.py" "$STAGED_LANES/dashboard-open.py" "$STAGED_LANES/remote.py"
-    command mv -T -- "$STAGED_LANES" "$version"
-    STAGED_LANES=""
-  fi
-  STAGED_LINK=$(mktemp "$root/.lanes-link.XXXXXX")
-  rm -f -- "$STAGED_LINK"
-  ln -s "$version" "$STAGED_LINK"
-  # This target is a directory symlink: always replace the link itself. Like
-  # the version-directory rename above, this Linux installer requires mv -T.
-  command mv -Tf -- "$STAGED_LINK" "$destination"
-  STAGED_LINK=""
-  STAGED_LINK=$(mktemp "$HERDR_INSTALL_DIR/.herdr-lane-link.XXXXXX")
-  rm -f -- "$STAGED_LINK"
-  ln -s "$destination/lane.py" "$STAGED_LINK"
-  publish_staged_file "$STAGED_LINK" "$lane"
-  STAGED_LINK=""
-  log_success "Lane runtime copy installed at $destination; command at $lane."
-
-  # Retire only our old link, after publishing its replacement. Normalize dots
-  # without following the runtime-directory symlink (or requiring a live target).
-  if [[ -L "$legacy" ]]; then
-    target=$(readlink -- "$legacy")
-    # Relative targets are based at the link's physical containing directory.
-    [[ "$target" == /* ]] || target="$(cd -P -- "$HERDR_INSTALL_DIR" && pwd -P)/$target"
-    managed=$(realpath -ms -- "$destination")
-    case "$(realpath -ms -- "$target")" in
-      "$managed/"*)
-        rm -- "$legacy"
-        log_info "Removed legacy lane symlink at $legacy."
-        ;;
-      *) log_info "Preserved legacy lane path at $legacy: not a managed runtime symlink." ;;
-    esac
-  elif [[ -e "$legacy" ]]; then
-    log_info "Preserved legacy lane path at $legacy: not a managed runtime symlink."
-  else
-    log_info "No legacy lane command at $legacy."
-  fi
-}
-
 report_plan() {
   printf 'Herdr install plan:\n'
   printf '  version:    %s\n' "$HERDR_VERSION"
@@ -350,7 +288,7 @@ report_plan() {
 
 main() {
   if (($# > 1)); then
-    printf 'Usage: install.sh [--check|--refresh-config|--install-dashboard|--install-lanes]\n' >&2
+    printf 'Usage: install.sh [--check|--refresh-config|--install-dashboard]\n' >&2
     return 2
   fi
   case "${1:-}" in
@@ -365,11 +303,6 @@ main() {
     --install-dashboard)
       require_platform >/dev/null
       install_dashboard
-      return
-      ;;
-    --install-lanes)
-      require_platform >/dev/null
-      install_lanes
       return
       ;;
     '') ;;
