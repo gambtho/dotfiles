@@ -413,11 +413,11 @@ install_dotfiles() {
     fi
     return 1
   fi
-  if [[ "$migrated_zshenv" == true &&
-    "$(readlink "$HOME/.zshenv" 2>/dev/null || true)" != "$DOTFILES_ROOT/core/shell/zshenv.symlink" ]]; then
+  if [[ "$(readlink "$HOME/.zshenv" 2>/dev/null || true)" != "$DOTFILES_ROOT/core/shell/zshenv.symlink" ]]; then
     if [[ ! -e "$HOME/.zshenv" && ! -L "$HOME/.zshenv" ]]; then
       mv -- "$HOME/.zshenv.local" "$HOME/.zshenv"
     fi
+    log_warning "$HOME/.zshenv could not be linked."
     return 1
   fi
 

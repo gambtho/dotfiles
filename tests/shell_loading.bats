@@ -187,6 +187,25 @@ run_loader() {
   [ "$(cat "$HOME/.zshenv.local")" = 'export EXISTING_ZSHENV=preserved' ]
 }
 
+@test "bootstrap fails when zshenv linking fails on a fresh home" {
+  stub_command ln '
+    for argument in "$@"; do
+      [[ "$argument" == */core/shell/zshenv.symlink ]] && exit 73
+    done
+    exec /usr/bin/ln "$@"
+  '
+
+  run env HOME="$HOME" BOOTSTRAP_SOURCE_ONLY=1 bash -c '
+    source "$1/libexec/bootstrap"
+    install_dotfiles
+  ' _ "$REPO_ROOT"
+
+  [ "$status" -ne 0 ]
+  [ ! -e "$HOME/.zshenv" ]
+  [ ! -L "$HOME/.zshenv" ]
+  [[ "$output" != *"Symlinks installed"* ]]
+}
+
 @test "shell installer restores zshenv when managed link creation fails" {
   printf '%s\n' 'export EXISTING_ZSHENV=preserved' >"$HOME/.zshenv"
   stub_command ln 'exit 73'
