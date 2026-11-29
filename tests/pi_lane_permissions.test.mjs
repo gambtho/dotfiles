@@ -1,15 +1,25 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { readFileSync, mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
 import {
   authorizeLaneBashCommand,
+  authorizeLaneBashUnits,
   permissionServiceModulePath,
+  registerLaneScratchRoot,
 } from "../ai/pi/extensions/lane-permissions.ts";
 
+const SESSION_NAME = "test-42";
+const LANE_ENV = {
+  HERDR_ENV: "1",
+  HERDR_PANE_ID: "pane",
+  HERDR_WORKSPACE_ID: "workspace",
+};
+const LANE_CONTEXT = { sessionId: "session-42", sessionName: SESSION_NAME, env: LANE_ENV };
+const BOUND_ORIGINS = new Map();
 
 test("lane authorizer resolves the installed permission service", () => {
   assert.equal(
@@ -26,7 +36,7 @@ function git(cwd, ...args) {
 }
 
 function setupLinkedWorktree(t) {
-  const root = mkdtempSync(join(tmpdir(), "pi-lane-permissions-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "pi-lane-permissions-")));
   const primary = join(root, "primary");
   const worktree = join(root, "lane");
   const bare = join(root, "origin.git");
@@ -39,44 +49,197 @@ function setupLinkedWorktree(t) {
   git(primary, "remote", "add", "origin", bare);
   git(primary, "push", "origin", "main");
   git(primary, "remote", "set-head", "origin", "main");
-  git(primary, "worktree", "add", "-b", "lane/task", worktree, "main");
-  t.after(() => git(primary, "worktree", "remove", "--force", worktree));
-  return { root, primary, worktree };
+  git(primary, "config", "push.default", "simple");
+  git(primary, "config", "push.followTags", "false");
+  git(primary, "config", "push.recurseSubmodules", "no");
+  git(primary, "config", "submodule.recurse", "false");
+  git(primary, "config", "remote.origin.mirror", "false");
+  git(primary, "config", "core.fsmonitor", "false");
+  git(primary, "worktree", "add", "-b", `lane/${SESSION_NAME}`, worktree, "main");
+  git(worktree, "push", "-u", "origin", `lane/${SESSION_NAME}`);
+  BOUND_ORIGINS.set(worktree, git(worktree, "remote", "get-url", "origin"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  return { root, primary, worktree, bare };
 }
 
-test("lane authorizer allows only the current non-default branch to origin", (t) => {
-  const { worktree } = setupLinkedWorktree(t);
+function laneCommand(command, cwd, extra = {}) {
+  return authorizeLaneBashCommand(command, cwd, {
+    ...LANE_CONTEXT,
+    boundOriginUrl: BOUND_ORIGINS.get(cwd),
+    ...extra,
+  });
+}
 
-  assert.deepEqual(authorizeLaneBashCommand("git push origin lane/task", worktree), { kind: "defer" });
-  assert.deepEqual(authorizeLaneBashCommand("git push -u origin lane/task", worktree), { kind: "defer" });
-  assert.deepEqual(
-    authorizeLaneBashCommand("git push --set-upstream origin lane/task:refs/heads/lane/task", worktree),
-    { kind: "allow" },
-  );
-  assert.deepEqual(authorizeLaneBashCommand("git push origin other", worktree), { kind: "defer" });
-  assert.deepEqual(authorizeLaneBashCommand("git push origin main", worktree), { kind: "defer" });
-  assert.deepEqual(authorizeLaneBashCommand("git push origin lane/task:main", worktree), { kind: "defer" });
-  assert.deepEqual(authorizeLaneBashCommand("git push origin lane/task:refs/heads/lane/task", worktree), { kind: "allow" });
-  assert.deepEqual(authorizeLaneBashCommand("git push -u origin lane/task:refs/heads/lane/task", worktree), { kind: "allow" });
+function laneUnits(units, cwd, extra = {}) {
+  return authorizeLaneBashUnits(units, cwd, {
+    ...LANE_CONTEXT,
+    boundOriginUrl: BOUND_ORIGINS.get(cwd),
+    ...extra,
+  });
+}
+
+test("lane authorizer requires a real named lane session in its linked worktree", (t) => {
+  const { worktree, primary } = setupLinkedWorktree(t);
+
+  for (const context of [
+    {},
+    { sessionName: SESSION_NAME, env: {} },
+    { sessionName: "other-7", env: LANE_ENV },
+    { sessionName: SESSION_NAME, env: { ...LANE_ENV, HERDR_PANE_ID: "" } },
+  ]) {
+    assert.deepEqual(authorizeLaneBashCommand("git push", worktree, context), { kind: "defer" });
+  }
+  assert.deepEqual(laneCommand("git push", primary), { kind: "defer" });
+  assert.deepEqual(laneCommand("git push"), { kind: "defer" });
+  assert.deepEqual(laneCommand("git push", worktree), { kind: "allow" });
+});
+
+test("lane authorizer allows only proven conventional pushes to the bound origin", (t) => {
+  const { root, worktree, bare } = setupLinkedWorktree(t);
+  const branch = `lane/${SESSION_NAME}`;
+  const alternate = join(root, "alternate.git");
+  git(root, "init", "--bare", alternate);
+
+  assert.deepEqual(laneCommand("git push", worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand(`git push origin ${branch}`, worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand(`git push -u origin ${branch}`, worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand(`git push origin ${branch}:refs/heads/${branch}`, worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand("git push origin other", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("git push origin main", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`git push origin ${branch}:main`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`git push --force origin ${branch}`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`git push --no-verify origin ${branch}`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`git push origin ${branch} --tags`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`git -C ${worktree} push origin ${branch}`, worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand(`git -C ${root} push origin ${branch}`, worktree), { kind: "defer" });
+  const nested = join(worktree, "nested");
+  mkdirSync(nested);
+  git(nested, "init", "-b", "main");
+  writeFileSync(join(nested, "nested.txt"), "nested\n");
+  git(nested, "add", "nested.txt");
+  git(nested, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "nested");
+  git(nested, "remote", "add", "origin", alternate);
+  git(nested, "push", "origin", `main:${branch}`);
+  git(nested, "switch", "-c", branch);
+  mkdirSync(join(nested, "subdir"));
+  const nestedAlias = join(worktree, "nested-alias");
+  symlinkSync(join(nested, "subdir"), nestedAlias);
+  assert.deepEqual(laneCommand(`git -C ${nested} push origin ${branch}`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`git -C ${nestedAlias}/.. push origin ${branch}`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`git -C ${worktree} -c alias.push=!false push`, worktree), { kind: "defer" });
+
+  git(worktree, "remote", "set-url", "--push", "origin", alternate);
+  assert.deepEqual(laneCommand(`git push origin ${branch}`, worktree), { kind: "defer" });
+  git(worktree, "remote", "set-url", "--delete", "--push", "origin", alternate);
+  git(worktree, "remote", "set-url", "origin", alternate);
+  assert.deepEqual(laneCommand(`git push origin ${branch}`, worktree), { kind: "defer" });
+  git(worktree, "remote", "set-url", "origin", `${bare} `);
+  assert.deepEqual(laneCommand(`git push origin ${branch}`, worktree), { kind: "defer" });
+  git(worktree, "remote", "set-url", "origin", bare);
   git(worktree, "config", "push.followTags", "true");
-  assert.deepEqual(authorizeLaneBashCommand("git push origin lane/task:refs/heads/lane/task", worktree), { kind: "defer" });
-  git(worktree, "config", "--unset", "push.followTags");
+  assert.deepEqual(laneCommand("git push", worktree), { kind: "defer" });
+  git(worktree, "config", "push.followTags", "false");
+  git(worktree, "config", "push.default", "matching");
+  assert.deepEqual(laneCommand("git push", worktree), { kind: "defer" });
+  git(worktree, "config", "push.default", "simple");
   git(worktree, "config", "push.recurseSubmodules", "on-demand");
-  assert.deepEqual(authorizeLaneBashCommand("git push origin lane/task:refs/heads/lane/task", worktree), { kind: "defer" });
-  git(worktree, "config", "--unset", "push.recurseSubmodules");
-  git(worktree, "config", "submodule.recurse", "true");
-  assert.deepEqual(authorizeLaneBashCommand("git push origin lane/task:refs/heads/lane/task", worktree), { kind: "defer" });
-  git(worktree, "config", "--unset", "submodule.recurse");
-  assert.deepEqual(authorizeLaneBashCommand("git push --force origin lane/task", worktree), { kind: "defer" });
-  assert.deepEqual(authorizeLaneBashCommand("git push origin lane/task", worktree, { forwarded: true }), { kind: "defer" });
-  assert.deepEqual(authorizeLaneBashCommand("git reset --hard HEAD", worktree, { askingUnitCount: 2 }), { kind: "defer" });
-  assert.deepEqual(authorizeLaneBashCommand("git reset --hard HEAD", worktree, { fullCommand: "cd elsewhere && git reset --hard HEAD" }), { kind: "defer" });
-  git(worktree, "remote", "set-head", "origin", "--delete");
-  assert.deepEqual(authorizeLaneBashCommand("git push origin lane/task:refs/heads/lane/task", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("git push", worktree), { kind: "defer" });
+  git(worktree, "config", "push.recurseSubmodules", "only");
+  assert.deepEqual(laneCommand("git push", worktree), { kind: "defer" });
+  git(worktree, "config", "push.recurseSubmodules", "no");
+  git(worktree, "config", "remote.origin.mirror", "true");
+  assert.deepEqual(laneCommand("git push", worktree), { kind: "defer" });
+  git(worktree, "config", "remote.origin.mirror", "false");
+  git(worktree, "config", "remote.origin.push", `${branch}:refs/heads/other`);
+  assert.deepEqual(laneCommand(`git push origin ${branch}`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`git push origin ${branch}:refs/heads/${branch}`, worktree), { kind: "allow" });
+  git(worktree, "config", "--unset", "remote.origin.push");
+  assert.deepEqual(laneCommand(`git remote get-url ${bare}`, worktree), { kind: "defer" });
+});
+
+test("lane authorizer handles literal environment prefixes and conservative Bash units", (t) => {
+  const { worktree } = setupLinkedWorktree(t);
+  const branch = `lane/${SESSION_NAME}`;
+  git(worktree, "branch", "other");
+
+  assert.deepEqual(laneCommand(`CI=1 git push origin ${branch}`, worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand(`env CI=1 git push origin ${branch}`, worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand(`env CI=1 --unset=TOKEN git push origin ${branch}`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`PATH=/tmp/evil git push origin ${branch}`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`HOME=/tmp/evil git push origin ${branch}`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`GIT_CONFIG_COUNT=1 git push origin ${branch}`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`TOKEN=$secret git push origin ${branch}`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`CI=$(id) git push origin ${branch}`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`env CI=1 sh -c 'git push origin ${branch}'`, worktree), { kind: "defer" });
+  assert.deepEqual(laneUnits([
+    `git push origin ${branch}`,
+  ], worktree, {
+    fullCommand: `git status --short && git push origin ${branch}`,
+  }), { kind: "allow_units", units: [`git push origin ${branch}`] });
+  assert.deepEqual(laneUnits([
+    `git push origin ${branch}`,
+  ], worktree, {
+    fullCommand: `git remote set-url origin /tmp/elsewhere && git push origin ${branch}`,
+  }), { kind: "defer" });
+  assert.deepEqual(laneUnits([
+    "git remote set-url origin /tmp/elsewhere",
+    `git push origin ${branch}`,
+  ], worktree, {
+    fullCommand: `git remote set-url origin /tmp/elsewhere && git push origin ${branch}`,
+  }), { kind: "defer" });
+  assert.deepEqual(laneUnits([
+    `git push origin ${branch}`,
+  ], worktree, {
+    fullCommand: `git status --short | cat && git push origin ${branch}`,
+  }), { kind: "defer" });
+  assert.deepEqual(laneUnits([
+    `git push origin ${branch}`,
+  ], worktree, {
+    fullCommand: `git push origin ${branch}`,
+  }), { kind: "allow_units", units: [`git push origin ${branch}`] });
+  assert.deepEqual(laneUnits([
+    `git push origin ${branch}`,
+  ], worktree), { kind: "allow_units", units: [`git push origin ${branch}`] });
+  assert.deepEqual(laneUnits([
+    `git push origin ${branch}`,
+  ], worktree, {
+    fullCommand: `CI=1 git push origin ${branch}`,
+  }), { kind: "allow_units", units: [`git push origin ${branch}`] });
+  assert.deepEqual(laneUnits([
+    `git push origin ${branch}`,
+  ], worktree, {
+    fullCommand: `git branch -m renamed && git push origin ${branch}`,
+  }), { kind: "defer" });
+  assert.deepEqual(laneUnits([
+    "git switch other",
+    "git push",
+  ], worktree, {
+    fullCommand: "git switch other && git push",
+  }), { kind: "defer" });
+  assert.deepEqual(laneUnits([
+    "rm .git",
+    "git push",
+  ], worktree, {
+    fullCommand: "rm .git && git push",
+  }), { kind: "defer" });
+  git(worktree, "config", "core.fsmonitor", "true");
+  assert.deepEqual(laneUnits([
+    `git push origin ${branch}`,
+  ], worktree, {
+    fullCommand: `git status --short && git push origin ${branch}`,
+  }), { kind: "defer" });
+  git(worktree, "config", "core.fsmonitor", "false");
+  assert.deepEqual(laneUnits([
+    `echo $(git push origin ${branch})`,
+  ], worktree), { kind: "defer" });
+  assert.deepEqual(laneUnits([
+    `git push origin ${branch}`,
+  ], worktree, { forwarded: true }), { kind: "defer" });
 });
 
 test("lane authorizer does not trust inherited Git repository variables", (t) => {
   const { root, worktree } = setupLinkedWorktree(t);
+  const branch = `lane/${SESSION_NAME}`;
   const outside = join(root, "outside.txt");
   writeFileSync(outside, "outside\n");
   const previousDir = process.env.GIT_DIR;
@@ -84,8 +247,8 @@ test("lane authorizer does not trust inherited Git repository variables", (t) =>
   process.env.GIT_DIR = git(worktree, "rev-parse", "--absolute-git-dir");
   process.env.GIT_WORK_TREE = root;
   try {
-    assert.deepEqual(authorizeLaneBashCommand("rm outside.txt", root), { kind: "defer" });
-    assert.deepEqual(authorizeLaneBashCommand("git push origin lane/task:refs/heads/lane/task", worktree), { kind: "defer" });
+    assert.deepEqual(laneCommand("rm outside.txt", root), { kind: "defer" });
+    assert.deepEqual(laneCommand(`git push origin ${branch}`, worktree), { kind: "defer" });
   } finally {
     if (previousDir === undefined) delete process.env.GIT_DIR;
     else process.env.GIT_DIR = previousDir;
@@ -94,53 +257,164 @@ test("lane authorizer does not trust inherited Git repository variables", (t) =>
   }
 });
 
-test("lane authorizer allows bare rm only for existing files canonically inside the linked worktree", (t) => {
+test("lane authorizer allows canonical existing deletion only in registered roots", (t) => {
   const { root, primary, worktree } = setupLinkedWorktree(t);
   const inside = join(worktree, "inside.txt");
   const outside = join(root, "outside.txt");
+  const scratch = join(root, "scratch");
+  const other = join(root, "other");
   writeFileSync(inside, "inside\n");
   writeFileSync(outside, "outside\n");
-  writeFileSync(join(worktree, "outside.txt"), "decoy\n");
+  mkdirSync(scratch);
+  mkdirSync(other);
   mkdirSync(join(worktree, "directory"));
-  mkdirSync(join(root, "subdirectory"));
+  writeFileSync(join(scratch, "artifact.txt"), "artifact\n");
+  writeFileSync(join(other, "artifact.txt"), "artifact\n");
+  const externalLink = join(root, "external-link");
+  const worktreeAlias = join(root, "worktree-alias");
+  symlinkSync(inside, externalLink);
+  symlinkSync(worktree, worktreeAlias);
   symlinkSync(outside, join(worktree, "outside-link"));
   symlinkSync(root, join(worktree, "outside-dir"));
-  symlinkSync(join(root, "subdirectory"), join(worktree, "outside-subdirectory"));
 
-  assert.deepEqual(authorizeLaneBashCommand("rm inside.txt", worktree), { kind: "allow" });
-  assert.deepEqual(authorizeLaneBashCommand("git rm tracked.txt", worktree), { kind: "allow" });
-  assert.deepEqual(authorizeLaneBashCommand("git rm -rf directory", worktree), { kind: "allow" });
-  assert.deepEqual(authorizeLaneBashCommand(`rm -- ${inside}`, worktree), { kind: "allow" });
-  assert.deepEqual(authorizeLaneBashCommand("rm ~/artifact", worktree), { kind: "defer" });
-  assert.deepEqual(authorizeLaneBashCommand(`rm ${outside}`, primary), { kind: "defer" });
-  assert.deepEqual(authorizeLaneBashCommand("rm outside-link", worktree), { kind: "defer" });
-  assert.deepEqual(authorizeLaneBashCommand("rm outside-dir/outside.txt", worktree), { kind: "defer" });
-  assert.deepEqual(authorizeLaneBashCommand("rm outside-subdirectory/../outside.txt", worktree), { kind: "defer" });
-  assert.deepEqual(authorizeLaneBashCommand("rm directory", worktree), { kind: "defer" });
-  assert.deepEqual(authorizeLaneBashCommand("rm -rf directory", worktree), { kind: "allow" });
-  assert.deepEqual(authorizeLaneBashCommand("rm -rf outside-dir", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("rm inside.txt", worktree), { kind: "allow" });
+  git(worktree, "remote", "set-head", "origin", "--delete");
+  assert.deepEqual(laneCommand("rm inside.txt", worktree), { kind: "allow" });
+  git(worktree, "remote", "set-head", "origin", "main");
+  assert.deepEqual(laneCommand("rm inside.txt", worktreeAlias), { kind: "allow" });
+  assert.deepEqual(laneCommand("git rm tracked.txt", worktree), { kind: "allow" });
+  writeFileSync(join(worktree, ":^tracked.txt"), "literal\n");
+  assert.deepEqual(laneCommand("git rm :^tracked.txt", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("git rm -rf directory", worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand(`git -C ${worktree} rm inside.txt`, worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand(`rm -- ${inside}`, worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand("rm ~/artifact", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("rm ~fred/artifact", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`rm ${outside}`, primary), { kind: "defer" });
+  assert.deepEqual(laneCommand(`rm ${join(scratch, "artifact.txt")}`, worktree), { kind: "defer" });
+  assert.throws(() => registerLaneScratchRoot({
+    sessionId: "session-42",
+    sessionName: SESSION_NAME,
+    workspaceId: LANE_ENV.HERDR_WORKSPACE_ID,
+    paneId: LANE_ENV.HERDR_PANE_ID,
+    repoRoot: worktree,
+  }, "/"), /filesystem root/);
+  const unregister = registerLaneScratchRoot({
+    sessionId: "session-42",
+    sessionName: SESSION_NAME,
+    workspaceId: LANE_ENV.HERDR_WORKSPACE_ID,
+    paneId: LANE_ENV.HERDR_PANE_ID,
+    repoRoot: worktree,
+  }, scratch);
+  assert.deepEqual(laneCommand(`rm ${join(scratch, "artifact.txt")}`, worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand(`rm ${externalLink}`, worktree), { kind: "defer" });
+  assert.deepEqual(authorizeLaneBashCommand(`rm ${join(scratch, "artifact.txt")}`, worktree, {
+    ...LANE_CONTEXT,
+    sessionId: "other-session",
+    env: { ...LANE_ENV, HERDR_WORKSPACE_ID: "other-workspace" },
+  }), { kind: "defer" });
+  assert.deepEqual(laneCommand(`rm ${join(other, "artifact.txt")}`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`rm ${scratch}`, worktree), { kind: "defer" });
+  const unregisterAgain = registerLaneScratchRoot({
+    sessionId: "session-42",
+    sessionName: SESSION_NAME,
+    workspaceId: LANE_ENV.HERDR_WORKSPACE_ID,
+    paneId: LANE_ENV.HERDR_PANE_ID,
+    repoRoot: worktree,
+  }, scratch);
+  unregister();
+  assert.deepEqual(laneCommand(`rm ${join(scratch, "artifact.txt")}`, worktree), { kind: "allow" });
+  unregister();
+  unregisterAgain();
+  assert.deepEqual(laneCommand(`rm ${join(scratch, "artifact.txt")}`, worktree), { kind: "defer" });
+
+  assert.deepEqual(laneCommand("rm outside-link", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("rm outside-dir/outside.txt", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("rm directory", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("rm -rf directory", worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand("rm -rf outside-dir", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("rm missing", worktree), { kind: "defer" });
 });
 
-test("lane authorizer allows worktree-local risky Git operations on a non-default branch", (t) => {
+test("lane authorizer permits only plain switching, not destructive Git state", (t) => {
   const { primary, worktree } = setupLinkedWorktree(t);
   git(primary, "branch", "other");
 
-  assert.deepEqual(authorizeLaneBashCommand("git switch other", worktree), { kind: "allow" });
-  assert.deepEqual(authorizeLaneBashCommand("git switch -c new-branch", worktree), { kind: "defer" });
-  assert.deepEqual(authorizeLaneBashCommand("git checkout -f other", worktree), { kind: "allow" });
-  assert.deepEqual(authorizeLaneBashCommand("git checkout -f missing", worktree), { kind: "defer" });
-  assert.deepEqual(authorizeLaneBashCommand("git switch --ignore-other-worktrees -Cmain other", worktree), { kind: "defer" });
-  assert.deepEqual(authorizeLaneBashCommand("git switch --force-create main other", worktree), { kind: "defer" });
-  assert.deepEqual(authorizeLaneBashCommand("git restore tracked.txt", worktree), { kind: "allow" });
-  assert.deepEqual(authorizeLaneBashCommand("git checkout -- tracked.txt", worktree), { kind: "allow" });
-  assert.deepEqual(authorizeLaneBashCommand("git reset --hard HEAD~1", worktree), { kind: "allow" });
-  assert.deepEqual(authorizeLaneBashCommand("git reset --hard HEAD", worktree), { kind: "allow" });
-  assert.deepEqual(authorizeLaneBashCommand("git commit --amend --no-edit", worktree), { kind: "allow" });
-  assert.deepEqual(authorizeLaneBashCommand("git branch -D other", worktree), { kind: "defer" });
-  assert.deepEqual(authorizeLaneBashCommand("git rm ../outside.txt", worktree), { kind: "defer" });
-  assert.deepEqual(authorizeLaneBashCommand("git push --force origin lane/task", worktree), { kind: "defer" });
-  assert.deepEqual(authorizeLaneBashCommand("git push upstream lane/task", worktree), { kind: "defer" });
-  assert.deepEqual(authorizeLaneBashCommand("gh pr comment 1 --body note", worktree), { kind: "defer" });
-  assert.deepEqual(authorizeLaneBashCommand("gh auth token", worktree), { kind: "defer" });
-  assert.deepEqual(authorizeLaneBashCommand("git switch main", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("git switch other", worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand(`git -C ${worktree} switch other`, worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand("git switch -c new-branch", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("git switch -C other", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("git checkout -f other", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("git checkout -- tracked.txt", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("git switch --force other", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("git switch missing", worktree), { kind: "defer" });
+  git(primary, "branch", "remote-only");
+  git(primary, "push", "origin", "remote-only");
+  git(primary, "branch", "-D", "remote-only");
+  git(worktree, "fetch", "origin", "remote-only:refs/remotes/origin/remote-only");
+  assert.deepEqual(laneCommand("git switch remote-only", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("git restore tracked.txt", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("git reset --hard HEAD", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("git commit --amend --no-edit", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("git branch -D other", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("gh pr comment 1 --body note", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("gh auth token", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("git switch main", worktree), { kind: "defer" });
+});
+
+test("explicit ASK policy keeps broad allows from covering risky classes", () => {
+  const config = JSON.parse(readFileSync(new URL("../ai/pi/config/permission-system.json", import.meta.url), "utf8"));
+  const bash = config.permission.bash;
+  for (const pattern of [
+    "git reset *",
+    "git rebase *",
+    "git merge *",
+    "git cherry-pick *",
+    "git revert *",
+    "git stash *",
+    "*git *branch -m*",
+    "cp *",
+    "mv *",
+    "tar -x*",
+    "tar -*x*",
+    "tar x*",
+    "tar *--extract*",
+    "unzip *",
+    "npm install*",
+    "make install*",
+    "apt-get install*",
+    "cargo install*",
+    "go install*",
+    "npm i *",
+    "npm add*",
+    "pip3 install*",
+    "pnpm add*",
+    "yarn global add*",
+    "bun install*",
+    "az login*",
+    "aws configure*",
+    "docker login*",
+    "python -c *",
+    "node -e *",
+    "kubectl apply*",
+    "terraform apply*",
+  ]) assert.equal(bash[pattern], "ask", pattern);
+  assert.equal(bash["gh pr create*"], "ask");
+  assert.equal(bash["gh pr edit*"], "ask");
+  assert.equal(bash["gh issue create*"], "ask");
+  assert.equal(bash["gh issue edit*"], "ask");
+  assert.equal(bash["*curl *-o *"], "ask");
+  assert.equal(bash["*curl *-O*"], "ask");
+  assert.equal(bash["*curl *-fsSLO*"], "ask");
+  assert.equal(bash["*curl *-fsSLo *"], "ask");
+  assert.equal(bash["*curl *-sSLo *"], "ask");
+  assert.equal(bash["*curl *-sSLO*"], "ask");
+  assert.equal(bash["*curl *-o*"], "ask");
+  assert.equal(bash["*curl *-fLo *"], "ask");
+  assert.equal(bash["*curl *-LsfO*"], "ask");
+  assert.equal(bash["*curl *-?*o *"], "ask");
+  assert.equal(bash["*curl *-?*O *"], "ask");
+  assert.equal(bash["*curl *--remote-name*"], "ask");
+  assert.equal(bash["python3 -c *"], "ask");
+  assert.equal(bash["python3 -m *"], "ask");
 });
