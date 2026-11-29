@@ -285,6 +285,8 @@ test("lane authorizer allows canonical existing deletion only in registered root
   mkdirSync(other);
   mkdirSync(join(worktree, "directory"));
   writeFileSync(join(scratch, "artifact.txt"), "artifact\n");
+  mkdirSync(join(scratch, ".git"));
+  writeFileSync(join(scratch, ".git", "config"), "[core]\n");
   writeFileSync(join(other, "artifact.txt"), "artifact\n");
   const externalLink = join(root, "external-link");
   const worktreeAlias = join(root, "worktree-alias");
@@ -327,6 +329,7 @@ test("lane authorizer allows canonical existing deletion only in registered root
     repoRoot: worktree,
   }, scratch);
   assert.deepEqual(laneCommand(`rm ${join(scratch, "artifact.txt")}`, worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand(`rm ${join(scratch, ".git", "config")}`, worktree), { kind: "defer" });
   assert.deepEqual(laneCommand(`rm ${externalLink}`, worktree), { kind: "defer" });
   assert.deepEqual(authorizeLaneBashCommand(`rm ${join(scratch, "artifact.txt")}`, worktree, {
     ...LANE_CONTEXT,

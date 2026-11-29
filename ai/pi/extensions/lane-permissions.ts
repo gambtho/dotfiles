@@ -370,7 +370,14 @@ function authorizeRemove(words: string[], cwd: string, repo: RepoInfo, context: 
       ) return { kind: "defer" };
       const inWorktree = lexicalInsideWorktree && inside(repo.root, canonical);
       const inScratch = [...(registered?.entries() ?? [])].some(([root, grant]) => {
-        if (!inside(root, target) || !inside(root, canonical)) return false;
+        const lexicalScratchPath = relative(root, target);
+        const canonicalScratchPath = relative(root, canonical);
+        if (
+          !inside(root, target) ||
+          !inside(root, canonical) ||
+          lexicalScratchPath.split(/[\\/]/).includes(".git") ||
+          canonicalScratchPath.split(/[\\/]/).includes(".git")
+        ) return false;
         try {
           const current = statSync(root);
           const held = fstatSync(grant.handle);
@@ -575,6 +582,15 @@ export function registerLaneScratchRoot(identity: LaneScratchIdentity, root: str
   } else {
     const handle = openSync(canonical, "r");
     const held = fstatSync(handle);
+    if (
+      !held.isDirectory() ||
+      held.dev !== stat.dev ||
+      held.ino !== stat.ino ||
+      (typeof process.getuid === "function" && held.uid !== process.getuid())
+    ) {
+      closeSync(handle);
+      throw new Error("scratch root changed while it was being registered");
+    }
     acquired = {
       references: 1,
       device: held.dev,
