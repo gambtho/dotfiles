@@ -480,7 +480,7 @@ try {
   checkBash(manager, "git rm -f README.md", "ask");
   checkBash(manager, "git rebase -i -x 'printf example' HEAD~2", "deny");
   checkBash(manager, "git rebase --exec 'printf example' HEAD~2", "deny");
-  checkBash(manager, "git rebase fix-xyz", "allow");
+  checkBash(manager, "git rebase fix-xyz", "ask");
   checkBash(manager, "git archive --rem=origin HEAD", "deny");
   checkBash(manager, "git grep -n TODO", "allow");
   checkBash(manager, "git grep TODO", "allow");
@@ -538,14 +538,14 @@ try {
   checkBash(manager, "gh auth status", "allow");
   checkBash(manager, "gh auth token", "ask");
   checkBash(manager, "/usr/bin/gh auth token --hostname github.com", "ask");
-  checkBash(manager, "gh pr create --title example", "allow");
-  checkBash(manager, "gh pr edit 42 --add-label ready", "allow");
-  checkBash(manager, "gh issue create --title example", "allow");
-  checkBash(manager, "gh issue edit 42 --add-label ready", "allow");
+  checkBash(manager, "gh pr create --title example", "ask");
+  checkBash(manager, "gh pr edit 42 --add-label ready", "ask");
+  checkBash(manager, "gh issue create --title example", "ask");
+  checkBash(manager, "gh issue edit 42 --add-label ready", "ask");
   checkBash(manager, "gh issue edit 42 --state closed", "ask");
   checkBash(manager, "gh pr merge 42", "ask");
   checkBash(manager, "gh issue close 42", "ask");
-  checkBash(manager, "/usr/bin/gh pr create --title example", "allow");
+  checkBash(manager, "/usr/bin/gh pr create --title example", "ask");
   const ghAttentionCommands = [
     "gh api repos/o/r --method POST",
     "gh api repos/o/r --method PUT",
