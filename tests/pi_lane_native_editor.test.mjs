@@ -199,6 +199,10 @@ test("lane session markers stay outside the real agent root", () => {
       sessionDirMatchesAlias(join(linked, "dotfiles-6"), "dotfiles-6", agent),
       false,
     );
+    assert.equal(
+      sessionDirMatchesAlias(join(linked, "missing-6"), "missing-6", agent),
+      false,
+    );
     assert.equal(sessionDirMatchesAlias(`${external}/.`, "dotfiles-6", agent), true);
     process.env.PI_CODING_AGENT_DIR = "";
     assert.equal(
@@ -285,7 +289,7 @@ test("lane identity survives new sessions and duplicate live instances", async (
   assert.ok(afterFirstNew.tool("bash"), "/new preserves one live instance's outgoing identity");
   await afterFirstNew.stop({ reason: "reload" });
   const reloaded = sessionHarness(undefined, undefined, "", {
-    cwd,
+    cwd: tmpdir(),
     sessionId: "after-first-new",
     sessionFile: "after-first-new.jsonl",
     sessionDir: "/runtime/dotfiles-6/pi-sessions",

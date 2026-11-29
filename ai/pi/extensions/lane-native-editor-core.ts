@@ -166,13 +166,21 @@ function laneBranchAlias(cwd: string): string | undefined {
 }
 
 function pathKey(path: string, platform = process.platform): string {
-  let resolved = resolve(path);
-  try {
-    resolved = realpathSync(resolved);
-  } catch {
-    // A not-yet-created session directory still needs lexical containment checks.
+  let current = resolve(path);
+  const suffix: string[] = [];
+  for (;;) {
+    try {
+      const resolved = realpathSync(current);
+      current = join(resolved, ...suffix);
+      break;
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) break;
+      suffix.unshift(basename(current));
+      current = parent;
+    }
   }
-  return platform === "win32" ? resolved.toLowerCase() : resolved;
+  return platform === "win32" ? current.toLowerCase() : current;
 }
 
 function isInside(root: string, target: string, platform = process.platform): boolean {
@@ -195,6 +203,17 @@ export function sessionDirMatchesAlias(
   return compare(basename(normalized)) === aliasName ||
     (compare(basename(normalized)) === "pi-sessions" &&
       compare(basename(dirname(normalized))) === aliasName);
+}
+
+function sessionDirLaneAlias(sessionDir: string | undefined): string | undefined {
+  if (!sessionDir) return undefined;
+  const normalized = resolve(sessionDir);
+  const finalName = basename(normalized);
+  const candidate = finalName.toLowerCase() === "pi-sessions"
+    ? basename(dirname(normalized))
+    : finalName;
+  if (!/^[a-z0-9][a-z0-9-]*-\d+$/i.test(candidate)) return undefined;
+  return sessionDirMatchesAlias(sessionDir, candidate) ? candidate : undefined;
 }
 
 function laneShellEnvironment(env: Readonly<Record<string, string | undefined>>): Record<string, string | undefined> {
@@ -240,10 +259,10 @@ export function installLaneNativeEditor<Tool>(
     const sessionName = ctx.sessionManager?.getSessionName?.();
     const laneSession = isLaneSession(sessionName);
     const branchAlias = laneBranchAlias(ctx.cwd);
-    const laneBashRoot = Boolean(sessionFile && branchAlias && (
-      (laneSession && branchAlias === sessionName) ||
-      (sessionDirMatchesAlias(sessionDir, branchAlias) &&
-        process.env.HERDR_ENV === "1" &&
+    const sessionDirAlias = sessionDirLaneAlias(sessionDir);
+    const laneBashRoot = Boolean(sessionFile && (
+      (branchAlias && laneSession && branchAlias === sessionName) ||
+      (sessionDirAlias && process.env.HERDR_ENV === "1" &&
         Boolean(process.env.HERDR_PANE_ID) &&
         Boolean(process.env.HERDR_WORKSPACE_ID))
     ));
@@ -263,8 +282,7 @@ export function installLaneNativeEditor<Tool>(
       else transitions.set(transitionFile, count - 1);
     }
     const laneBashSession = laneBashRoot ||
-      Boolean(transitioned && sessionFile && branchAlias &&
-        sessionDirMatchesAlias(sessionDir, branchAlias)) ||
+      Boolean(transitioned && sessionFile && sessionDirAlias) ||
       Boolean(parentSession && ids.has(parentSession));
     if (laneBashSession && sessionId && !ownedIds.has(sessionId)) {
       ids.set(sessionId, (ids.get(sessionId) ?? 0) + 1);
