@@ -99,6 +99,129 @@ run_loader() {
   done
 }
 
+@test "non-login zsh finds user commands with minimal PATH" {
+  mkdir -p "$HOME/.local/bin" "$HOME/bin"
+  printf '#!/bin/sh\n' >"$HOME/.local/bin/pi"
+  chmod +x "$HOME/.local/bin/pi"
+  ln -s "$REPO_ROOT/core/shell/zshenv.symlink" "$HOME/.zshenv"
+
+  run env -i HOME="$HOME" PATH="/usr/bin:/bin" \
+    zsh -c 'command -v pi; print -r -- "$PATH"; source "$HOME/.zshenv"; print -r -- "$PATH"'
+
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "$HOME/.local/bin/pi" ]
+  [ "${lines[1]}" = "$HOME/.local/bin:$HOME/bin:/usr/bin:/bin" ]
+  [ "${lines[2]}" = "${lines[1]}" ]
+}
+
+@test "non-login zsh preserves managed command precedence from an inherited PATH" {
+  mkdir -p "$HOME/.local/bin" "$HOME/bin" "$HOME/.pi/agent/bin" "$HOME/.dotfiles/bin"
+  for command in "$HOME/.local/bin/pi" "$HOME/.pi/agent/bin/pi" \
+    "$HOME/.local/bin/gh" "$HOME/.dotfiles/bin/gh"; do
+    printf '#!/bin/sh\n' >"$command"
+    chmod +x "$command"
+  done
+  ln -s "$REPO_ROOT/core/shell/zshenv.symlink" "$HOME/.zshenv"
+
+  run env -i HOME="$HOME" \
+    PATH="$HOME/.dotfiles/bin:$HOME/.pi/agent/bin:/usr/bin:/bin:$HOME/.local/bin:$HOME/bin" \
+    zsh -c 'command -v pi; command -v gh; print -r -- "$PATH"'
+
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "$HOME/.pi/agent/bin/pi" ]
+  [ "${lines[1]}" = "$HOME/.dotfiles/bin/gh" ]
+  [ "${lines[2]}" = "$HOME/.dotfiles/bin:$HOME/.pi/agent/bin:/usr/bin:/bin:$HOME/.local/bin:$HOME/bin" ]
+}
+
+@test "login zsh keeps preferring local mise over home bin mise" {
+  mkdir -p "$HOME/.local/bin" "$HOME/bin"
+  printf '%s\n' '#!/bin/sh' 'printf "printf local"' >"$HOME/.local/bin/mise"
+  printf '%s\n' '#!/bin/sh' 'printf "printf bin"' >"$HOME/bin/mise"
+  chmod +x "$HOME/.local/bin/mise" "$HOME/bin/mise"
+  ln -s "$REPO_ROOT/core/shell/zshenv.symlink" "$HOME/.zshenv"
+  ln -s "$REPO_ROOT/core/shell/zprofile.symlink" "$HOME/.zprofile"
+
+  run env -i HOME="$HOME" PATH="/usr/bin:/bin" zsh -lc ':'
+
+  [ "$status" -eq 0 ]
+  [ "$output" = local ]
+}
+
+@test "shell installer links zshenv for existing installations" {
+  run env HOME="$HOME" SHELL_INSTALL_SOURCE_ONLY=1 bash -c '
+    source "$1/core/shell/install.sh"
+    install_zshenv
+  ' _ "$REPO_ROOT"
+
+  [ "$status" -eq 0 ]
+  assert_symlink_target "$HOME/.zshenv" "$REPO_ROOT/core/shell/zshenv.symlink"
+}
+
+@test "shell installer preserves an existing zshenv as local startup content" {
+  printf '%s\n' 'export EXISTING_ZSHENV=preserved' >"$HOME/.zshenv"
+
+  run env HOME="$HOME" SHELL_INSTALL_SOURCE_ONLY=1 bash -c '
+    source "$1/core/shell/install.sh"
+    install_zshenv
+  ' _ "$REPO_ROOT"
+
+  [ "$status" -eq 0 ]
+  assert_symlink_target "$HOME/.zshenv" "$REPO_ROOT/core/shell/zshenv.symlink"
+  [ "$(cat "$HOME/.zshenv.local")" = 'export EXISTING_ZSHENV=preserved' ]
+
+  run env -i HOME="$HOME" PATH="/usr/bin:/bin" zsh -c 'print -r -- "$EXISTING_ZSHENV"'
+  [ "$status" -eq 0 ]
+  [ "$output" = preserved ]
+}
+
+@test "bootstrap preserves an existing zshenv as local startup content" {
+  printf '%s\n' 'export EXISTING_ZSHENV=preserved' >"$HOME/.zshenv"
+
+  run env HOME="$HOME" BOOTSTRAP_SOURCE_ONLY=1 bash -c '
+    source "$1/libexec/bootstrap"
+    install_dotfiles
+  ' _ "$REPO_ROOT"
+
+  [ "$status" -eq 0 ]
+  assert_symlink_target "$HOME/.zshenv" "$REPO_ROOT/core/shell/zshenv.symlink"
+  [ "$(cat "$HOME/.zshenv.local")" = 'export EXISTING_ZSHENV=preserved' ]
+}
+
+@test "bootstrap fails when zshenv linking fails on a fresh home" {
+  stub_command ln '
+    for argument in "$@"; do
+      [[ "$argument" == */core/shell/zshenv.symlink ]] && exit 73
+    done
+    exec /usr/bin/ln "$@"
+  '
+
+  run env HOME="$HOME" BOOTSTRAP_SOURCE_ONLY=1 bash -c '
+    source "$1/libexec/bootstrap"
+    install_dotfiles
+  ' _ "$REPO_ROOT"
+
+  [ "$status" -ne 0 ]
+  [ ! -e "$HOME/.zshenv" ]
+  [ ! -L "$HOME/.zshenv" ]
+  [[ "$output" != *"Symlinks installed"* ]]
+}
+
+@test "shell installer restores zshenv when managed link creation fails" {
+  printf '%s\n' 'export EXISTING_ZSHENV=preserved' >"$HOME/.zshenv"
+  stub_command ln 'exit 73'
+
+  run env HOME="$HOME" SHELL_INSTALL_SOURCE_ONLY=1 bash -c '
+    source "$1/core/shell/install.sh"
+    install_zshenv
+  ' _ "$REPO_ROOT"
+
+  [ "$status" -ne 0 ]
+  [ -f "$HOME/.zshenv" ]
+  [ ! -L "$HOME/.zshenv" ]
+  [ "$(cat "$HOME/.zshenv")" = 'export EXISTING_ZSHENV=preserved' ]
+  [ ! -e "$HOME/.zshenv.local" ]
+}
+
 @test "core path never places the current directory on PATH" {
   run zsh -fc 'PATH=./bin:/usr/bin:/bin; ZSH="$1"; HOME="$2"; source "$1/core/path.zsh"; print -r -- "$PATH"' _ "$REPO_ROOT" "$HOME"
   [ "$status" -eq 0 ]

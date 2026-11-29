@@ -48,6 +48,29 @@ set_default_shell_to_zsh() {
   esac
 }
 
+install_zshenv() {
+  local migrated=false
+  if [[ -f "$HOME/.zshenv" && ! -L "$HOME/.zshenv" ]]; then
+    if [[ -e "$HOME/.zshenv.local" || -L "$HOME/.zshenv.local" ]]; then
+      log_error "Cannot migrate $HOME/.zshenv: $HOME/.zshenv.local already exists."
+    fi
+    mv -- "$HOME/.zshenv" "$HOME/.zshenv.local"
+    migrated=true
+  fi
+
+  SKIPPED_DESTINATIONS=()
+  if ! link_managed_file \
+    "$ROOT/core/shell/zshenv.symlink" "$HOME/.zshenv" replace-symlinks; then
+    if [[ "$migrated" == true && ! -e "$HOME/.zshenv" && ! -L "$HOME/.zshenv" ]]; then
+      mv -- "$HOME/.zshenv.local" "$HOME/.zshenv"
+    fi
+    return 1
+  fi
+  if [[ ${#SKIPPED_DESTINATIONS[@]} -gt 0 ]]; then
+    log_warning "$HOME/.zshenv already exists as a real file; leaving it unchanged."
+  fi
+}
+
 install_pinned_repo() {
   local name="$1"
   local repo="$2"
@@ -96,6 +119,7 @@ install_zsh_defer() {
 
 # Main function
 main() {
+  install_zshenv
   set_default_shell_to_zsh
   install_prezto
   install_zsh_defer

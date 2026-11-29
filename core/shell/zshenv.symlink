@@ -1,0 +1,28 @@
+# ~/.zshenv is sourced by every zsh, including non-login shells started by
+# services. Keep user-installed commands discoverable before login or
+# interactive startup files get a chance to run. Preserve startup content from
+# a pre-existing user file before enforcing the managed command paths.
+if [[ -r "$HOME/.zshenv.local" ]]; then
+  source "$HOME/.zshenv.local"
+fi
+
+managed_path=false
+for d in "$HOME/.pi/agent/bin" "${DOTFILES:-$HOME/.dotfiles}/bin" \
+  "${ZSH:-$HOME/.dotfiles}/bin"; do
+  if [[ ":$PATH:" == *":$d:"* ]]; then
+    managed_path=true
+  fi
+done
+
+# Remove only the user-bin entries so unrelated paths retain their relative
+# order. Keep managed commands first when they were already inherited.
+path=("${(@)path:#"$HOME/.local/bin"}")
+path=("${(@)path:#"$HOME/bin"}")
+if [[ "$managed_path" == true ]]; then
+  [[ -d "$HOME/.local/bin" ]] && path+=("$HOME/.local/bin")
+  [[ -d "$HOME/bin" ]] && path+=("$HOME/bin")
+else
+  [[ -d "$HOME/bin" ]] && path=("$HOME/bin" $path)
+  [[ -d "$HOME/.local/bin" ]] && path=("$HOME/.local/bin" $path)
+fi
+export PATH
