@@ -411,6 +411,44 @@ test("lane authorizer permits only plain switching, not destructive Git state", 
   assert.deepEqual(laneCommand("git switch main", worktree), { kind: "defer" });
 });
 
+test("lane authorizer allows only parsed read-only GraphQL API commands", (t) => {
+  const { worktree } = setupLinkedWorktree(t);
+  const allows = [
+    `gh api graphql -f query='query Viewer { viewer { login } }'`,
+    `gh api graphql -f query='query Viewer($login: String!) { user(login: $login) { name } }' -F login=octocat`,
+    `gh api graphql -f query='{ search(query: "mutation", type: ISSUE, first: 1) { nodes { __typename } } }'`,
+    `gh api graphql -f query='query One { viewer { login } } query Two { rateLimit { remaining } }'`,
+    `gh api graphql -f query='query Viewer { viewer { login } } fragment User on User { name }'`,
+  ];
+  for (const command of allows) assert.deepEqual(laneCommand(command, worktree), { kind: "allow" }, command);
+
+  const asks = [
+    `gh api graphql -f query='mutation Rename { updateIssue(input: {}) { issue { id } } }'`,
+    `gh api graphql -f query='subscription Updates { issueUpdated { issue { id } } }'`,
+    `gh api graphql -f query='query Safe { viewer { login } } mutation Unsafe { deleteIssue(input: {}) { clientMutationId } }'`,
+    `gh api graphql -f query='query Broken { viewer {'`,
+    `gh api graphql -f query='fragment Broken on User { name }'`,
+    `gh api graphql -f query='query Safe { viewer { login } }' -f query='query Again { viewer { id } }'`,
+    `gh api graphql -f other='query Safe { viewer { login } }'`,
+    `gh api repos/example/project -f name=changed`,
+    `gh api repos/example/project -F name=changed`,
+    `gh api graphql --method POST -f query='query Safe { viewer { login } }'`,
+    `gh api graphql -f query='query Safe { viewer { login } }' --input payload.json`,
+    `gh api graphql -f query="query Safe($owner: String!) { repository(owner: $owner, name: \\"repo\\") { id } }" -F owner=me`,
+    `gh api graphql -f query='query Safe { viewer { login } }' && gh api graphql -f query='query More { rateLimit { remaining } }'`,
+    `gh api graphql -f query='query Safe { viewer { login } } # hidden\r mutation Unsafe { updateIssue(input: {}) { issue { id } } }' -f operationName=Unsafe`,
+    `gh api graphql -f query='{ viewer { login } } #'* -f operationName=Unsafe`,
+    `gh api graphql -f query='query "{" viewer "}"'`,
+    `gh api graphql -f query='query Safe { viewer { login } }\u000b'`,
+    `gh api graphql -f query='query Safe { node(id: """x \\""" ) { id } } # """) { id } } mutation Unsafe { updateIssue(input: {}) { issue { id } } }' -f operationName=Unsafe`,
+    `gh api graphql -f query='query Safe { node(id: [01]) { id } }'`,
+    `gh api graphql -F query='{repo}'`,
+    `gh api graphql -f query='query Safe { node(id: "\\uD800") { id } }'`,
+    `gh api graphql -f query='query Safe($x: Int @validate(value: $other)) { viewer { login } }'`,
+  ];
+  for (const command of asks) assert.deepEqual(laneCommand(command, worktree), { kind: "defer" }, command);
+});
+
 test("explicit ASK policy keeps broad allows from covering risky classes", () => {
   const config = JSON.parse(readFileSync(new URL("../ai/pi/config/permission-system.json", import.meta.url), "utf8"));
   const bash = config.permission.bash;

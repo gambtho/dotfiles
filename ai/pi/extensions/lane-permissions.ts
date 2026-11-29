@@ -17,6 +17,7 @@ const DEFAULT_BRANCHES = new Set(["main", "master", "trunk"]);
 const GIT_PROGRAMS = new Set(["git", "/usr/bin/git", "/bin/git"]);
 const ENV_PROGRAMS = new Set(["env", "/usr/bin/env", "/bin/env"]);
 const RM_PROGRAMS = new Set(["rm", "/usr/bin/rm", "/bin/rm"]);
+const GH_PROGRAMS = new Set(["gh", "/usr/bin/gh", "/bin/gh"]);
 const LANE_SESSION_NAME = /^[a-z0-9][a-z0-9-]*-\d+$/;
 const SCRATCH_ROOTS_KEY = Symbol.for("@gotgenes/dotfiles:lane-permission-scratch-roots");
 
@@ -169,6 +170,335 @@ function linkedRepoInfo(cwd: string): RepoInfo | undefined {
     };
   } catch {
     return undefined;
+  }
+}
+
+type GraphqlToken = { kind: "name" | "punct" | "value"; text: string };
+
+function shellWords(command: string): string[] | undefined {
+  const words: string[] = [];
+  let index = 0;
+  while (index < command.length) {
+    while (command[index] === " " || command[index] === "\t") index += 1;
+    if (index >= command.length) break;
+    let word = "";
+    let started = false;
+    while (index < command.length && command[index] !== " " && command[index] !== "\t") {
+      const char = command[index]!;
+      if (char === "\n" || char === "\r" || char === ";" || char === "&" || char === "|" || char === "<" || char === ">" || char === "`" || char === "(" || char === ")") return undefined;
+      if (char === "'") {
+        started = true;
+        const end = command.indexOf("'", index + 1);
+        if (end < 0) return undefined;
+        word += command.slice(index + 1, end);
+        index = end + 1;
+        continue;
+      }
+      if (char === '"') {
+        started = true;
+        index += 1;
+        while (index < command.length && command[index] !== '"') {
+          const next = command[index]!;
+          if (next === "$" || next === "`" || next === "\n" || next === "\r") return undefined;
+          if (next === "\\") {
+            const escaped = command[index + 1];
+            if (escaped === "\\" || escaped === '"' || escaped === "$" || escaped === "`") {
+              if (escaped === "$" || escaped === "`") return undefined;
+              word += escaped;
+              index += 2;
+              continue;
+            }
+            return undefined;
+          }
+          word += next;
+          index += 1;
+        }
+        if (command[index] !== '"') return undefined;
+        index += 1;
+        continue;
+      }
+      if (char === "\\" || char === "$" || char === "#" || "*?[]{}~!".includes(char)) return undefined;
+      word += char;
+      started = true;
+      index += 1;
+    }
+    if (!started) return undefined;
+    words.push(word);
+  }
+  return words.length > 0 ? words : undefined;
+}
+
+function graphqlTokens(source: string): GraphqlToken[] | undefined {
+  const tokens: GraphqlToken[] = [];
+  let index = 0;
+  while (index < source.length) {
+    const char = source[index]!;
+    if (char === " " || char === "\t" || char === "\n" || char === "\r" || char === "," || char === "\ufeff") {
+      index += 1;
+      continue;
+    }
+    if (char === "#") {
+      let end = index + 1;
+      while (end < source.length && source[end] !== "\n" && source[end] !== "\r") end += 1;
+      index = end;
+      continue;
+    }
+    if (source.slice(index, index + 3) === '"""') {
+      let end = index + 3;
+      while (end < source.length) {
+        if (source.slice(end, end + 4) === '\\"""') {
+          end += 4;
+          continue;
+        }
+        if (source.slice(end, end + 3) === '"""') break;
+        end += 1;
+      }
+      if (source.slice(end, end + 3) !== '"""') return undefined;
+      tokens.push({ kind: "value", text: source.slice(index + 3, end) });
+      index = end + 3;
+      continue;
+    }
+    if (char === '"') {
+      let text = "";
+      index += 1;
+      let closed = false;
+      while (index < source.length) {
+        const current = source[index++]!;
+        if (current === '"') {
+          closed = true;
+          break;
+        }
+        if (current.charCodeAt(0) < 0x20 || current === "\n" || current === "\r") return undefined;
+        if (current !== "\\") {
+          text += current;
+          continue;
+        }
+        const escape = source[index++];
+        if (escape === "u") {
+          const hex = source.slice(index, index + 4);
+          if (!/^[0-9A-Fa-f]{4}$/.test(hex)) return undefined;
+          const codeUnit = Number.parseInt(hex, 16);
+          index += 4;
+          if (codeUnit >= 0xd800 && codeUnit <= 0xdbff) {
+            const lowEscape = source.slice(index, index + 6).match(/^\\u([0-9A-Fa-f]{4})$/)?.[1];
+            const low = lowEscape ? Number.parseInt(lowEscape, 16) : 0;
+            if (low < 0xdc00 || low > 0xdfff) return undefined;
+            text += String.fromCharCode(codeUnit, low);
+            index += 6;
+          } else if (codeUnit >= 0xdc00 && codeUnit <= 0xdfff) return undefined;
+          else text += String.fromCodePoint(codeUnit);
+          continue;
+        }
+        if (!escape || !['"', "\\", "/", "b", "f", "n", "r", "t"].includes(escape)) return undefined;
+        text += escape;
+      }
+      if (!closed) return undefined;
+      tokens.push({ kind: "value", text });
+      continue;
+    }
+    const name = source.slice(index).match(/^[_A-Za-z][_0-9A-Za-z]*/)?.[0];
+    if (name) {
+      tokens.push({ kind: "name", text: name });
+      index += name.length;
+      continue;
+    }
+    const number = source.slice(index).match(/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/)?.[0];
+    if (number) {
+      index += number.length;
+      if (/[_0-9A-Za-z.]/.test(source[index] ?? "")) return undefined;
+      tokens.push({ kind: "value", text: number });
+      continue;
+    }
+    if (source.slice(index, index + 3) === "...") {
+      tokens.push({ kind: "punct", text: "..." });
+      index += 3;
+      continue;
+    }
+    if ("!$&():=@[]{|}".includes(char)) {
+      tokens.push({ kind: "punct", text: char });
+      index += 1;
+      continue;
+    }
+    return undefined;
+  }
+  return tokens;
+}
+
+class GraphqlDocumentParser {
+  private index = 0;
+  private operations: string[] = [];
+  private anonymous = false;
+  private readonly tokens: readonly GraphqlToken[];
+
+  constructor(tokens: readonly GraphqlToken[]) {
+    this.tokens = tokens;
+  }
+
+  parse(): boolean {
+    if (this.tokens.length === 0) return false;
+    while (this.index < this.tokens.length) {
+      const next = this.tokens[this.index];
+      if (next?.kind === "punct" && next.text === "{") {
+        if (!this.anonymous && this.operations.length === 0) this.anonymous = true;
+        else return false;
+        this.operations.push("query");
+        this.selectionSet();
+      } else if (next?.kind === "name" && ["query", "mutation", "subscription"].includes(next.text)) {
+        this.operation();
+      } else if (next?.kind === "name" && next.text === "fragment") {
+        this.fragment();
+      } else return false;
+    }
+    return this.operations.length > 0 && this.operations.every((operation) => operation === "query");
+  }
+
+  private peek(text: string): boolean {
+    const token = this.tokens[this.index];
+    return token?.kind !== "value" && token?.text === text;
+  }
+
+  private take(text?: string): GraphqlToken | undefined {
+    const token = this.tokens[this.index];
+    if (!token || (text !== undefined && (token.kind === "value" || token.text !== text))) return undefined;
+    this.index += 1;
+    return token;
+  }
+
+  private name(): boolean {
+    const token = this.tokens[this.index];
+    if (token?.kind !== "name") return false;
+    this.index += 1;
+    return true;
+  }
+
+  private operation(): void {
+    const operation = this.take()!.text;
+    this.operations.push(operation);
+    if (this.anonymous) throw new Error("anonymous query cannot share a document");
+    if (this.tokens[this.index]?.kind === "name") this.index += 1;
+    this.variableDefinitions();
+    this.directives();
+    this.selectionSet();
+  }
+
+  private fragment(): void {
+    this.take("fragment");
+    if (!this.name() || this.tokens[this.index - 1]?.text === "on" || !this.take("on") || !this.name()) {
+      throw new Error("invalid fragment");
+    }
+    this.directives();
+    this.selectionSet();
+  }
+
+  private variableDefinitions(): void {
+    if (!this.take("(")) return;
+    let count = 0;
+    while (!this.take(")")) {
+      if (!this.take("$") || !this.name() || !this.take(":")) throw new Error("invalid variable");
+      this.typeReference();
+      if (this.take("=")) this.value(true);
+      this.directives(true);
+      count += 1;
+    }
+    if (count === 0) throw new Error("empty variables");
+  }
+
+  private typeReference(): void {
+    if (this.take("[")) {
+      this.typeReference();
+      if (!this.take("]")) throw new Error("invalid list type");
+    } else if (!this.name()) throw new Error("invalid type");
+    this.take("!");
+  }
+
+  private directives(constant = false): void {
+    while (this.take("@")) {
+      if (!this.name()) throw new Error("invalid directive");
+      this.arguments(constant);
+    }
+  }
+
+  private arguments(constant = false): void {
+    if (!this.take("(")) return;
+    let count = 0;
+    while (!this.take(")")) {
+      if (!this.name() || !this.take(":")) throw new Error("invalid argument");
+      this.value(constant);
+      count += 1;
+    }
+    if (count === 0) throw new Error("empty arguments");
+  }
+
+  private value(constant: boolean): void {
+    if (this.tokens[this.index]?.kind === "value") {
+      this.index += 1;
+      return;
+    }
+    if (this.take("$")) {
+      if (constant || !this.name()) throw new Error("invalid variable value");
+      return;
+    }
+    if (this.take("[")) {
+      while (!this.take("]")) this.value(constant);
+      return;
+    }
+    if (this.take("{")) {
+      let count = 0;
+      while (!this.take("}")) {
+        if (!this.name() || !this.take(":")) throw new Error("invalid object value");
+        this.value(constant);
+        count += 1;
+      }
+      return;
+    }
+    if (!this.name()) throw new Error("invalid value");
+  }
+
+  private selectionSet(): void {
+    if (!this.take("{")) throw new Error("selection set expected");
+    let count = 0;
+    while (!this.take("}")) {
+      if (this.index >= this.tokens.length) throw new Error("unterminated selection set");
+      this.selection();
+      count += 1;
+    }
+    if (count === 0) throw new Error("empty selection set");
+  }
+
+  private selection(): void {
+    if (this.take("...")) {
+      if (this.take("on")) {
+        if (!this.name()) throw new Error("invalid inline fragment");
+        this.directives();
+        this.selectionSet();
+        return;
+      }
+      if (this.peek("@")) {
+        this.directives();
+        this.selectionSet();
+        return;
+      }
+      if (!this.name() || this.tokens[this.index - 1]?.text === "on") throw new Error("invalid fragment spread");
+      this.directives();
+      return;
+    }
+    if (!this.name()) throw new Error("field expected");
+    if (this.take(":")) {
+      if (!this.name()) throw new Error("field alias expected");
+    }
+    this.arguments();
+    this.directives();
+    if (this.peek("{")) this.selectionSet();
+  }
+}
+
+function graphqlDocumentIsReadOnly(source: string): boolean {
+  const tokens = graphqlTokens(source);
+  if (!tokens) return false;
+  try {
+    return new GraphqlDocumentParser(tokens).parse();
+  } catch {
+    return false;
   }
 }
 
@@ -499,12 +829,47 @@ function chainIsConservative(
     commands.every((command) => asking.has(command) || safeReadOnlyChainUnit(command, cwd, repo));
 }
 
+function authorizeGraphql(words: string[]): AuthorizerVerdict {
+  if (!GH_PROGRAMS.has(words[0]!) || words[1] !== "api" || words[2] !== "graphql") return { kind: "defer" };
+  let query: string | undefined;
+  for (let index = 3; index < words.length; index += 1) {
+    const option = words[index]!;
+    let field: string | undefined;
+    let typed = false;
+    if (["-f", "--raw-field", "-F", "--field"].includes(option)) {
+      typed = option === "-F" || option === "--field";
+      field = words[++index];
+    } else if (option.startsWith("--raw-field=") || option.startsWith("--field=")) {
+      typed = option.startsWith("--field=");
+      field = option.slice(option.indexOf("=") + 1);
+    } else if (option.startsWith("-f") && option.length > 2) {
+      field = option.slice(2);
+    } else if (option.startsWith("-F") && option.length > 2) {
+      typed = true;
+      field = option.slice(2);
+    } else return { kind: "defer" };
+    if (!field || !field.includes("=")) return { kind: "defer" };
+    const separator = field.indexOf("=");
+    const key = field.slice(0, separator);
+    const value = field.slice(separator + 1);
+    if (!key) return { kind: "defer" };
+    if (key === "query") {
+      if (typed || query !== undefined) return { kind: "defer" };
+      query = value;
+    }
+  }
+  return query !== undefined && graphqlDocumentIsReadOnly(query) ? { kind: "allow" } : { kind: "defer" };
+}
+
 function authorizeSingleCommand(
   command: string,
   cwd: string,
   context: LaneAuthorizationContext,
   repo: RepoInfo,
 ): AuthorizerVerdict {
+  const quoted = shellWords(command);
+  const quotedWords = quoted ? stripLiteralEnvironment(quoted) : undefined;
+  if (quotedWords && GH_PROGRAMS.has(quotedWords[0]!)) return authorizeGraphql(quotedWords);
   const parsed = simpleWords(command);
   if (!parsed) return { kind: "defer" };
   const words = stripLiteralEnvironment(parsed);
