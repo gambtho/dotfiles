@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
-import installLaneNativeEditor from "../ai/pi/extensions/lane-native-editor.ts";
+import { installLaneNativeEditor } from "../ai/pi/extensions/lane-native-editor-core.ts";
 
-function sessionHarness(name, editor, initialEditorText = "") {
+function sessionHarness(name, editor, initialEditorText = "", identity = {}) {
   const listeners = new Map();
+  const sessionId = identity.sessionId ?? `session-${name ?? "unnamed"}`;
+  const header = identity.parentSession ? { parentSession: identity.parentSession } : null;
+  const tools = new Map();
+  let bashOptions;
   let footer = Symbol("custom footer");
   let editorText = initialEditorText;
   const terminalListeners = new Set();
@@ -58,25 +66,147 @@ function sessionHarness(name, editor, initialEditorText = "") {
       return widgets.get(name);
     },
   };
-  installLaneNativeEditor({
+  const ready = installLaneNativeEditor({
     on(event, listener) {
       listeners.set(event, listener);
     },
+    registerTool(tool) {
+      tools.set(tool.name, tool);
+    },
+    getSettings() {
+      return identity.settings ?? {};
+    },
+  }, (cwd, options) => {
+    bashOptions = options;
+    return {
+    name: "bash",
+    async execute(_toolCallId, { command }, _signal, _onUpdate, ctx) {
+      const spawn = options.spawnHook?.({
+        command,
+        cwd: ctx.cwd || cwd,
+        env: { ...process.env },
+      }) ?? { command, cwd: ctx.cwd || cwd, env: { ...process.env } };
+      const result = spawnSync("bash", ["-lc", spawn.command], {
+        cwd: spawn.cwd,
+        encoding: "utf8",
+        env: spawn.env,
+      });
+      return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+    },
+    };
   });
   return {
     async start() {
+      await ready;
       await listeners.get("session_start")?.({}, {
         hasUI: true,
         ui,
-        sessionManager: { getSessionName: () => name },
+        sessionManager: {
+          getSessionName: () => name,
+          getSessionId: () => sessionId,
+          getHeader: () => header,
+        },
       });
     },
     ui,
+    tool(name) {
+      return tools.get(name);
+    },
+    bashOptions() {
+      return bashOptions;
+    },
     input(value) {
       for (const listener of terminalListeners) listener(value);
     },
   };
 }
+
+test("lane-started Pi preserves normalized Bash settings", async () => {
+  process.env.HERDR_ENV = "1";
+  process.env.HERDR_PANE_ID = "lane:p1";
+  process.env.HERDR_WORKSPACE_ID = "lane";
+  const lane = sessionHarness("dotfiles-186", undefined, "", {
+    settings: {
+      shellCommandPrefix: "source ~/.profile",
+      shellPath: "~/bin/custom-bash",
+    },
+  });
+  await lane.start();
+  assert.equal(lane.bashOptions().commandPrefix, "source ~/.profile");
+  assert.equal(lane.bashOptions().shellPath, `${process.env.HOME}/bin/custom-bash`);
+});
+
+test("lane-started Pi strips agent directories from bash children only in lanes", async () => {
+  const savedAgentDir = process.env.PI_CODING_AGENT_DIR;
+  const savedSessionDir = process.env.PI_CODING_AGENT_SESSION_DIR;
+  const savedBashEnv = process.env.BASH_ENV;
+  const fixture = mkdtempSync(join(tmpdir(), "pi-lane-bash-env-"));
+  const bashEnv = join(fixture, "startup.sh");
+  writeFileSync(
+    bashEnv,
+    "printf '%s|%s\\n' \"$PI_CODING_AGENT_DIR\" \"$PI_CODING_AGENT_SESSION_DIR\" >&2\n",
+  );
+  process.env.HERDR_ENV = "1";
+  process.env.HERDR_PANE_ID = "lane:p1";
+  process.env.HERDR_WORKSPACE_ID = "lane";
+  process.env.PI_CODING_AGENT_DIR = "/shared/pi-agent";
+  process.env.PI_CODING_AGENT_SESSION_DIR = "/shared/pi-sessions";
+  process.env.BASH_ENV = bashEnv;
+
+  try {
+    const command = "node -e 'process.stdout.write(JSON.stringify([process.env.PI_CODING_AGENT_DIR ?? null, process.env.PI_CODING_AGENT_SESSION_DIR ?? null]))'";
+    const runBash = async harness => {
+      const tool = harness.tool("bash");
+      const result = tool
+        ? await tool.execute("fixture", { command }, undefined, undefined, { cwd: process.cwd() })
+        : spawnSync("bash", ["-lc", command], {
+            cwd: process.cwd(),
+            encoding: "utf8",
+            env: process.env,
+          });
+      assert.equal(result.status, 0, result.stderr);
+      return { stdout: result.stdout, stderr: result.stderr };
+    };
+
+    const lane = sessionHarness("dotfiles-185", undefined, "", {
+      sessionId: "lane-session",
+    });
+    await lane.start();
+    assert.deepEqual(await runBash(lane), { stdout: "[null,null]", stderr: "|\n" });
+
+    const laneChild = sessionHarness(undefined, undefined, "", {
+      sessionId: "lane-child",
+      parentSession: "lane-session",
+    });
+    await laneChild.start();
+    assert.deepEqual(await runBash(laneChild), { stdout: "[null,null]", stderr: "|\n" });
+
+    const interactive = sessionHarness("Refactor auth", undefined);
+    await interactive.start();
+    assert.deepEqual(await runBash(interactive), {
+      stdout: '["/shared/pi-agent","/shared/pi-sessions"]',
+      stderr: "/shared/pi-agent|/shared/pi-sessions\n",
+    });
+
+    const interactiveChild = sessionHarness(undefined, undefined, "", {
+      sessionId: "ordinary-child",
+      parentSession: "session-Refactor auth",
+    });
+    await interactiveChild.start();
+    assert.deepEqual(await runBash(interactiveChild), {
+      stdout: '["/shared/pi-agent","/shared/pi-sessions"]',
+      stderr: "/shared/pi-agent|/shared/pi-sessions\n",
+    });
+  } finally {
+    if (savedAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = savedAgentDir;
+    if (savedSessionDir === undefined) delete process.env.PI_CODING_AGENT_SESSION_DIR;
+    else process.env.PI_CODING_AGENT_SESSION_DIR = savedSessionDir;
+    if (savedBashEnv === undefined) delete process.env.BASH_ENV;
+    else process.env.BASH_ENV = savedBashEnv;
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
 
 test("lane-started Pi rejects custom editors but keeps ordinary sessions unchanged", async () => {
   const original = Symbol("original editor");

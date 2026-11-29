@@ -39,6 +39,7 @@ Generic runtime behavior comes from floating npm and Git declarations, reconcile
 | Security and performance checklists | filtered `addyosmani/agent-skills` | Only `security-and-hardening` and `performance-optimization`; its `using-agent-skills` router and commands are not loaded because they conflict with Superpowers routing |
 | Long-running iterations | `pi-ralph-wiggum` | Used by the custom `overnight-improve` workflow |
 | Model/context/cost UI | `pi-powerline-footer`, `usage-extension`, `session-recap` | Display and away recaps; Herdr's state/prompt bridges own lifecycle status rather than tab-title heuristics |
+| Lane Pi frame and bash environment | `ai/pi/extensions/lane-native-editor.ts` | Restores the native lane editor and removes Pi agent/session-directory variables from lane bash children without changing ordinary sessions |
 | Worktree create/switch/remove UI | `@narumitw/pi-worktree` | Parent-only; uses normal Git worktrees and preserves the active conversation on switch |
 | File selection and quotes | `@narumitw/pi-file-context` | Parent-only; F8 opens the file-context picker without taking native copy shortcuts |
 | Personal prompts and skills | `gambtho/gambtho-skills` at its pinned tag | Unfiltered; the same tag is installed for Claude Code as a plugin |
@@ -51,6 +52,10 @@ Generic runtime behavior comes from floating npm and Git declarations, reconcile
 File clicks require fullscreen mode (Pi's default), an idle agent, and rendered OSC 8 hyperlinks. Shell customizations default `PI_HYPERLINKS=1` so links remain clickable when terminal detection is inconclusive, such as `xterm-256color` over SSH. Explicit overrides are preserved: launch with `PI_HYPERLINKS=0 pi` to disable hyperlinks or `PI_HYPERLINKS=auto pi` to restore terminal detection. Start a new shell after deploying the dotfiles change. Outside the managed shell, use `PI_HYPERLINKS=1 pi --tui-mode fullscreen`; regular mode uses `/edit-file` instead.
 
 Interactive browser automation remains opt-in rather than a default dependency.
+
+Pi reads `PI_CODING_AGENT_DIR` as its configuration root and `PI_CODING_AGENT_SESSION_DIR` as an optional session root. The lane-native extension replaces Bash with Pi's own tool definition in lane sessions and child agent sessions, using a spawn hook to remove both variables before the shell starts. Ordinary Pi sessions keep the native Bash definition and inherited values. This protects shell children, not Pi itself or other subprocess entry points.
+
+A Pi session manager chooses its session directory at startup, so an extension cannot move a running session safely. The lane launcher owns per-lane persistence: it must pass `--session-dir <lane-runtime>/pi-sessions` when it starts Pi and reuse the same directory when restarting that lane. Custom session directories are outside the agent configuration root and remain resumable if that root is removed.
 
 ## Named agents and routing
 
