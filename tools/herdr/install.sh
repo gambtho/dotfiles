@@ -38,23 +38,19 @@ STAGED_BIN=""
 STAGED_MARKER=""
 STAGED_CONFIG=""
 DOWNLOAD_DIR=""
-STAGED_DASHBOARD=""
-STAGED_LINK=""
 
 cleanup() {
   local path
-  for path in "$STAGED_BIN" "$STAGED_MARKER" "$STAGED_CONFIG" "$STAGED_LINK"; do
+  for path in "$STAGED_BIN" "$STAGED_MARKER" "$STAGED_CONFIG"; do
     [[ -n "$path" ]] && rm -f -- "$path"
   done
   [[ -n "$DOWNLOAD_DIR" ]] && rm -rf -- "$DOWNLOAD_DIR"
-  [[ -n "$STAGED_DASHBOARD" ]] && rm -rf -- "$STAGED_DASHBOARD"
   return 0
 }
 trap cleanup EXIT
 
 # The binary and config install runs on Linux and macOS, from the pinned
-# upstream asset for each. The dashboard mode stays Linux-only: its
-# version-directory swaps rely on GNU mv -T.
+# upstream asset for each.
 herdr_asset_os() {
   local os="${HERDR_OS:-$(uname -s)}"
   case "$os" in
@@ -247,36 +243,6 @@ refresh_config() {
   log_success "Refreshed Herdr config. Apply with: herdr server reload-config"
 }
 
-install_dashboard() {
-  local source="$DOTFILES_ROOT/tools/herdr/dashboard"
-  local root="${XDG_DATA_HOME:-$HOME/.local/share}/dotfiles" digest version destination
-  # Versioned copies keep the Python and manifest coherent across updates. The
-  # public link switches atomically; an open pane keeps its loaded version.
-  digest=$(cd "$source" && sha256sum dashboard.py dashboard-open.py herdr-plugin.toml | sha256sum | cut -d ' ' -f 1)
-  prepare_destination_directory "$root"
-  version="$root/.herdr-dashboard-$digest"
-  destination="$root/herdr-dashboard"
-  if [[ -e "$destination" && ! -L "$destination" ]]; then
-    printf 'Refusing to replace non-symlink dashboard path: %s\n' "$destination" >&2
-    return 1
-  fi
-  if [[ ! -d "$version" ]]; then
-    STAGED_DASHBOARD=$(mktemp -d "$root/.dashboard.XXXXXX")
-    command cp "$source/dashboard.py" "$source/dashboard-open.py" "$source/herdr-plugin.toml" "$STAGED_DASHBOARD/"
-    chmod 0755 "$STAGED_DASHBOARD/dashboard.py" "$STAGED_DASHBOARD/dashboard-open.py"
-    chmod 0644 "$STAGED_DASHBOARD/herdr-plugin.toml"
-    command mv -T -- "$STAGED_DASHBOARD" "$version"
-    STAGED_DASHBOARD=""
-  fi
-  STAGED_LINK=$(mktemp "$root/.dashboard-link.XXXXXX")
-  rm -f -- "$STAGED_LINK"
-  ln -s "$version" "$STAGED_LINK"
-  publish_staged_file "$STAGED_LINK" "$destination"
-  STAGED_LINK=""
-  "$HERDR_BIN" plugin link "$destination" --enabled
-  log_success "Dashboard copy installed at $destination."
-}
-
 report_plan() {
   printf 'Herdr install plan:\n'
   printf '  version:    %s\n' "$HERDR_VERSION"
@@ -288,7 +254,7 @@ report_plan() {
 
 main() {
   if (($# > 1)); then
-    printf 'Usage: install.sh [--check|--refresh-config|--install-dashboard]\n' >&2
+    printf 'Usage: install.sh [--check|--refresh-config]\n' >&2
     return 2
   fi
   case "${1:-}" in
@@ -298,11 +264,6 @@ main() {
       ;;
     --refresh-config)
       refresh_config
-      return
-      ;;
-    --install-dashboard)
-      require_platform >/dev/null
-      install_dashboard
       return
       ;;
     '') ;;

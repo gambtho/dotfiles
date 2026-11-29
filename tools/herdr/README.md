@@ -15,9 +15,7 @@ already has it.
 `install.sh` runs as the `herdr` phase of `bin/dot-install`:
 
 1. Refuses anything but Linux and macOS, and picks the upstream asset for the
-   host (`herdr-linux-*` or `herdr-macos-*`). The `--install-dashboard`
-   mode stays Linux-only: it swaps directories with GNU
-   `mv -T`.
+   host (`herdr-linux-*` or `herdr-macos-*`).
 2. Downloads the release pinned in `config/versions.env`, verifies it against
    the committed digest, and publishes it to `~/.local/bin/herdr` through a
    stage-then-rename so no partial binary ever appears on `PATH`.
@@ -46,77 +44,12 @@ Then run `herdr config check` and, only if it passes, apply with
 `herdr server reload-config`, not a server restart.
 
 Defaults keep priority Agent rows icon-only and show optional `$needs` workspace
-metadata (hidden at zero). Machine identity stays visible in the dashboard. This
-template does not publish the count token itself; another supported integration may
+metadata (hidden at zero). This template does not publish the count token itself; another supported integration may
 supply that machine-local metadata.
 
 ## Task and project workflow
 
 Use the installed `lane` command for task creation, start, status and delivery. This repository no longer installs a second Herdr-specific lane launcher or project-home publisher. Herdr remains the pane runtime; task orchestration belongs to developerlanes.
-
-## Optional project dashboard
-
-Run `make herdr-dashboard` explicitly. It copies the stdlib Python pane into a
-content-addressed directory under `${XDG_DATA_HOME:-$HOME/.local/share}/dotfiles`,
-atomically switches `herdr-dashboard` to that copy, and registers it with stock
-`herdr plugin link`. Re-running reconciles the registration; it never links a
-source checkout or opens a pane. Normal installation still does not touch plugins.
-Python 3.11+ with curses and the pinned Herdr must be on the pane's PATH.
-
-After `make herdr-dashboard`, **prefix+shift+o** focuses an existing `Projects`
-workspace and types nothing. If none is open, it creates `Projects` at the installed
-dashboard directory and runs `./dashboard.py` in its **primary pane**, not a plugin
-tab or split. The new shell has `DOTFILES_KEYRING_PROMPT=0` before startup; the
-opener also checks foreground-shell ownership before sending input.
-Duplicate `Projects` labels are refused; missing installs give an error/notification.
-
-Alternatively, the plugin remains available in a chosen workspace without stealing focus:
-
-```sh
-herdr plugin pane open --plugin project-dashboard --entrypoint projects \
-  --workspace <workspace-id> --no-focus
-```
-
-The pane discovers **all enabled saved machines** from `herdr machine list --json`
-and the local calling session, then reads snapshots. `<project>-<number>` workspaces
-are lanes. `<project>-coord` is a coordinator; so are `<project>` and
-`<project>-local` when that project already has lanes or a `◆ <project>` heading.
-`◆ <project>` workspaces are never rows. Other workspaces are excluded.
-
-Each lane shows one state: `!` needs you (blocked or phase `needs-decision`),
-`✓` ready for review (done or phase `ready`), `●` working, `○` idle, `·` no agent.
-Live working/blocked wins over a stale phase; unknown is never called complete.
-
-The top strip lists lanes that need you or are ready for review, then any lane
-reporting a task, numbered 1–9. Below it, a grid has one row per project (most
-urgent first) and one column per machine; `◆` marks the coordinator and `+N` folds
-lanes that don't fit (selecting it goes to the most urgent of them). Machines that
-don't fit are counted as `+N` after the last column.
-
-Arrows or hjkl move, 1–9 jump to a strip row, Enter or a mouse click goes, r
-refreshes, q exits. Local lanes are focused by their returned workspace ID. For a
-remote lane the footer shows the path: **Ctrl-B w**, select the machine and
-workspace, then Enter. The dashboard does not send input to lanes.
-
-Failed or slow hosts are visibly offline/checking; their last successful rows stay
-**cached**, excluded from known-live attention totals. Cache lives only in memory.
-One host never blocks the others. Quitting cancels only dashboard-owned CLI reader
-process groups, not shared detached SSH masters or Herdr servers. Snapshot reads
-use saved profile IDs, not user-provided SSH commands. `dashboard.py --once` prints
-one bounded diagnostic view and exits nonzero for discovery/read failures.
-
-Saved machines and strict SSH trust/authentication remain machine-local; this
-installer neither configures SSH nor installs/starts/updates remote Herdr. Enroll
-machines separately with stock `herdr machine add` after checking their existing
-servers. A pane inherits its server's HOME/PATH/SSH agent environment: verify a
-real read from the plugin pane, not only an interactive shell. Hosts enrolled in
-[Heeler](heeler/README.md) may use a separate listener/port; use their actual
-approved SSH configuration rather than assuming a port or changing services.
-
-Undo: close only the created pane with `herdr plugin pane close <pane-id>`, then
-`herdr plugin unlink project-dashboard`. Copies remain under the data directory
-until explicitly removed; retain older versions while a pane may still use them.
-No server needs to stop.
 
 ## Optional native iPhone access
 
@@ -203,7 +136,7 @@ asset digests:
 API digests corroborate the downloaded bytes, not independent provenance or a
 signature. Matching hashes and installer tests do not certify a running-server
 upgrade. An isolated v0.9.5 server reports snapshot protocol **22**. Herdr integration
-checks cover the retained dashboard, agent-state bridge and prompt-state bridge; task
+checks cover the agent-state bridge and prompt-state bridge; task
 launch compatibility is owned and tested by developerlanes rather than this repository.
 
 The intervening release notes include operational changes: v0.9.0 removes
