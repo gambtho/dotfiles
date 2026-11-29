@@ -55,7 +55,7 @@ Interactive browser automation remains opt-in rather than a default dependency.
 
 Pi reads `PI_CODING_AGENT_DIR` as its configuration root and `PI_CODING_AGENT_SESSION_DIR` as an optional session root. The lane-native extension replaces Bash with Pi's own tool definition in lane sessions and child agent sessions, using a spawn hook to remove both variables before the shell starts. Ordinary Pi sessions keep the native Bash definition and inherited values. This protects shell children, not Pi itself or other subprocess entry points.
 
-A Pi session manager chooses its session directory at startup, so an extension cannot move a running session safely. The lane launcher owns per-lane persistence: it must pass `--session-dir <lane-runtime>/pi-sessions` when it starts Pi and reuse the same directory when restarting that lane. Custom session directories are outside the agent configuration root and remain resumable if that root is removed.
+A Pi session manager chooses its session directory at startup, so an extension cannot move a running session safely. The lane launcher owns per-lane persistence: it must pass `--session-dir <lane-runtime>/pi-sessions` when it starts Pi and reuse the same directory when restarting that lane. Sessions remain resumable after agent-root removal only when that directory is outside the agent configuration root.
 
 ## Named agents and routing
 

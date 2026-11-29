@@ -15,6 +15,7 @@ function sessionHarness(name, editor, initialEditorText = "", identity = {}) {
   const sessionId = identity.sessionId ?? `session-${name ?? "unnamed"}`;
   const header = identity.parentSession ? { parentSession: identity.parentSession } : null;
   const sessionFile = identity.sessionFile ?? `${identity.sessionId ?? name ?? "unnamed"}.jsonl`;
+  const cwd = identity.cwd ?? process.cwd();
   const tools = new Map();
   let bashOptions;
   let footer = Symbol("custom footer");
@@ -100,9 +101,10 @@ function sessionHarness(name, editor, initialEditorText = "", identity = {}) {
     };
   });
   return {
-    async start() {
+    async start(event = {}) {
       await ready;
-      await listeners.get("session_start")?.({}, {
+      await listeners.get("session_start")?.(event, {
+        cwd,
         hasUI: true,
         ui,
         sessionManager: {
@@ -114,9 +116,12 @@ function sessionHarness(name, editor, initialEditorText = "", identity = {}) {
       });
     },
     ui,
-    async stop() {
-      await listeners.get("session_shutdown")?.({}, {
-        sessionManager: { getSessionId: () => sessionId },
+    async stop(event = {}) {
+      await listeners.get("session_shutdown")?.(event, {
+        sessionManager: {
+          getSessionId: () => sessionId,
+          getSessionFile: () => sessionFile,
+        },
       });
     },
     tool(name) {
@@ -173,12 +178,27 @@ test("lane identity survives new sessions and duplicate live instances", async (
   await first.start();
   await duplicate.start();
 
-  const restarted = sessionHarness(undefined, undefined, "", {
-    sessionId: "new-lane-session",
+  const restartedWhileLive = sessionHarness(undefined, undefined, "", {
+    sessionId: "child-from-live-lane",
     parentSession: "/shared/lane.jsonl",
   });
-  await restarted.start();
-  assert.ok(restarted.tool("bash"), "a /new session inherits the lane identity");
+  await restartedWhileLive.start();
+  assert.ok(restartedWhileLive.tool("bash"), "a child inherits a live lane file identity");
+
+  const transition = sessionHarness("dotfiles-188", undefined, "", {
+    sessionId: "transition-lane-session",
+    sessionFile: "/shared/transition-lane.jsonl",
+  });
+  await transition.start();
+  await transition.stop({ reason: "new" });
+  const afterNew = sessionHarness(undefined, undefined, "", {
+    sessionId: "after-new-session",
+  });
+  await afterNew.start({
+    reason: "new",
+    previousSessionFile: "/shared/transition-lane.jsonl",
+  });
+  assert.ok(afterNew.tool("bash"), "/new preserves the lane identity through shutdown/start");
 
   await first.stop();
   const child = sessionHarness(undefined, undefined, "", {
@@ -237,6 +257,15 @@ test("lane-started Pi strips agent directories from bash children only in lanes"
     const interactive = sessionHarness("Refactor auth", undefined);
     await interactive.start();
     assert.deepEqual(await runBash(interactive), {
+      stdout: '["/shared/pi-agent","/shared/pi-sessions"]',
+      stderr: "/shared/pi-agent|/shared/pi-sessions\n",
+    });
+
+    const numericOutsideLane = sessionHarness("review-42", undefined, "", {
+      cwd: tmpdir(),
+    });
+    await numericOutsideLane.start();
+    assert.deepEqual(await runBash(numericOutsideLane), {
       stdout: '["/shared/pi-agent","/shared/pi-sessions"]',
       stderr: "/shared/pi-agent|/shared/pi-sessions\n",
     });
