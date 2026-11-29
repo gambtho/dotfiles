@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
-import { basename, delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 type EditorComponent = unknown;
@@ -164,10 +164,27 @@ function laneBranchAlias(cwd: string): string | undefined {
   }
 }
 
+function pathKey(path: string, platform = process.platform): string {
+  const resolved = resolve(path);
+  return platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+function isInside(root: string, target: string, platform = process.platform): boolean {
+  const rootKey = pathKey(root, platform);
+  const targetKey = pathKey(target, platform);
+  const rel = relative(rootKey, targetKey);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
 function sessionDirMatchesAlias(sessionDir: string | undefined, alias: string): boolean {
   if (!sessionDir) return false;
-  return basename(sessionDir) === alias ||
-    (basename(sessionDir) === "pi-sessions" && basename(dirname(sessionDir)) === alias);
+  const agentDir = normalizeShellPath(process.env.PI_CODING_AGENT_DIR) ?? join(homedir(), ".pi", "agent");
+  if (isInside(agentDir, sessionDir)) return false;
+  const compare = process.platform === "win32" ? (value: string) => value.toLowerCase() : (value: string) => value;
+  const aliasName = compare(alias);
+  return compare(basename(sessionDir)) === aliasName ||
+    (compare(basename(sessionDir)) === "pi-sessions" &&
+      compare(basename(dirname(sessionDir))) === aliasName);
 }
 
 function laneShellEnvironment(env: Readonly<Record<string, string | undefined>>): Record<string, string | undefined> {
@@ -213,7 +230,7 @@ export function installLaneNativeEditor<Tool>(
     const sessionName = ctx.sessionManager?.getSessionName?.();
     const laneSession = isLaneSession(sessionName);
     const branchAlias = laneBranchAlias(ctx.cwd);
-    const laneBashRoot = Boolean(branchAlias && (
+    const laneBashRoot = Boolean(sessionFile && branchAlias && (
       (laneSession && branchAlias === sessionName) ||
       (sessionDirMatchesAlias(sessionDir, branchAlias) &&
         process.env.HERDR_ENV === "1" &&
@@ -235,7 +252,9 @@ export function installLaneNativeEditor<Tool>(
       if (count <= 1) transitions.delete(transitionFile);
       else transitions.set(transitionFile, count - 1);
     }
-    const laneBashSession = laneBashRoot || transitioned ||
+    const laneBashSession = laneBashRoot ||
+      Boolean(transitioned && sessionFile && branchAlias &&
+        sessionDirMatchesAlias(sessionDir, branchAlias)) ||
       Boolean(parentSession && ids.has(parentSession));
     if (laneBashSession && sessionId && !ownedIds.has(sessionId)) {
       ids.set(sessionId, (ids.get(sessionId) ?? 0) + 1);
@@ -253,7 +272,7 @@ export function installLaneNativeEditor<Tool>(
           env: withoutPiDirectoryEnvironment(spawn.env),
         }),
       }));
-      if (!activeTools.includes("bash")) pi.setActiveTools(activeTools);
+      pi.setActiveTools(activeTools);
       const operations = createBashOperations({ shellPath });
       laneUserBashOperations = {
         exec: (command, cwd, options) => operations.exec(command, cwd, {

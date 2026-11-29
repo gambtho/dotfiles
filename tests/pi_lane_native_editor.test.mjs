@@ -20,7 +20,9 @@ function sessionHarness(name, editor, initialEditorText = "", identity = {}) {
   const listeners = new Map();
   const sessionId = identity.sessionId ?? `session-${name ?? "unnamed"}`;
   const header = identity.parentSession ? { parentSession: identity.parentSession } : null;
-  const sessionFile = identity.sessionFile ?? `${identity.sessionId ?? name ?? "unnamed"}.jsonl`;
+  const sessionFile = identity.fileless
+    ? undefined
+    : identity.sessionFile ?? `${identity.sessionId ?? name ?? "unnamed"}.jsonl`;
   const cwd = identity.cwd ?? process.cwd();
   const tools = new Map();
   let activeTools = identity.activeTools ?? ["bash"];
@@ -242,6 +244,7 @@ test("lane identity survives new sessions and duplicate live instances", async (
   await first.stop({ reason: "new" });
   const afterFirstNew = sessionHarness(undefined, undefined, "", {
     sessionId: "after-first-new",
+    sessionDir: "/runtime/dotfiles-6/pi-sessions",
   });
   await afterFirstNew.start({
     reason: "new",
@@ -253,6 +256,7 @@ test("lane identity survives new sessions and duplicate live instances", async (
     cwd,
     sessionId: "after-first-new",
     sessionFile: "after-first-new.jsonl",
+    sessionDir: "/runtime/dotfiles-6/pi-sessions",
   });
   await reloaded.start({ reason: "reload" });
   assert.ok(reloaded.tool("bash"), "/reload preserves the current lane session identity");
@@ -289,6 +293,7 @@ test("lane identity survives new sessions and duplicate live instances", async (
   await duplicate.stop({ reason: "new" });
   const afterNew = sessionHarness(undefined, undefined, "", {
     sessionId: "after-new-session",
+    sessionDir: "/runtime/dotfiles-6/pi-sessions",
   });
   await afterNew.start({
     reason: "new",
@@ -304,6 +309,22 @@ test("lane identity survives new sessions and duplicate live instances", async (
   });
   await restartedWithSessionDir.start({ reason: "startup" });
   assert.ok(restartedWithSessionDir.tool("bash"), "a per-lane session directory identifies restarts");
+
+  const insideAgentRoot = sessionHarness(undefined, undefined, "", {
+    cwd,
+    sessionId: "inside-agent-root",
+    sessionDir: `${process.env.PI_CODING_AGENT_DIR ?? join(process.env.HOME, ".pi", "agent")}/sessions/dotfiles-6`,
+  });
+  await insideAgentRoot.start({ reason: "startup" });
+  assert.equal(insideAgentRoot.tool("bash"), undefined, "agent-root sessions are not lane markers");
+
+  const filelessLane = sessionHarness("dotfiles-6", undefined, "", {
+    cwd,
+    sessionId: "fileless-lane",
+    fileless: true,
+  });
+  await filelessLane.start();
+  assert.equal(filelessLane.tool("bash"), undefined, "lane roots need persisted transcripts");
   rmSync(cwd, { recursive: true, force: true });
 });
 
