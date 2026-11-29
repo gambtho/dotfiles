@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Focus Projects, or open the installed dashboard in its primary pane."""
+import fcntl
 import json
 import os
 import subprocess
@@ -54,6 +55,15 @@ def wait_shell(pane):
 
 
 def open_dashboard():
+    state_home = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state')
+    state_home = state_home / 'dotfiles'
+    state_home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (state_home / 'herdr-dashboard-open.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        _open_dashboard_locked()
+
+
+def _open_dashboard_locked():
     spaces = herdr('workspace', 'list')['workspaces']
     existing = unique(spaces, 'Projects')
     if existing:

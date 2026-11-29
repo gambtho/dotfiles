@@ -22,6 +22,10 @@ class DashboardOpenTests(unittest.TestCase):
         self.module = load()
         self.spaces = []
         self.calls = []
+        self.env = tempfile.TemporaryDirectory()
+        self.addCleanup(self.env.cleanup)
+        patch.dict(os.environ, {'HOME': self.env.name, 'XDG_DATA_HOME': '',
+                                'XDG_STATE_HOME': str(Path(self.env.name, 'state'))}).start()
         patch.object(self.module, 'herdr', side_effect=self.herdr).start()
         patch.object(self.module.time, 'sleep').start()
         self.addCleanup(patch.stopall)
@@ -40,11 +44,13 @@ class DashboardOpenTests(unittest.TestCase):
         return {}
 
     def test_creates_dashboard_in_its_primary_pane(self):
-        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {'HOME': home}):
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {'HOME': home, 'XDG_DATA_HOME': ''}):
             installed = Path(home, '.local/share/dotfiles/herdr-dashboard')
             installed.mkdir(parents=True)
             (installed / 'dashboard.py').touch()
-            self.module.open_dashboard()
+            with patch.object(self.module.fcntl, 'flock') as lock:
+                self.module.open_dashboard()
+        lock.assert_called_once()
         self.assertEqual(self.calls[-1], ('pane', 'run', 'w1:p1', './dashboard.py'))
         create = next(call for call in self.calls if call[:2] == ('workspace', 'create'))
         self.assertIn('DOTFILES_KEYRING_PROMPT=0', create)
@@ -56,7 +62,7 @@ class DashboardOpenTests(unittest.TestCase):
         self.assertFalse(any(call[:2] == ('pane', 'run') for call in self.calls))
 
     def test_duplicate_or_missing_install_fails(self):
-        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {'HOME': home}):
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {'HOME': home, 'XDG_DATA_HOME': ''}):
             with self.assertRaisesRegex(ValueError, 'make herdr-dashboard'):
                 self.module.open_dashboard()
             self.spaces.extend([{'workspace_id': 'w1', 'label': 'Projects'},
