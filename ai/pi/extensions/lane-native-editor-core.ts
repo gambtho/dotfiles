@@ -282,7 +282,7 @@ export function installLaneNativeEditor<Tool>(
       else transitions.set(transitionFile, count - 1);
     }
     const laneBashSession = laneBashRoot ||
-      Boolean(transitioned && sessionFile && sessionDirAlias) ||
+      Boolean(transitioned && sessionFile) ||
       Boolean(parentSession && ids.has(parentSession));
     if (laneBashSession && sessionId && !ownedIds.has(sessionId)) {
       ids.set(sessionId, (ids.get(sessionId) ?? 0) + 1);
@@ -310,7 +310,7 @@ export function installLaneNativeEditor<Tool>(
       };
       laneBashRegistered = true;
     }
-    if (!ctx.hasUI || !laneSession) return;
+    if (!ctx.hasUI || !(laneSession || laneBashSession)) return;
 
     const setEditorComponent = ctx.ui.setEditorComponent.bind(ctx.ui);
     const setFooter = ctx.ui.setFooter.bind(ctx.ui);

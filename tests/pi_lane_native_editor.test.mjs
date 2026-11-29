@@ -280,7 +280,7 @@ test("lane identity survives new sessions and duplicate live instances", async (
   const afterFirstNew = sessionHarness(undefined, undefined, "", {
     cwd,
     sessionId: "after-first-new",
-    sessionDir: "/runtime/dotfiles-6/pi-sessions",
+    sessionDir: "/runtime/unmarked-sessions",
   });
   await afterFirstNew.start({
     reason: "new",
@@ -292,7 +292,7 @@ test("lane identity survives new sessions and duplicate live instances", async (
     cwd: tmpdir(),
     sessionId: "after-first-new",
     sessionFile: "after-first-new.jsonl",
-    sessionDir: "/runtime/dotfiles-6/pi-sessions",
+    sessionDir: "/runtime/unmarked-sessions",
   });
   await reloaded.start({ reason: "reload" });
   assert.ok(reloaded.tool("bash"), "/reload preserves the current lane session identity");
@@ -330,7 +330,7 @@ test("lane identity survives new sessions and duplicate live instances", async (
   const afterNew = sessionHarness(undefined, undefined, "", {
     cwd,
     sessionId: "after-new-session",
-    sessionDir: "/runtime/dotfiles-6/pi-sessions",
+    sessionDir: "/runtime/unmarked-sessions",
   });
   await afterNew.start({
     reason: "new",
@@ -338,7 +338,8 @@ test("lane identity survives new sessions and duplicate live instances", async (
   });
   assert.ok(afterNew.tool("bash"), "/new preserves identity when the final instance stops");
 
-  const restartedWithSessionDir = sessionHarness(undefined, undefined, "", {
+  const customEditor = Symbol("custom editor");
+  const restartedWithSessionDir = sessionHarness(undefined, customEditor, "", {
     cwd,
     sessionId: "fresh-process-session",
     sessionFile: "/runtime/dotfiles-6/pi-sessions/current.jsonl",
@@ -346,6 +347,7 @@ test("lane identity survives new sessions and duplicate live instances", async (
   });
   await restartedWithSessionDir.start({ reason: "startup" });
   assert.ok(restartedWithSessionDir.tool("bash"), "a per-lane session directory identifies restarts");
+  assert.equal(restartedWithSessionDir.ui.editor, undefined, "directory-bound lanes use native UI");
 
   const insideAgentRoot = sessionHarness(undefined, undefined, "", {
     cwd,
@@ -417,7 +419,7 @@ test("lane-started Pi strips agent directories from bash children only in lanes"
     assert.ok(laneUserBash?.operations, "lane user Bash must supply sanitized operations");
     const userResult = await laneUserBash.operations.exec(command, process.cwd(), { onData: () => {} });
     assert.equal(userResult.exitCode, 0);
-    assert.ok(!userResult.output?.includes("/shared/pi-agent"));
+    assert.equal(userResult.output, "[null,null]|\n");
     assert.ok(
       lane.userBashEnv().PATH.split(delimiter).includes("/shared/pi-agent/bin"),
       "interactive Bash keeps Pi's managed bin directory",
