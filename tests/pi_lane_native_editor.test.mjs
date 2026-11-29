@@ -188,7 +188,7 @@ function sessionHarness(name, editor, initialEditorText = "", identity = {}) {
 test("lane session markers stay outside the real agent root", () => {
   const root = mkdtempSync(join(tmpdir(), "pi-lane-session-root-"));
   const agent = join(root, "agent");
-  mkdirSync(join(agent, "dotfiles-6"), { recursive: true });
+  mkdirSync(join(agent, "dotfiles-6", "pi-sessions"), { recursive: true });
   const linked = join(root, "linked-agent");
   const external = join(root, "runtime", "dotfiles-6", "pi-sessions");
   mkdirSync(external, { recursive: true });
@@ -196,11 +196,11 @@ test("lane session markers stay outside the real agent root", () => {
   const savedAgentDir = process.env.PI_CODING_AGENT_DIR;
   try {
     assert.equal(
-      sessionDirMatchesAlias(join(linked, "dotfiles-6"), "dotfiles-6", agent),
+      sessionDirMatchesAlias(join(linked, "dotfiles-6", "pi-sessions"), "dotfiles-6", agent),
       false,
     );
     assert.equal(
-      sessionDirMatchesAlias(join(linked, "missing-6"), "missing-6", agent),
+      sessionDirMatchesAlias(join(linked, "missing-6", "pi-sessions"), "missing-6", agent),
       false,
     );
     assert.equal(sessionDirMatchesAlias(`${external}/.`, "dotfiles-6", agent), true);
