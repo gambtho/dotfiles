@@ -637,6 +637,11 @@ const RELAXED_PIPELINE_CASES: PipelineCase[] = [
     pattern: "gh issue create*",
   },
   {
+    label: "ordinary curl URL containing hyphen o remains allowed",
+    command: "curl https://example.com/build-output.json",
+    expected: "allow",
+  },
+  {
     label: "network output asks instead of downloading silently",
     command: "curl -o /tmp/example https://example.com/archive.tgz",
     expected: "ask",

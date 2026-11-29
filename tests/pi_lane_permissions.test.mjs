@@ -54,6 +54,7 @@ function setupLinkedWorktree(t) {
   git(primary, "config", "push.recurseSubmodules", "no");
   git(primary, "config", "submodule.recurse", "false");
   git(primary, "config", "remote.origin.mirror", "false");
+  git(primary, "config", "remote.pushDefault", "origin");
   git(primary, "config", "core.fsmonitor", "false");
   git(primary, "worktree", "add", "-b", `lane/${SESSION_NAME}`, worktree, "main");
   git(worktree, "push", "-u", "origin", `lane/${SESSION_NAME}`);
@@ -154,6 +155,11 @@ test("lane authorizer allows only proven conventional pushes to the bound origin
   assert.deepEqual(laneCommand(`git push origin ${branch}`, worktree), { kind: "defer" });
   assert.deepEqual(laneCommand(`git push origin ${branch}:refs/heads/${branch}`, worktree), { kind: "allow" });
   git(worktree, "config", "--unset", "remote.origin.push");
+  git(worktree, "config", `branch.${branch}.pushRemote`, "origin");
+  git(worktree, "config", "remote.pushDefault", "upstream");
+  assert.deepEqual(laneCommand("git push", worktree), { kind: "allow" });
+  git(worktree, "config", "--unset", `branch.${branch}.pushRemote`);
+  git(worktree, "config", "remote.pushDefault", "origin");
   assert.deepEqual(laneCommand(`git remote get-url ${bare}`, worktree), { kind: "defer" });
 });
 
@@ -276,6 +282,10 @@ test("lane authorizer allows canonical existing deletion only in registered root
   symlinkSync(worktree, worktreeAlias);
   symlinkSync(outside, join(worktree, "outside-link"));
   symlinkSync(root, join(worktree, "outside-dir"));
+  const nestedMeta = join(worktree, "nested-meta");
+  mkdirSync(join(nestedMeta, ".git"), { recursive: true });
+  writeFileSync(join(nestedMeta, ".git", "config"), "[core]\n");
+  symlinkSync(join(nestedMeta, ".git"), join(worktree, "metadata-alias"));
 
   assert.deepEqual(laneCommand("rm inside.txt", worktree), { kind: "allow" });
   git(worktree, "remote", "set-head", "origin", "--delete");
@@ -328,6 +338,22 @@ test("lane authorizer allows canonical existing deletion only in registered root
   unregisterAgain();
   assert.deepEqual(laneCommand(`rm ${join(scratch, "artifact.txt")}`, worktree), { kind: "defer" });
 
+  const replacement = join(root, "replacement-scratch");
+  mkdirSync(replacement);
+  const replacementDisposer = registerLaneScratchRoot({
+    sessionId: "session-42",
+    sessionName: SESSION_NAME,
+    workspaceId: LANE_ENV.HERDR_WORKSPACE_ID,
+    paneId: LANE_ENV.HERDR_PANE_ID,
+    repoRoot: worktree,
+  }, replacement);
+  rmSync(replacement, { recursive: true });
+  mkdirSync(replacement);
+  writeFileSync(join(replacement, "artifact.txt"), "replacement\n");
+  assert.deepEqual(laneCommand(`rm ${join(replacement, "artifact.txt")}`, worktree), { kind: "defer" });
+  replacementDisposer();
+
+  assert.deepEqual(laneCommand("rm metadata-alias/config", worktree), { kind: "defer" });
   assert.deepEqual(laneCommand("rm outside-link", worktree), { kind: "defer" });
   assert.deepEqual(laneCommand("rm outside-dir/outside.txt", worktree), { kind: "defer" });
   assert.deepEqual(laneCommand("rm directory", worktree), { kind: "defer" });
@@ -373,6 +399,7 @@ test("explicit ASK policy keeps broad allows from covering risky classes", () =>
     "git revert *",
     "git stash *",
     "*git *branch -m*",
+    "*git *branch --move*",
     "cp *",
     "mv *",
     "tar -x*",
@@ -409,7 +436,7 @@ test("explicit ASK policy keeps broad allows from covering risky classes", () =>
   assert.equal(bash["*curl *-fsSLo *"], "ask");
   assert.equal(bash["*curl *-sSLo *"], "ask");
   assert.equal(bash["*curl *-sSLO*"], "ask");
-  assert.equal(bash["*curl *-o*"], "ask");
+  assert.equal(bash["*curl * -o*"], "ask");
   assert.equal(bash["*curl *-fLo *"], "ask");
   assert.equal(bash["*curl *-LsfO*"], "ask");
   assert.equal(bash["*curl *-?*o *"], "ask");

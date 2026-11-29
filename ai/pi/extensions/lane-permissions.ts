@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { lstatSync, realpathSync, statSync } from "node:fs";
+import { closeSync, fstatSync, lstatSync, openSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -20,11 +20,18 @@ const RM_PROGRAMS = new Set(["rm", "/usr/bin/rm", "/bin/rm"]);
 const LANE_SESSION_NAME = /^[a-z0-9][a-z0-9-]*-\d+$/;
 const SCRATCH_ROOTS_KEY = Symbol.for("@gotgenes/dotfiles:lane-permission-scratch-roots");
 
-function scratchRoots(): Map<string, Map<string, number>> {
+type ScratchGrant = {
+  references: number;
+  device: number;
+  inode: number;
+  handle: number;
+};
+
+function scratchRoots(): Map<string, Map<string, ScratchGrant>> {
   const store = globalThis as Record<symbol, unknown>;
-  const existing = store[SCRATCH_ROOTS_KEY] as Map<string, Map<string, number>> | undefined;
+  const existing = store[SCRATCH_ROOTS_KEY] as Map<string, Map<string, ScratchGrant>> | undefined;
   if (existing) return existing;
-  const created = new Map<string, Map<string, number>>();
+  const created = new Map<string, Map<string, ScratchGrant>>();
   store[SCRATCH_ROOTS_KEY] = created;
   return created;
 }
@@ -269,11 +276,11 @@ function authorizePush(words: string[], repo: RepoInfo, boundOriginUrl: string |
     ].some((read) => read.state === "failed")) return { kind: "defer" };
     const value = (read: GitRead) => read.state === "value" ? read.lines[0] : undefined;
     const pushDefault = value(pushDefaultRead);
+    const effectivePushRemote = value(branchPushRemoteRead) ?? value(pushRemoteRead) ?? value(branchRemoteRead);
     if (
       value(branchRemoteRead) !== "origin" ||
       value(branchMergeRead) !== `refs/heads/${branch}` ||
-      (value(branchPushRemoteRead) !== undefined && value(branchPushRemoteRead) !== "origin") ||
-      (value(pushRemoteRead) !== undefined && value(pushRemoteRead) !== "origin") ||
+      effectivePushRemote !== "origin" ||
       (pushDefault !== undefined && !["simple", "current", "upstream"].includes(pushDefault)) ||
       remotePushRefspec.length > 0
     ) return { kind: "defer" };
@@ -339,8 +346,26 @@ function authorizeRemove(words: string[], cwd: string, repo: RepoInfo, context: 
       const stat = lstatSync(target);
       if (stat.isDirectory() && !recursive) return { kind: "defer" };
       const canonical = realpathSync(target);
-      const inWorktree = inside(repo.root, target) && inside(repo.root, canonical);
-      const inScratch = [...(registered?.keys() ?? [])].some((root) => inside(root, target) && inside(root, canonical));
+      const lexicalInsideWorktree = inside(repo.root, target);
+      const canonicalWorktreePath = relative(repo.root, canonical);
+      if (
+        lexicalInsideWorktree &&
+        canonicalWorktreePath.split(/[\\/]/).includes(".git")
+      ) return { kind: "defer" };
+      const inWorktree = lexicalInsideWorktree && inside(repo.root, canonical);
+      const inScratch = [...(registered?.entries() ?? [])].some(([root, grant]) => {
+        if (!inside(root, target) || !inside(root, canonical)) return false;
+        try {
+          const current = statSync(root);
+          const held = fstatSync(grant.handle);
+          return current.dev === grant.device &&
+            current.ino === grant.inode &&
+            held.dev === grant.device &&
+            held.ino === grant.inode;
+        } catch {
+          return false;
+        }
+      });
       if (!inWorktree && !inScratch) return { kind: "defer" };
     } catch {
       return { kind: "defer" };
@@ -524,16 +549,32 @@ export function registerLaneScratchRoot(identity: LaneScratchIdentity, root: str
     canonicalRepoRoot,
   ]);
   const store = scratchRoots();
-  const roots = store.get(identityKey) ?? new Map<string, number>();
-  roots.set(canonical, (roots.get(canonical) ?? 0) + 1);
+  const roots = store.get(identityKey) ?? new Map<string, ScratchGrant>();
+  const existing = roots.get(canonical);
+  if (existing) {
+    existing.references += 1;
+  } else {
+    const handle = openSync(canonical, "r");
+    const held = fstatSync(handle);
+    roots.set(canonical, {
+      references: 1,
+      device: held.dev,
+      inode: held.ino,
+      handle,
+    });
+  }
   store.set(identityKey, roots);
   let disposed = false;
   return () => {
     if (disposed) return;
     disposed = true;
-    const remaining = (roots.get(canonical) ?? 1) - 1;
-    if (remaining > 0) roots.set(canonical, remaining);
-    else roots.delete(canonical);
+    const grant = roots.get(canonical);
+    if (!grant) return;
+    grant.references -= 1;
+    if (grant.references === 0) {
+      closeSync(grant.handle);
+      roots.delete(canonical);
+    }
     if (roots.size === 0) store.delete(identityKey);
   };
 }
