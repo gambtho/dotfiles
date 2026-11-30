@@ -1352,6 +1352,11 @@ function pushesAwayFromLaneBranch(
   return false;
 }
 
+function braceContains(token: string, word: string): boolean {
+  if (!token.startsWith("{") || !token.endsWith("}")) return false;
+  return token.slice(1, -1).split(",").some((part) => part.replace(/^['"]|['"]$/g, "") === word);
+}
+
 function ghPrSubcommand(args: readonly string[]): string | undefined {
   let prIndex = -1;
   for (let index = 0; index < args.length; index += 1) {
@@ -1362,7 +1367,7 @@ function ghPrSubcommand(args: readonly string[]): string | undefined {
     }
     if (token.startsWith("--repo=") || token.startsWith("--hostname=") || token.startsWith("-R=") || token.startsWith("-R") && token.length > 2) continue;
     if (token.startsWith("-")) continue;
-    if (token !== "pr") return undefined;
+    if (token !== "pr" && !braceContains(token, "pr")) return undefined;
     prIndex = index;
     break;
   }
@@ -1377,7 +1382,7 @@ function ghPrSubcommand(args: readonly string[]): string | undefined {
       continue;
     }
     if (token.startsWith("-")) continue;
-    return token;
+    return token === "merge" || braceContains(token, "merge") ? "merge" : token;
   }
   return undefined;
 }
@@ -1394,6 +1399,13 @@ function ghApiFacts(args: readonly string[]): {
   let method: string | undefined;
   for (let index = 0; index < values.length; index += 1) {
     const token = values[index]!;
+    if (token.startsWith("{") && token.endsWith("}")) {
+      const alternatives = token.slice(1, -1).split(",");
+      const braceEndpoint = alternatives.find((part) => !part.startsWith("-") && part.includes("/") || part.includes("graphql"));
+      if (braceEndpoint && endpoint === undefined) endpoint = braceEndpoint.replace(/^['"]|['"]$/g, "");
+      if (alternatives.some((part) => /^-?[XfF]/.test(part) || part.includes("--method"))) method = "POST";
+      if (braceEndpoint || method) continue;
+    }
     const compactMethod = token.match(/^-[^-]*X(?:=)?(.+)$/)?.[1] ?? token.match(/\{-X(?:=)?([^,}]+),?\}/)?.[1];
     if (/^(?:-|\{-)/.test(token) && token.includes("{") && /[XfF]/.test(token)) {
       method = "POST";
@@ -1475,6 +1487,8 @@ function graphqlHasFileInput(values: readonly string[]): boolean {
 
 function graphqlPayloadMayMerge(values: readonly string[]): boolean {
   if (graphqlHasFileInput(values)) return true;
+  if (values.some((value) => value.startsWith("{") && value.endsWith("}") &&
+      /\b(?:mergePullRequest|enablePullRequestAutoMerge)\b/.test(value))) return true;
   return graphqlQueryValues(values).some(graphqlHasForbiddenField);
 }
 
