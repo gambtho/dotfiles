@@ -252,6 +252,11 @@ def terminal_error(events: list[dict[str, Any]]) -> str | None:
             result = event.get("result") or event.get("error")
             if isinstance(result, str) and result:
                 return result
+            errors = event.get("errors")
+            if isinstance(errors, list):
+                messages = [message for message in errors if isinstance(message, str) and message]
+                if messages:
+                    return "; ".join(messages)
         if event.get("type") == "agent_end":
             error = event.get("errorMessage")
             if isinstance(error, str) and error:
@@ -407,7 +412,7 @@ def run_adapter(
 
     if route["route"] == "pi":
         try:
-            auth = subprocess.run(
+            auth_process = subprocess.Popen(
                 [
                     executable,
                     "auth",
@@ -421,11 +426,21 @@ def run_adapter(
                 ],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                timeout=30,
-                check=False,
+                start_new_session=True,
             )
-            auth_result = json.loads(auth.stdout.decode("utf-8", errors="replace"))
-        except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+            try:
+                auth_stdout, _ = auth_process.communicate(timeout=timeout_seconds)
+            except KeyboardInterrupt:
+                stop_process_group(auth_process)
+                return None, None, "Pi authentication preflight interrupted", "interrupted"
+            except subprocess.TimeoutExpired:
+                stop_process_group(auth_process)
+                return None, None, "Pi authentication preflight timed out", "timeout"
+            stop_process_group(auth_process)
+            auth_result = json.loads(auth_stdout.decode("utf-8", errors="replace"))
+        except OSError as error:
+            return None, str(error), "Pi authentication preflight failed", "preflight"
+        except json.JSONDecodeError:
             auth_result = None
         if isinstance(auth_result, dict) and auth_result.get("status") in {"not_ready", "invalid"}:
             return None, f"authentication required: Pi preflight {auth_result.get('status')}", None, "unavailable"

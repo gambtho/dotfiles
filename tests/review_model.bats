@@ -246,6 +246,23 @@ write_fake_pi() {
   [ "$status" -eq 0 ]
 }
 
+@test "Claude structured error arrays fall back" {
+  stub_command claude 'printf '\''%s\n'\'' '\''{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["usage limit exceeded"]}'\''; exit 1'
+  stub_command codex 'printf '\''%s\n'\'' '\''{"type":"item.completed","item":{"type":"agent_message","text":"fallback body"}}'\'' '\''{"type":"turn.completed","usage":{}}'\'''
+  set_repo_policy '{"mode":"open-source"}'
+  run "$REVIEW_MODEL" run \
+    --config "$ROUTES" \
+    --repo-root "$TEST_REPO" \
+    --author-family mai \
+    --prompt-file "$TEST_ROOT/prompt.md" \
+    --body-file "$TEST_ROOT/review.md"
+  [ "$status" -eq 0 ]
+  record_line="${output##*$'\n'}"
+  record="${record_line#REVIEW_MODEL_RECORD=}"
+  run jq -e '.route == "codex" and .fallback_count == 1' <<<"$record"
+  [ "$status" -eq 0 ]
+}
+
 @test "Claude login absence falls back through its structured error" {
   stub_command claude 'printf '\''%s\n'\'' '\''{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Invalid API key. Please run /login"}'\''; exit 1'
   stub_command codex 'printf '\''%s\n'\'' '\''{"type":"item.completed","item":{"type":"agent_message","text":"fallback body"}}'\'' '\''{"type":"turn.completed","usage":{}}'\'''
@@ -587,6 +604,27 @@ JSON
   [[ "$output" == *"body output directory does not exist"* ]]
 }
 
+@test "Pi auth preflight uses the adapter deadline and process cleanup" {
+  stub_command pi '
+    if [ "$1" = auth ]; then
+      sleep 10 & echo $! >"$TEST_ROOT/auth-child.pid"
+      wait
+    fi
+  '
+  run "$REVIEW_MODEL" run \
+    --config "$ROUTES" \
+    --repo-root "$TEST_REPO" \
+    --author-family mai \
+    --timeout-seconds 0.5 \
+    --prompt-file "$TEST_ROOT/prompt.md" \
+    --body-file "$TEST_ROOT/review.md"
+  [ "$status" -eq 70 ]
+  [[ "$output" == *"authentication preflight timed out"* ]]
+  child=$(cat "$TEST_ROOT/auth-child.pid")
+  child_state=$(ps -o stat= -p "$child" 2>/dev/null | tr -d ' ' || true)
+  [ -z "$child_state" ] || [[ "$child_state" == Z* ]]
+}
+
 @test "adapter timeout is a bounded hard stop" {
   stub_command pi 'sleep 10 & echo $! >"$TEST_ROOT/adapter-child.pid"; wait'
   run "$REVIEW_MODEL" run \
@@ -618,7 +656,7 @@ JSON
     --prompt-file "$TEST_ROOT/prompt.md" \
     --body-file "$TEST_ROOT/review.md"
   [ "$status" -eq 70 ]
-  [[ "$output" == *"execution failure"* ]]
+  [[ "$output" == *"authentication preflight failed"* ]]
   [[ "$output" != *"missing body"* ]]
 }
 
