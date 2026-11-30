@@ -45,8 +45,17 @@ resolve_routes() {
     "${args[@]}"
 }
 
+stub_pi() {
+  local review_body=$1
+  stub_command pi "if [ \"\$1\" = auth ]; then
+  printf '%s\\n' '{\"status\":\"ready\",\"provider\":\"github-copilot\"}'
+  exit 0
+fi
+$review_body"
+}
+
 write_fake_pi() {
-  stub_command pi 'printf '\''%s\n'\'' '\''{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"private review body"}],"provider":"github-copilot","model":"gpt-6.1-sol","stopReason":"stop"}}'\'''
+  stub_pi 'printf '\''%s\n'\'' '\''{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"private review body"}],"provider":"github-copilot","model":"gpt-6.1-sol","stopReason":"stop"}}'\'''
 }
 
 @test "review resolver preserves open-source order after family filtering" {
@@ -176,7 +185,7 @@ write_fake_pi() {
   [ "$status" -eq 0 ]
 }
 
-@test "an unrelated origin ref fails closed before dispatch" {
+@test "an unrelated origin ref fails closed to Microsoft policy" {
   local policy_repo="$TEST_ROOT/policy-repo"
   mkdir -p "$policy_repo"
   git -C "$policy_repo" init -q
@@ -194,8 +203,9 @@ write_fake_pi() {
     --config "$ROUTES" \
     --repo-root "$policy_repo" \
     --author-family human
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"trusted merge-base"* ]]
+  [ "$status" -eq 0 ]
+  run jq -e 'length == 3 and ([.[].route] | all(. == "pi"))' <<<"$output"
+  [ "$status" -eq 0 ]
 }
 
 @test "an empty committed policy is malformed, not absent" {
@@ -246,6 +256,39 @@ write_fake_pi() {
   [ "$status" -eq 0 ]
 }
 
+@test "Claude model mismatch is hard even on an availability error" {
+  set_repo_policy '{"mode":"open-source"}'
+  stub_command claude '
+    printf '\''%s\n'\'' '\''{"type":"system","subtype":"init","model":"claude-other"}'\'' '\''{"type":"result","subtype":"error_during_execution","is_error":true,"result":"usage limit exceeded"}'\''
+    exit 1
+  '
+  stub_command codex 'echo wrong-fallback >>"$TEST_ROOT/fallback-probe"; exit 0'
+  run "$REVIEW_MODEL" run \
+    --config "$ROUTES" \
+    --repo-root "$TEST_REPO" \
+    --author-family mai \
+    --prompt-file "$TEST_ROOT/prompt.md" \
+    --body-file "$TEST_ROOT/review.md"
+  [ "$status" -eq 70 ]
+  [ ! -e "$TEST_ROOT/fallback-probe" ]
+  [[ "$output" == *"actual model did not match"* ]]
+}
+
+@test "Claude permission denial beats availability fallback" {
+  set_repo_policy '{"mode":"open-source"}'
+  stub_command claude 'printf '\''%s\n'\'' '\''{"type":"system","subtype":"init","model":"claude-opus-5-5"}'\'' '\''{"type":"result","subtype":"error_during_execution","is_error":true,"result":"usage limit exceeded","permission_denials":[{"tool_name":"Read"}]}'\''; exit 1'
+  stub_command codex 'echo wrong-fallback >>"$TEST_ROOT/fallback-probe"; exit 0'
+  run "$REVIEW_MODEL" run \
+    --config "$ROUTES" \
+    --repo-root "$TEST_REPO" \
+    --author-family mai \
+    --prompt-file "$TEST_ROOT/prompt.md" \
+    --body-file "$TEST_ROOT/review.md"
+  [ "$status" -eq 70 ]
+  [ ! -e "$TEST_ROOT/fallback-probe" ]
+  [[ "$output" == *"permission denials"* ]]
+}
+
 @test "Claude structured error arrays fall back" {
   stub_command claude 'printf '\''%s\n'\'' '\''{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["usage limit exceeded"]}'\''; exit 1'
   stub_command codex 'printf '\''%s\n'\'' '\''{"type":"item.completed","item":{"type":"agent_message","text":"fallback body"}}'\'' '\''{"type":"turn.completed","usage":{}}'\'''
@@ -261,6 +304,21 @@ write_fake_pi() {
   record="${record_line#REVIEW_MODEL_RECORD=}"
   run jq -e '.route == "codex" and .fallback_count == 1' <<<"$record"
   [ "$status" -eq 0 ]
+}
+
+@test "Claude ignores stale availability errors from an incomplete stream" {
+  set_repo_policy '{"mode":"open-source"}'
+  stub_command claude 'printf '\''%s\n'\'' '\''{"type":"error","message":"rate limit retry"}'\'' '\''{"type":"stream.incomplete"}'\''; exit 1'
+  stub_command codex 'echo wrong-fallback >>"$TEST_ROOT/fallback-probe"; exit 0'
+  run "$REVIEW_MODEL" run \
+    --config "$ROUTES" \
+    --repo-root "$TEST_REPO" \
+    --author-family mai \
+    --prompt-file "$TEST_ROOT/prompt.md" \
+    --body-file "$TEST_ROOT/review.md"
+  [ "$status" -eq 70 ]
+  [ ! -e "$TEST_ROOT/fallback-probe" ]
+  [[ "$output" == *"did not complete successfully"* ]]
 }
 
 @test "Claude login absence falls back through its structured error" {
@@ -358,7 +416,7 @@ write_fake_pi() {
 }
 
 @test "cap-looking stderr cannot turn malformed output into fallback" {
-  stub_command pi '
+  stub_pi '
     if [ "$1" = auth ]; then printf '\''%s\n'\'' '\''{"status":"ready"}'\''; exit 0; fi
     while [ "$#" -gt 0 ]; do
       if [ "$1" = --model ]; then printf '\''%s\n'\'' "$2" >>"$TEST_ROOT/pi-attempts"; fi
@@ -381,7 +439,7 @@ write_fake_pi() {
 }
 
 @test "nonzero completed output never falls back on stderr text" {
-  stub_command pi 'printf '\''%s\n'\'' '\''{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"body"}],"provider":"github-copilot","model":"gpt-6.1-sol","stopReason":"stop"}}'\''; echo '\''usage limit exceeded'\'' >&2; exit 1'
+  stub_pi 'printf '\''%s\n'\'' '\''{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"body"}],"provider":"github-copilot","model":"gpt-6.1-sol","stopReason":"stop"}}'\''; echo '\''usage limit exceeded'\'' >&2; exit 1'
   run "$REVIEW_MODEL" run \
     --config "$ROUTES" \
     --repo-root "$TEST_REPO" \
@@ -413,8 +471,14 @@ write_fake_pi() {
   [[ "$output" == *"all eligible routes unavailable"* ]]
 }
 
-@test "Pi terminal error reports an unavailable provider for fallback" {
-  stub_command pi 'printf '\''%s\n'\'' '\''{"type":"message_end","message":{"role":"assistant","content":[],"provider":"github-copilot","model":"gpt-6.1-sol","stopReason":"error","errorMessage":"usage limit exceeded"}}'\''; exit 1'
+@test "Pi preflight exit and provider must agree with readiness" {
+  stub_command pi '
+    if [ "$1" = auth ]; then
+      printf '\''%s\n'\'' '\''{"status":"ready","provider":"openai"}'\''
+      exit 1
+    fi
+    echo prompt-sent >>"$TEST_ROOT/pi-prompt-probes"
+  '
   run "$REVIEW_MODEL" run \
     --config "$ROUTES" \
     --repo-root "$TEST_REPO" \
@@ -422,11 +486,44 @@ write_fake_pi() {
     --prompt-file "$TEST_ROOT/prompt.md" \
     --body-file "$TEST_ROOT/review.md"
   [ "$status" -eq 70 ]
-  [[ "$output" == *"all eligible routes unavailable"* ]]
+  [ ! -e "$TEST_ROOT/pi-prompt-probes" ]
+  [[ "$output" == *"preflight"* ]]
+}
+
+@test "Pi negative preflight with the wrong provider is a hard stop" {
+  stub_command pi '
+    if [ "$1" = auth ]; then
+      printf '\''%s\n'\'' '\''{"status":"not_ready","provider":"openai"}'\''
+      exit 1
+    fi
+    echo prompt-sent >>"$TEST_ROOT/pi-prompt-probes"
+  '
+  run "$REVIEW_MODEL" run \
+    --config "$ROUTES" \
+    --repo-root "$TEST_REPO" \
+    --author-family mai \
+    --prompt-file "$TEST_ROOT/prompt.md" \
+    --body-file "$TEST_ROOT/review.md"
+  [ "$status" -eq 70 ]
+  [ ! -e "$TEST_ROOT/pi-prompt-probes" ]
+  [[ "$output" == *"preflight result is inconsistent"* ]]
+}
+
+@test "Pi terminal error reports an unavailable provider for fallback" {
+  stub_pi 'printf '\''%s\n'\'' '\''{"type":"message_end","message":{"role":"assistant","content":[],"provider":"github-copilot","model":"gpt-6.1-sol","stopReason":"error","errorMessage":"usage limit exceeded"}}'\''; exit 1'
+  run "$REVIEW_MODEL" run \
+    --config "$ROUTES" \
+    --repo-root "$TEST_REPO" \
+    --author-family mai \
+    --prompt-file "$TEST_ROOT/prompt.md" \
+    --body-file "$TEST_ROOT/review.md"
+  [ "$status" -eq 70 ]
+  [[ "$output" == *"trying next route"* ]]
+  [[ "$output" != *"REVIEW_MODEL_RECORD"* ]]
 }
 
 @test "Pi authentication failure before an assistant message falls back" {
-  stub_command pi 'printf '\''%s\n'\'' '\''{"type":"agent_end","messages":[{"role":"assistant","stopReason":"error","errorMessage":"No API key found; authentication required"}]}'\''; exit 1'
+  stub_pi 'printf '\''%s\n'\'' '\''{"type":"agent_end","messages":[{"role":"assistant","stopReason":"error","errorMessage":"No API key found; authentication required"}]}'\''; exit 1'
   run "$REVIEW_MODEL" run \
     --config "$ROUTES" \
     --repo-root "$TEST_REPO" \
@@ -439,7 +536,7 @@ write_fake_pi() {
 
 @test "aborted Pi turn never inherits an earlier availability error" {
   stub_command pi '
-    if [ "$1" = auth ]; then printf '\''%s\n'\'' '\''{"status":"ready"}'\''; exit 0; fi
+    if [ "$1" = auth ]; then printf '\''%s\n'\'' '\''{"status":"ready","provider":"github-copilot"}'\''; exit 0; fi
     while [ "$#" -gt 0 ]; do
       if [ "$1" = --model ]; then printf '\''%s\n'\'' "$2" >>"$TEST_ROOT/pi-attempts"; fi
       shift
@@ -459,8 +556,125 @@ write_fake_pi() {
   [[ "$output" == *"Pi stopped with aborted"* ]]
 }
 
+@test "Pi assistant cancellation wins over agent availability error" {
+  stub_pi '
+    printf '\''%s\n'\'' '\''{"type":"agent_end","errorMessage":"rate limit exceeded","messages":[{"role":"assistant","content":[],"provider":"github-copilot","model":"gpt-6.1-sol","stopReason":"aborted"}]}'\''
+    exit 1
+  '
+  run "$REVIEW_MODEL" run \
+    --config "$ROUTES" \
+    --repo-root "$TEST_REPO" \
+    --author-family mai \
+    --prompt-file "$TEST_ROOT/prompt.md" \
+    --body-file "$TEST_ROOT/review.md"
+  [ "$status" -eq 70 ]
+  [[ "$output" == *"Pi stopped with aborted"* ]]
+  [[ "$output" != *"trying next route"* ]]
+}
+
+@test "Pi agent terminal error supersedes a successful assistant message" {
+  stub_pi '
+    printf '\''%s\n'\'' '\''{"type":"agent_end","errorMessage":"usage limit exceeded","messages":[{"role":"assistant","content":[{"type":"text","text":"body"}],"provider":"github-copilot","model":"gpt-6.1-sol","stopReason":"stop"}]}'\''
+    exit 1
+  '
+  run "$REVIEW_MODEL" run \
+    --config "$ROUTES" \
+    --repo-root "$TEST_REPO" \
+    --author-family mai \
+    --prompt-file "$TEST_ROOT/prompt.md" \
+    --body-file "$TEST_ROOT/review.md"
+  [ "$status" -eq 70 ]
+  [[ "$output" == *"trying next route"* ]]
+  [[ "$output" != *"REVIEW_MODEL_RECORD"* ]]
+}
+
+@test "Pi empty terminal agent outcome supersedes an earlier assistant success" {
+  stub_pi '
+    printf '\''%s\n'\'' \
+      '\''{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"body"}],"provider":"github-copilot","model":"gpt-6.1-sol","stopReason":"stop"}}'\'' \
+      '\''{"type":"agent_end","aborted":true,"messages":[]}'\''
+    exit 1
+  '
+  run "$REVIEW_MODEL" run \
+    --config "$ROUTES" \
+    --repo-root "$TEST_REPO" \
+    --author-family mai \
+    --prompt-file "$TEST_ROOT/prompt.md" \
+    --body-file "$TEST_ROOT/review.md"
+  [ "$status" -eq 70 ]
+  [[ "$output" == *"Pi stopped with aborted"* ]]
+}
+
+@test "Pi empty terminal error preserves an earlier cancellation" {
+  stub_pi '
+    printf '\''%s\n'\'' \
+      '\''{"type":"message_end","message":{"role":"assistant","content":[],"provider":"github-copilot","model":"gpt-6.1-sol","stopReason":"aborted"}}'\'' \
+      '\''{"type":"agent_end","errorMessage":"usage limit exceeded","messages":[]}'\''
+    exit 1
+  '
+  run "$REVIEW_MODEL" run \
+    --config "$ROUTES" \
+    --repo-root "$TEST_REPO" \
+    --author-family mai \
+    --prompt-file "$TEST_ROOT/prompt.md" \
+    --body-file "$TEST_ROOT/review.md"
+  [ "$status" -eq 70 ]
+  [[ "$output" == *"Pi stopped with aborted"* ]]
+  [[ "$output" != *"trying next route"* ]]
+}
+
+@test "Pi terminal agent outcome supersedes an earlier assistant success" {
+  stub_pi '
+    printf '\''%s\n'\'' \
+      '\''{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"body"}],"provider":"github-copilot","model":"gpt-6.1-sol","stopReason":"stop"}}'\'' \
+      '\''{"type":"agent_end","aborted":true,"messages":[{"role":"assistant","content":[],"provider":"github-copilot","model":"gpt-6.1-sol","stopReason":"aborted"}]}'\''
+    exit 1
+  '
+  run "$REVIEW_MODEL" run \
+    --config "$ROUTES" \
+    --repo-root "$TEST_REPO" \
+    --author-family mai \
+    --prompt-file "$TEST_ROOT/prompt.md" \
+    --body-file "$TEST_ROOT/review.md"
+  [ "$status" -eq 70 ]
+  [[ "$output" == *"Pi stopped with aborted"* ]]
+}
+
+@test "Pi ignores stale availability errors from an incomplete stream" {
+  stub_pi '
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = --model ]; then printf '\''%s\n'\'' "$2" >>"$TEST_ROOT/pi-attempts"; fi
+      shift
+    done
+    printf '\''%s\n'\'' '\''{"type":"error","message":"rate limit retry"}'\'' '\''{"type":"stream.incomplete"}'\''
+    exit 1
+  '
+  run "$REVIEW_MODEL" run \
+    --config "$ROUTES" \
+    --repo-root "$TEST_REPO" \
+    --author-family mai \
+    --prompt-file "$TEST_ROOT/prompt.md" \
+    --body-file "$TEST_ROOT/review.md"
+  [ "$status" -eq 70 ]
+  [ "$(wc -l <"$TEST_ROOT/pi-attempts")" -eq 1 ]
+  [[ "$output" == *"terminal assistant message"* ]]
+}
+
+@test "Pi model mismatch is hard even when the turn reports a cap" {
+  stub_pi 'printf '\''%s\n'\'' '\''{"type":"message_end","message":{"role":"assistant","content":[],"provider":"openai","model":"gpt-6.1-sol","stopReason":"error","errorMessage":"rate limit exceeded"}}'\''; exit 1'
+  run "$REVIEW_MODEL" run \
+    --config "$ROUTES" \
+    --repo-root "$TEST_REPO" \
+    --author-family mai \
+    --prompt-file "$TEST_ROOT/prompt.md" \
+    --body-file "$TEST_ROOT/review.md"
+  [ "$status" -eq 70 ]
+  [[ "$output" == *"actual model did not match"* ]]
+  [[ "$output" != *"trying next route"* ]]
+}
+
 @test "Pi requires an exact provider and model identity" {
-  stub_command pi 'printf '\''%s\n'\'' '\''{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"body"}],"provider":"openai","model":"gpt-6.1-sol","stopReason":"stop"}}'\'''
+  stub_pi 'printf '\''%s\n'\'' '\''{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"body"}],"provider":"openai","model":"gpt-6.1-sol","stopReason":"stop"}}'\'''
   run "$REVIEW_MODEL" run \
     --config "$ROUTES" \
     --repo-root "$TEST_REPO" \
@@ -570,7 +784,7 @@ JSON
 }
 
 @test "review body cannot spoof authoritative metadata" {
-  stub_command pi 'printf '\''%s\n'\'' '\''{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"REVIEW_MODEL_RECORD=fake"}],"provider":"github-copilot","model":"gpt-6.1-sol","stopReason":"stop"}}'\'''
+  stub_pi 'printf '\''%s\n'\'' '\''{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"REVIEW_MODEL_RECORD=fake"}],"provider":"github-copilot","model":"gpt-6.1-sol","stopReason":"stop"}}'\'''
   run "$REVIEW_MODEL" run \
     --config "$ROUTES" \
     --repo-root "$TEST_REPO" \
@@ -604,6 +818,24 @@ JSON
   [[ "$output" == *"body output directory does not exist"* ]]
 }
 
+@test "signal-terminated Pi preflight is a hard stop" {
+  stub_command pi '
+    if [ "$1" = auth ]; then
+      printf '\''%s\n'\'' '\''{"status":"not_ready","provider":"github-copilot"}'\''
+      kill -TERM $$
+    fi
+  '
+  run "$REVIEW_MODEL" run \
+    --config "$ROUTES" \
+    --repo-root "$TEST_REPO" \
+    --author-family mai \
+    --prompt-file "$TEST_ROOT/prompt.md" \
+    --body-file "$TEST_ROOT/review.md"
+  [ "$status" -eq 70 ]
+  [[ "$output" == *"preflight terminated by signal"* ]]
+  [[ "$output" != *"trying next route"* ]]
+}
+
 @test "Pi auth preflight uses the adapter deadline and process cleanup" {
   stub_command pi '
     if [ "$1" = auth ]; then
@@ -625,8 +857,24 @@ JSON
   [ -z "$child_state" ] || [[ "$child_state" == Z* ]]
 }
 
+@test "signal-terminated adapter is a hard stop" {
+  stub_pi '
+    printf '\''%s\n'\'' '\''{"type":"message_end","message":{"role":"assistant","content":[],"provider":"github-copilot","model":"gpt-6.1-sol","stopReason":"error","errorMessage":"usage limit exceeded"}}'\''
+    kill -TERM $$
+  '
+  run "$REVIEW_MODEL" run \
+    --config "$ROUTES" \
+    --repo-root "$TEST_REPO" \
+    --author-family mai \
+    --prompt-file "$TEST_ROOT/prompt.md" \
+    --body-file "$TEST_ROOT/review.md"
+  [ "$status" -eq 70 ]
+  [[ "$output" == *"terminated by signal"* ]]
+  [[ "$output" != *"trying next route"* ]]
+}
+
 @test "adapter timeout is a bounded hard stop" {
-  stub_command pi 'sleep 10 & echo $! >"$TEST_ROOT/adapter-child.pid"; wait'
+  stub_pi 'sleep 10 & echo $! >"$TEST_ROOT/adapter-child.pid"; wait'
   run "$REVIEW_MODEL" run \
     --config "$ROUTES" \
     --repo-root "$TEST_REPO" \
@@ -662,7 +910,7 @@ JSON
 
 @test "cold-read rejects any tool execution evidence" {
   set_repo_policy '{"mode":"open-source"}'
-  stub_command pi 'printf '\''%s\n'\'' '\''{"type":"tool_execution_start","toolName":"read"}'\'' '\''{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"body"}],"provider":"github-copilot","model":"gpt-6.1-sol","stopReason":"stop"}}'\'''
+  stub_pi 'printf '\''%s\n'\'' '\''{"type":"tool_execution_start","toolName":"read"}'\'' '\''{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"body"}],"provider":"github-copilot","model":"gpt-6.1-sol","stopReason":"stop"}}'\'''
   run "$REVIEW_MODEL" run \
     --config "$ROUTES" \
     --repo-root "$TEST_REPO" \
@@ -678,7 +926,7 @@ JSON
   set_repo_policy '{"mode":"open-source"}'
   stub_command claude 'echo claude >>"$TEST_ROOT/cold-read-probes"; exit 0'
   stub_command codex 'echo codex >>"$TEST_ROOT/cold-read-probes"; exit 0'
-  stub_command pi '
+  stub_pi '
     printf '\''%s\n'\'' "$@" >"$TEST_ROOT/pi-args"
     pwd >"$TEST_ROOT/pi-cwd"
     printf '\''%s\n'\'' '\''{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"private review body"}],"provider":"github-copilot","model":"gpt-6.1-sol","stopReason":"stop"}}'\''

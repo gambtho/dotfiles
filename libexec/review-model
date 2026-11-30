@@ -144,7 +144,7 @@ def git_policy_json(repo_root: Path) -> str | None:
             check=False,
         )
         if merge_base.returncode != 0 or not merge_base.stdout.strip():
-            raise ReviewModelError("cannot establish a trusted merge-base for review policy")
+            return None
         policy_ref = merge_base.stdout.strip()
         show = subprocess.run(
             ["git", "-C", str(repo_root), "show", f"{policy_ref}:.review-model.json"],
@@ -287,9 +287,6 @@ def parse_claude(stdout: str, expected_model: str) -> tuple[str | None, str | No
     if not events:
         return None, None, "missing Claude terminal result"
     final = events[-1]
-    if final.get("type") != "result" or final.get("subtype") != "success" or final.get("is_error"):
-        error = terminal_error(events)
-        return None, error, None if is_unavailable(error) else "Claude run did not complete successfully"
     actual_models = [
         model
         for event in events
@@ -301,10 +298,15 @@ def parse_claude(stdout: str, expected_model: str) -> tuple[str | None, str | No
         )
         if isinstance(model, str)
     ]
-    if not actual_models or any(model != expected_model for model in actual_models):
+    if any(model != expected_model for model in actual_models):
         return None, None, "Claude actual model did not match the selected model"
     if final.get("permission_denials"):
         return None, None, "Claude completed with permission denials"
+    if final.get("type") != "result" or final.get("subtype") != "success" or final.get("is_error"):
+        error = terminal_error(events[-1:])
+        return None, error, None if is_unavailable(error) else "Claude run did not complete successfully"
+    if not actual_models:
+        return None, None, "Claude actual model did not match the selected model"
     body = final.get("result")
     if not isinstance(body, str) or not body:
         return None, None, "Claude returned no review body"
@@ -358,23 +360,53 @@ def parse_pi(
         and isinstance(event.get("message"), dict)
         and event["message"].get("role") == "assistant"
     ]
-    if not final_messages:
-        error = terminal_error(events)
+    final: dict[str, Any] | None = final_messages[-1] if final_messages else None
+    agent_error: str | None = None
+    for event in reversed(events):
+        if event.get("type") != "agent_end":
+            continue
+        if event.get("aborted"):
+            return None, None, "Pi stopped with aborted"
+        agent_error = event.get("errorMessage")
+        messages = event.get("messages")
+        if isinstance(messages, list):
+            terminal_messages = [
+                message
+                for message in messages
+                if isinstance(message, dict) and message.get("role") == "assistant"
+            ]
+            if terminal_messages:
+                final = terminal_messages[-1]
+                break
+        error = terminal_error([event])
+        if isinstance(error, str):
+            agent_error = error
+        else:
+            agent_error = "Pi agent ended without a terminal assistant message"
+        break
+    if final is None:
+        error = terminal_error(events[-1:])
         return None, error, None if is_unavailable(error) else "Pi returned no terminal assistant message"
-    final = final_messages[-1]
+    actual_model = final.get("model")
+    actual_provider = final.get("provider")
     stop_reason = final.get("stopReason")
+    identity_present = isinstance(actual_provider, str) or isinstance(actual_model, str)
+    if identity_present and (
+        not isinstance(actual_provider, str)
+        or not isinstance(actual_model, str)
+        or f"{actual_provider}/{actual_model}" != expected_model
+    ):
+        return None, None, "Pi actual model did not match the selected model"
+    if stop_reason == "stop" and not identity_present:
+        return None, None, "Pi actual model did not match the selected model"
+    if stop_reason in {"aborted", "cancelled", "canceled"}:
+        return None, None, f"Pi stopped with {stop_reason}"
+    if isinstance(agent_error, str) and agent_error:
+        return None, agent_error, None if is_unavailable(agent_error) else "Pi agent ended with an error"
     if stop_reason != "stop":
-        if stop_reason in {"aborted", "cancelled", "canceled"}:
-            return None, None, f"Pi stopped with {stop_reason}"
         error = final.get("errorMessage") or terminal_error(events[-1:])
         hard = None if is_unavailable(error) else f"Pi stopped with {stop_reason}"
         return None, error, hard
-    actual_model = final.get("model")
-    actual_provider = final.get("provider")
-    if not isinstance(actual_provider, str) or not isinstance(actual_model, str):
-        return None, None, "Pi actual model did not match the selected model"
-    if f"{actual_provider}/{actual_model}" != expected_model:
-        return None, None, "Pi actual model did not match the selected model"
     content = final.get("content")
     if isinstance(content, str):
         body = content
@@ -436,14 +468,25 @@ def run_adapter(
             except subprocess.TimeoutExpired:
                 stop_process_group(auth_process)
                 return None, None, "Pi authentication preflight timed out", "timeout"
+            auth_exit = auth_process.returncode
             stop_process_group(auth_process)
+            if auth_exit < 0:
+                return None, None, f"Pi authentication preflight terminated by signal {-auth_exit}", "preflight"
             auth_result = json.loads(auth_stdout.decode("utf-8", errors="replace"))
         except OSError as error:
             return None, str(error), "Pi authentication preflight failed", "preflight"
         except json.JSONDecodeError:
             auth_result = None
-        if isinstance(auth_result, dict) and auth_result.get("status") in {"not_ready", "invalid"}:
+        if not isinstance(auth_result, dict) or auth_result.get("status") not in {"ready", "not_ready", "invalid"}:
+            return None, None, "Pi authentication preflight returned an unknown result", "preflight"
+        if auth_result.get("provider") != route["provider"]:
+            return None, None, "Pi authentication preflight result is inconsistent", "preflight"
+        if auth_result.get("status") in {"not_ready", "invalid"}:
+            if auth_exit == 0:
+                return None, None, "Pi authentication preflight result is inconsistent", "preflight"
             return None, f"authentication required: Pi preflight {auth_result.get('status')}", None, "unavailable"
+        if auth_exit != 0:
+            return None, None, "Pi authentication preflight result is inconsistent", "preflight"
 
     command: list[str]
     cwd = repo_root
@@ -536,6 +579,8 @@ def run_adapter(
         except OSError as error:
             return None, f"execution failed: {error.strerror or error}", "execution failure", "execution failure"
 
+        if completed.returncode < 0:
+            return None, None, f"review route terminated by signal {-completed.returncode}", "signal termination"
         stdout = completed.stdout.decode("utf-8", errors="replace")
         stderr = completed.stderr.decode("utf-8", errors="replace")
         if route["route"] == "claude":
