@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import math
 import os
@@ -29,6 +30,7 @@ STATE_DIR = Path(
 )
 STATUS_FILE = STATE_DIR / "worker-health.json"
 LOG_FILE = STATE_DIR / "worker-health.log"
+LOCK_FILE = STATE_DIR / "worker-health.lock"
 DISK_FLOOR_GIB = float(os.environ.get("WORKER_HEALTH_DISK_FLOOR_GIB", "10"))
 REPAIR_TIMEOUT = float(os.environ.get("WORKER_HEALTH_REPAIR_TIMEOUT", "1200"))
 PLATFORM = os.environ.get("WORKER_HEALTH_OS") or platform.system()
@@ -47,7 +49,12 @@ def result(state: str, detail: str) -> dict[str, str]:
 
 
 def run(
-    command: list[str], timeout: float = 10, *, kill_tree: bool = False
+    command: list[str],
+    timeout: float = 10,
+    *,
+    kill_tree: bool = False,
+    inherited_fds: tuple[int, ...] = (),
+    environment: dict[str, str] | None = None,
 ) -> tuple[int, str]:
     try:
         process = subprocess.Popen(
@@ -57,6 +64,8 @@ def run(
             stderr=subprocess.PIPE,
             text=True,
             start_new_session=kill_tree,
+            pass_fds=inherited_fds,
+            env=environment,
         )
     except OSError:
         return 127, ""
@@ -209,7 +218,9 @@ def pi_is_running() -> bool | None:
     return None
 
 
-def repair_pi_if_needed(install_present: bool, resources_ok: bool) -> dict[str, str]:
+def repair_pi_if_needed(
+    install_present: bool, resources_ok: bool, lock_descriptor: int
+) -> dict[str, str]:
     if install_present and resources_ok:
         return result("ok", "no repair needed")
     running = pi_is_running()
@@ -218,10 +229,15 @@ def repair_pi_if_needed(install_present: bool, resources_ok: bool) -> dict[str, 
     if running is None:
         return result("needs owner", "cannot determine whether Pi is running; repair refused")
 
+    environment = os.environ.copy()
+    environment["WORKER_HEALTH_REPAIR_CHILD"] = "1"
+    environment["WORKER_HEALTH_LOCK_FD"] = str(lock_descriptor)
     code, _ = run(
-        ["bash", str(ROOT / "ai" / "pi" / "install.sh")],
-        timeout=REPAIR_TIMEOUT,
+        [sys.executable, str(Path(__file__).resolve()), "--repair-child"],
+        timeout=max(5.0, REPAIR_TIMEOUT + 5.0),
         kill_tree=True,
+        inherited_fds=(lock_descriptor,),
+        environment=environment,
     )
     if code != 0:
         return result("needs owner", "Pi-only repair failed")
@@ -356,14 +372,22 @@ def append_log(lines: list[str]) -> None:
         os.close(descriptor)
 
 
-def main(arguments: list[str] | None = None) -> int:
-    arguments = arguments or []
-    if arguments not in ([], ["--timer"]):
-        print("usage: worker-health.py [--timer]", file=sys.stderr)
-        return 2
-    timer = arguments == ["--timer"]
+def acquire_run_lock() -> int | None:
+    STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(STATE_DIR, 0o700)
+    descriptor = os.open(LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
+    os.fchmod(descriptor, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(descriptor)
+        return None
+    return descriptor
+
+
+def run_checks(timer: bool, lock_descriptor: int) -> int:
     version, install_present, resources_ok = inspect_pi_install()
-    repair = repair_pi_if_needed(install_present, resources_ok)
+    repair = repair_pi_if_needed(install_present, resources_ok, lock_descriptor)
     if repair["state"] == "repaired":
         version, _, _ = inspect_pi_install()
     resources_after, _ = inspect_pi_resources()
@@ -398,6 +422,39 @@ def main(arguments: list[str] | None = None) -> int:
     if timer:
         append_log(lines)
     return 0 if overall == "ok" else 1
+
+
+def run_repair_child() -> int:
+    if os.environ.get("WORKER_HEALTH_REPAIR_CHILD") != "1":
+        return 2
+    try:
+        lock_descriptor = int(os.environ["WORKER_HEALTH_LOCK_FD"])
+    except (KeyError, ValueError):
+        return 2
+    code, _ = run(
+        ["bash", str(ROOT / "ai" / "pi" / "install.sh")],
+        timeout=REPAIR_TIMEOUT,
+        kill_tree=True,
+        inherited_fds=(lock_descriptor,),
+    )
+    return code
+
+
+def main(arguments: list[str] | None = None) -> int:
+    arguments = arguments or []
+    if arguments == ["--repair-child"]:
+        return run_repair_child()
+    if arguments not in ([], ["--timer"]):
+        print("usage: worker-health.py [--timer]", file=sys.stderr)
+        return 2
+    lock = acquire_run_lock()
+    if lock is None:
+        print("repair in progress; another worker health run owns the lock")
+        return 0
+    try:
+        return run_checks(arguments == ["--timer"], lock)
+    finally:
+        os.close(lock)
 
 
 if __name__ == "__main__":

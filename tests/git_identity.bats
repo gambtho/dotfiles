@@ -844,6 +844,22 @@ be_default() {
   [ "$output" -eq 0 ]
 }
 
+@test "primary gitconfig escapes sed metacharacters in the identity" {
+  setup_primary_gitconfig
+  run env BOOTSTRAP_SOURCE_ONLY=1 HOME="$HOME" bash -c "
+    source '$REPO_ROOT/libexec/bootstrap'
+    DOTFILES_ROOT='$PRIMARY_ROOT'
+    NON_INTERACTIVE=true
+    BOOTSTRAP_GIT_NAME='A&B|C\D'
+    BOOTSTRAP_GIT_EMAIL='user&ops|ci\test@example.invalid'
+    OS=Ubuntu
+    setup_gitconfig '$WINDOWS_GIT_ROOT'
+  "
+  [ "$status" -eq 0 ]
+  [ "$(git config --file "$PRIMARY_CONFIG" --get user.name)" = 'A&B|C\D' ]
+  [ "$(git config --file "$PRIMARY_CONFIG" --get user.email)" = 'user&ops|ci\test@example.invalid' ]
+}
+
 setup_primary_gitconfig() {
   export PRIMARY_ROOT="$TEST_ROOT/primary"
   export WINDOWS_GIT_ROOT="$TEST_ROOT/Program Files/Git"

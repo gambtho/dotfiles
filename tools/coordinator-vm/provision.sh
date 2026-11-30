@@ -45,6 +45,10 @@ if [[ ! -x "$HOME/.local/bin/claude" ]]; then
   }
 fi
 
+# dot-install runs before Claude exists on a first boot, so revisit the Claude
+# phase after the native installer has made it available.
+bash "$DOTFILES_ROOT/ai/claude/install.sh"
+
 # uv installs lanes later (make coordinator-lanes), once GitHub is signed in.
 # Pinned and digest-checked, like the other release downloads.
 if [[ ! -x "$HOME/.local/bin/uv" ]]; then
