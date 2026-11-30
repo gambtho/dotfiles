@@ -9,9 +9,10 @@ for (const name of Object.keys(process.env)) {
   if (name.startsWith("GIT_")) delete process.env[name];
 }
 
-import {
+import installLanePermissions, {
   authorizeLaneBashCommand,
   authorizeLaneBashUnits,
+  blockLaneForbiddenBash,
   permissionServiceModulePath,
   registerLaneScratchRoot,
 } from "../ai/pi/extensions/lane-permissions.ts";
@@ -99,6 +100,257 @@ test("lane authorizer requires a real named lane session in its linked worktree"
   assert.deepEqual(laneCommand("git push", worktree), { kind: "allow" });
 });
 
+test("lane sessions hard-deny merge operations before session approvals", (t) => {
+  const { primary, worktree } = setupLinkedWorktree(t);
+  const safePayload = join(worktree, "safe-query.json");
+  const safeQuery = join(worktree, "safe-query.graphql");
+  const mergePayload = join(worktree, "merge-payload.json");
+  const mergeQuery = join(worktree, "merge-query.graphql");
+  writeFileSync(safePayload, JSON.stringify({ query: "query Viewer { viewer { login } }" }));
+  writeFileSync(safeQuery, "query Viewer { viewer { login } }");
+  writeFileSync(mergePayload, JSON.stringify({ query: "mutation Merge { mergePullRequest(input: {pullRequestId: \"P\"}) { clientMutationId } }" }));
+  writeFileSync(mergeQuery, "mutation Auto { enablePullRequestAutoMerge(input: {pullRequestId: \"P\"}) { clientMutationId } }");
+  mkdirSync(join(worktree, "payloads"));
+  writeFileSync(join(worktree, "payloads", "safe-query.json"), JSON.stringify({ query: "query Viewer { viewer { login } }" }));
+  writeFileSync(join(worktree, "payloads", "merge-payload.json"), JSON.stringify({ query: "mutation Merge { mergePullRequest(input: {pullRequestId: \"P\"}) { clientMutationId } }" }));
+  execFileSync("mkfifo", [join(worktree, "query.fifo")]);
+  const denied = [
+    "gh pr merge --help",
+    "gh -R owner/repo pr merge 42",
+    "gh pr -R owner/repo merge 42",
+    "git status --short && gh pr merge 42",
+    "true # note\ngh pr merge 42",
+    "true # <<EOF\ngh pr merge 42",
+    "true;# <<EOF\ngh pr merge 42",
+    "cat <<END-marker\ndata\nEND-marker\ngh pr merge 42",
+    "cat <<EOF\n$(gh pr merge 42)\nEOF\n",
+    "cat <<EOF\n'$(gh pr merge 42)'\nEOF\n",
+    "cat <<EOF\n# $(gh pr merge 42)\nEOF\n",
+    "cat <<EOF\n`gh pr merge 42`\nEOF\n",
+    `printf '%s' "$( (echo ok); gh pr merge 42 )"`,
+    `printf '%s' "$(case x in x) gh pr merge 42;; esac)"`,
+    `printf '%s' "$(echo case; gh pr merge 42)"`,
+    `: >"$(gh pr merge 42)"`,
+    "cat <<\\EOF\ndata\nEOF\ngh pr merge 42",
+    "cat <<E'OF'\ndata\nEOF\ngh pr merge 42",
+    "cat <<ONE <<TWO\ngh pr merge 42\nONE\nplain\nTWO\ngh pr merge 42",
+    "printf '%s' '<<EOF'\ngh pr merge 42",
+    "sh -c 'gh pr merge 42'",
+    `bash -c "gh pr merge 42"`,
+    `sh -c 'gh pr "merge" 42'`,
+    `bash -c '"gh" "pr" "merge" 42'`,
+    `gh pr mer${"\\\n"}ge 42`,
+    "gh pr >/tmp/lane-merge-output merge 42",
+    "gh pr 2>/tmp/lane-merge-error merge 42",
+    `gh pr $'mer\\x67e' 42`,
+    "$'\\u0067h' pr merge 42",
+    "$'\\u67h' pr merge 42",
+    "$'\\U67h' pr merge 42",
+    "gh pr $'merge\\0ignored' 42",
+    "g'h' p'r' m'erge' 42",
+    "command env CI=1 gh pr merge 42",
+    "env env env env env env env env env gh pr merge 42",
+    "env --chdir=. gh pr merge 42",
+    "env --unset=TOKEN gh pr merge 42",
+    "exec -a foo gh pr merge 42",
+    "! gh pr merge 42",
+    "! ! ! ! ! ! ! ! ! gh pr merge 42",
+    `printf '%s' "$(gh pr merge 42)"`,
+    `printf '%s' "\`gh pr merge 42\`"`,
+    "if true; then gh pr merge 42; fi",
+    "{ gh pr merge 42; }",
+    "gh api repos/owner/repo/pulls/42/merge --method PUT",
+    "gh api --method=PUT /repos/owner/repo/pulls/42/merge",
+    `gh api graphql -f query='mutation Merge { mergePullRequest(input: {pullRequestId: "P"}) { pullRequest { id } } }'`,
+    `gh api graphql -f query='mutation Auto { enablePullRequestAutoMerge(input: {pullRequestId: "P"}) { pullRequest { id } } }'`,
+    `gh api graphql -F id=P -f query='mutation Merge($id: ID!) { mergePullRequest(input: {pullRequestId: $id}) { clientMutationId } }'`,
+    `gh api graphql '-f=query=mutation { mergePullRequest(input: {pullRequestId: "P"}) { clientMutationId } }'`,
+    "gh api graphql -F=query=@merge-query.graphql",
+    "gh api graphql --input merge-payload.json",
+    "gh api graphql --input safe-query.json",
+    "gh api graphql -F query=@merge-query.graphql",
+    "gh api /graphql -F query=@safe-query.graphql",
+    "gh api graphql --input missing-payload.json",
+    "gh api graphql --input query.fifo",
+    "gh api -H 'Accept: application/json' repos/owner/repo/pulls/42/merge --method PUT",
+    "gh api --preview merge-mutations repos/owner/repo/pulls/42/merge -X PUT",
+    "/usr/bin/gh api /repos/owner/repo/pulls/42/merge -XPUT",
+    "gh api repos/owner/repo/pulls/42/merge -X=PUT",
+    "gh api /graphql --input merge-payload.json",
+    "env -C payloads gh api graphql --input merge-payload.json",
+    "env -C payloads gh api graphql --input safe-query.json",
+    "printf '%s' '{\"query\":\"mutation { mergePullRequest(input: {pullRequestId: \\\"P\\\"}) { clientMutationId } }\"}' > safe-query.json && gh api graphql --input safe-query.json",
+    "git push origin main",
+    "git -C . push origin HEAD:main",
+    `git -C ${primary} push`,
+    "git push origin lane/test-42:refs/heads/main",
+    "git push origin :",
+    "git push --all origin",
+    "git push --branches origin",
+    "git -c push.default=matching push",
+    "git -c remote.origin.mirror=true push",
+    "git --work-tree=. push origin lane/test-42:refs/heads/lane/test-42",
+    "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=push.default GIT_CONFIG_VALUE_0=matching git push",
+    "git push --dry-run --no-dry-run origin main",
+    "git push origin 'refs/heads/*:refs/heads/*'",
+    "sh -c 'git push origin main'",
+    "git switch main && git push",
+    "cd . && git push",
+  ];
+  let nestedShell = "gh pr merge 42";
+  for (let depth = 0; depth < 6; depth += 1) nestedShell = `bash -c ${JSON.stringify(nestedShell)}`;
+  denied.push(nestedShell);
+  for (const command of denied) {
+    assert.deepEqual(
+      laneCommand(command, worktree),
+      { kind: "deny", reason: "lanes never merge; Tom merges" },
+      command,
+    );
+    assert.deepEqual(
+      blockLaneForbiddenBash(command, worktree, LANE_CONTEXT),
+      { block: true, reason: "lanes never merge; Tom merges" },
+      command,
+    );
+    assert.equal(blockLaneForbiddenBash(command, primary, LANE_CONTEXT), undefined, command);
+    assert.equal(blockLaneForbiddenBash(command, worktree, {
+      ...LANE_CONTEXT,
+      sessionName: "review-42",
+    }), undefined, command);
+  }
+
+  const toolHooks = new Map();
+  const eventHooks = new Map();
+  installLanePermissions({
+    on(name, handler) { toolHooks.set(name, handler); },
+    events: { on(name, handler) { eventHooks.set(name, handler); } },
+  });
+  const sessionContext = {
+    cwd: worktree,
+    sessionManager: {
+      getSessionId: () => LANE_CONTEXT.sessionId,
+      getSessionName: () => SESSION_NAME,
+    },
+  };
+  const savedLaneEnvironment = Object.fromEntries(
+    Object.keys(LANE_ENV).map((name) => [name, process.env[name]]),
+  );
+  Object.assign(process.env, LANE_ENV);
+  try {
+    toolHooks.get("session_start")({}, sessionContext);
+    assert.deepEqual(toolHooks.get("tool_call")({
+      toolName: "bash",
+      input: { command: "gh pr merge --help" },
+    }, sessionContext), { block: true, reason: "lanes never merge; Tom merges" });
+    const interactiveContext = {
+      cwd: worktree,
+      sessionManager: {
+        getSessionId: () => "interactive",
+        getSessionName: () => undefined,
+      },
+    };
+    toolHooks.get("session_start")({}, interactiveContext);
+    assert.equal(toolHooks.get("tool_call")({
+      toolName: "bash",
+      input: { command: "gh pr merge 42" },
+    }, interactiveContext), undefined);
+  } finally {
+    for (const [name, value] of Object.entries(savedLaneEnvironment)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+
+  const allowed = [
+    "gh pr view 42",
+    "gh pr view merge",
+    "gh search issues pr merge",
+    "echo gh pr merge 42",
+    `printf '%s' '$(gh pr merge 42)'`,
+    "true # gh pr merge 42",
+    "cat <<'EOF'\ngh pr merge 42\nEOF\n",
+    "cat <<ONE <<TWO\ngh pr merge 42\nONE\nplain\nTWO\n",
+    "cat <<'EOF'\n$(gh pr merge 42)\nEOF\n",
+    "cat <<''\ngh pr merge 42\n\n",
+    "gh api repos/owner/repo/pulls/42",
+    "gh api repos/owner/repo/pulls/42/merge -X GET",
+    "gh api repos/owner/repo/pulls/42?source=/merge --method GET",
+    `gh api graphql -f query='query Viewer { viewer { login } }'`,
+    `gh api graphql -f query='query MergePullRequestAudit { search(query: "mergePullRequest", type: ISSUE, first: 1) { nodes { __typename } } }'`,
+    `gh api graphql -f query='query Search($mergePullRequest: String!) { search(query: $mergePullRequest, type: ISSUE, first: 1) { nodes { __typename } } }' -F mergePullRequest=hello`,
+    "gh api graphql -f query='query Reader { viewer { ...mergePullRequest } } fragment mergePullRequest on User { login }'",
+    "gh api graphql -f query='query Search($needle: String!) { search(query: $needle, type: ISSUE, first: 1) { nodes { __typename } } }' -f needle=query=@latest",
+    "git push --dry-run origin main",
+    "git push --dry-run --all origin",
+    "git push main",
+    "git status --short && git push",
+    "GIT_CONFIG_COUNT=1 git status --short",
+    "git -C . status --short && git push",
+    "git push origin lane/test-42",
+    "git push --repo=backup origin lane/test-42",
+  ];
+  for (const command of allowed) {
+    assert.equal(blockLaneForbiddenBash(command, worktree, LANE_CONTEXT), undefined, command);
+  }
+  git(worktree, "config", "remote.origin.push", "lane/test-42:refs/heads/lane/test-42");
+  git(worktree, "config", "push.default", "nothing");
+  assert.equal(blockLaneForbiddenBash("git push", worktree, LANE_CONTEXT), undefined);
+  git(worktree, "config", "--unset", "push.default");
+  git(worktree, "config", "--unset", "remote.origin.push");
+  git(worktree, "config", "--unset", "branch.lane/test-42.merge");
+  git(worktree, "config", "push.autoSetupRemote", "true");
+  assert.equal(blockLaneForbiddenBash("git push", worktree, LANE_CONTEXT), undefined);
+  git(worktree, "config", "--unset", "push.autoSetupRemote");
+  git(worktree, "config", "push.default", "upstream");
+  git(worktree, "config", "branch.lane/test-42.merge", "refs/heads/main");
+  assert.deepEqual(blockLaneForbiddenBash("git push", worktree, LANE_CONTEXT), {
+    block: true,
+    reason: "lanes never merge; Tom merges",
+  });
+  assert.deepEqual(blockLaneForbiddenBash("git push origin lane/test-42", worktree, LANE_CONTEXT), {
+    block: true,
+    reason: "lanes never merge; Tom merges",
+  });
+  git(worktree, "config", "branch.lane/test-42.merge", "refs/heads/lane/test-42");
+  git(worktree, "config", "push.default", "simple");
+  git(worktree, "config", "remote.origin.push", "main:refs/heads/main");
+  assert.deepEqual(blockLaneForbiddenBash("git push", worktree, LANE_CONTEXT), {
+    block: true,
+    reason: "lanes never merge; Tom merges",
+  });
+  assert.equal(
+    blockLaneForbiddenBash("git push origin lane/test-42", worktree, LANE_CONTEXT),
+    undefined,
+  );
+  git(worktree, "config", "--unset", "remote.origin.push");
+
+  assert.deepEqual(laneUnits(["git status --short", "gh pr merge 42"], worktree, {
+    forwarded: true,
+    fullCommand: "git status --short && gh pr merge 42",
+  }), { kind: "deny", reason: "lanes never merge; Tom merges" });
+  git(worktree, "switch", "-c", "other");
+  const switchedContext = {
+    ...LANE_CONTEXT,
+    laneBranch: `lane/${SESSION_NAME}`,
+  };
+  assert.deepEqual(blockLaneForbiddenBash("gh pr merge 42", worktree, switchedContext), {
+    block: true,
+    reason: "lanes never merge; Tom merges",
+  });
+  assert.deepEqual(blockLaneForbiddenBash("git push", worktree, switchedContext), {
+    block: true,
+    reason: "lanes never merge; Tom merges",
+  });
+  git(worktree, "switch", "-c", "lane/other-99");
+  assert.deepEqual(toolHooks.get("tool_call")({
+    toolName: "bash",
+    input: { command: "gh pr merge 42" },
+  }, { ...sessionContext, cwd: primary }), { block: true, reason: "lanes never merge; Tom merges" });
+  assert.deepEqual(toolHooks.get("tool_call")({
+    toolName: "bash",
+    input: { command: "gh pr merge 42" },
+  }, sessionContext), { block: true, reason: "lanes never merge; Tom merges" });
+});
+
 test("lane authorizer allows only proven conventional pushes to the bound origin", (t) => {
   const { root, worktree, bare } = setupLinkedWorktree(t);
   const branch = `lane/${SESSION_NAME}`;
@@ -109,12 +361,24 @@ test("lane authorizer allows only proven conventional pushes to the bound origin
   assert.deepEqual(laneCommand(`git push origin ${branch}`, worktree), { kind: "allow" });
   assert.deepEqual(laneCommand(`git push -u origin ${branch}`, worktree), { kind: "allow" });
   assert.deepEqual(laneCommand(`git push origin ${branch}:refs/heads/${branch}`, worktree), { kind: "allow" });
-  assert.deepEqual(laneCommand("git push origin other", worktree), { kind: "defer" });
-  assert.deepEqual(laneCommand("git push origin main", worktree), { kind: "defer" });
-  assert.deepEqual(laneCommand(`git push origin ${branch}:main`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("git push origin other", worktree), {
+    kind: "deny",
+    reason: "lanes never merge; Tom merges",
+  });
+  assert.deepEqual(laneCommand("git push origin main", worktree), {
+    kind: "deny",
+    reason: "lanes never merge; Tom merges",
+  });
+  assert.deepEqual(laneCommand(`git push origin ${branch}:main`, worktree), {
+    kind: "deny",
+    reason: "lanes never merge; Tom merges",
+  });
   assert.deepEqual(laneCommand(`git push --force origin ${branch}`, worktree), { kind: "defer" });
   assert.deepEqual(laneCommand(`git push --no-verify origin ${branch}`, worktree), { kind: "defer" });
-  assert.deepEqual(laneCommand(`git push origin ${branch} --tags`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`git push origin ${branch} --tags`, worktree), {
+    kind: "deny",
+    reason: "lanes never merge; Tom merges",
+  });
   assert.deepEqual(laneCommand(`git -C ${worktree} push origin ${branch}`, worktree), { kind: "allow" });
   assert.deepEqual(laneCommand(`git -C ${root} push origin ${branch}`, worktree), { kind: "defer" });
   const nested = join(worktree, "nested");
@@ -142,21 +406,45 @@ test("lane authorizer allows only proven conventional pushes to the bound origin
   assert.deepEqual(laneCommand(`git push origin ${branch}`, worktree), { kind: "defer" });
   git(worktree, "remote", "set-url", "origin", bare);
   git(worktree, "config", "push.followTags", "true");
-  assert.deepEqual(laneCommand("git push", worktree), { kind: "defer" });
+  assert.equal(blockLaneForbiddenBash("git push --no-follow-tags", worktree, LANE_CONTEXT), undefined);
+  assert.deepEqual(laneCommand("git push --follow-tags", worktree), {
+    kind: "deny",
+    reason: "lanes never merge; Tom merges",
+  });
+  assert.deepEqual(laneCommand("git push", worktree), {
+    kind: "deny",
+    reason: "lanes never merge; Tom merges",
+  });
   git(worktree, "config", "push.followTags", "false");
   git(worktree, "config", "push.default", "matching");
-  assert.deepEqual(laneCommand("git push", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("git push", worktree), {
+    kind: "deny",
+    reason: "lanes never merge; Tom merges",
+  });
   git(worktree, "config", "push.default", "simple");
   git(worktree, "config", "push.recurseSubmodules", "on-demand");
-  assert.deepEqual(laneCommand("git push", worktree), { kind: "defer" });
+  assert.equal(blockLaneForbiddenBash("git push --no-recurse-submodules", worktree, LANE_CONTEXT), undefined);
+  assert.deepEqual(laneCommand("git push", worktree), {
+    kind: "deny",
+    reason: "lanes never merge; Tom merges",
+  });
   git(worktree, "config", "push.recurseSubmodules", "only");
-  assert.deepEqual(laneCommand("git push", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("git push", worktree), {
+    kind: "deny",
+    reason: "lanes never merge; Tom merges",
+  });
   git(worktree, "config", "push.recurseSubmodules", "no");
   git(worktree, "config", "remote.origin.mirror", "true");
-  assert.deepEqual(laneCommand("git push", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("git push", worktree), {
+    kind: "deny",
+    reason: "lanes never merge; Tom merges",
+  });
   git(worktree, "config", "remote.origin.mirror", "false");
   git(worktree, "config", "remote.origin.push", `${branch}:refs/heads/other`);
-  assert.deepEqual(laneCommand(`git push origin ${branch}`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`git push origin ${branch}`, worktree), {
+    kind: "deny",
+    reason: "lanes never merge; Tom merges",
+  });
   assert.deepEqual(laneCommand(`git push origin ${branch}:refs/heads/${branch}`, worktree), { kind: "allow" });
   git(worktree, "config", "--unset", "remote.origin.push");
   git(worktree, "config", `branch.${branch}.pushRemote`, "origin");
@@ -177,10 +465,20 @@ test("lane authorizer handles literal environment prefixes and conservative Bash
   assert.deepEqual(laneCommand(`env CI=1 --unset=TOKEN git push origin ${branch}`, worktree), { kind: "defer" });
   assert.deepEqual(laneCommand(`PATH=/tmp/evil git push origin ${branch}`, worktree), { kind: "defer" });
   assert.deepEqual(laneCommand(`HOME=/tmp/evil git push origin ${branch}`, worktree), { kind: "defer" });
-  assert.deepEqual(laneCommand(`GIT_CONFIG_COUNT=1 git push origin ${branch}`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`GIT_CONFIG_COUNT=1 git push origin ${branch}`, worktree), {
+    kind: "deny",
+    reason: "lanes never merge; Tom merges",
+  });
   assert.deepEqual(laneCommand(`TOKEN=$secret git push origin ${branch}`, worktree), { kind: "defer" });
-  assert.deepEqual(laneCommand(`CI=$(id) git push origin ${branch}`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`CI=$(id) git push origin ${branch}`, worktree), {
+    kind: "deny",
+    reason: "lanes never merge; Tom merges",
+  });
   assert.deepEqual(laneCommand(`env CI=1 sh -c 'git push origin ${branch}'`, worktree), { kind: "defer" });
+  assert.equal(
+    blockLaneForbiddenBash(`git status --short && git push origin ${branch}`, worktree, LANE_CONTEXT),
+    undefined,
+  );
   assert.deepEqual(laneUnits([
     `git push origin ${branch}`,
   ], worktree, {
@@ -190,18 +488,18 @@ test("lane authorizer handles literal environment prefixes and conservative Bash
     `git push origin ${branch}`,
   ], worktree, {
     fullCommand: `git remote set-url origin /tmp/elsewhere && git push origin ${branch}`,
-  }), { kind: "defer" });
+  }), { kind: "deny", reason: "lanes never merge; Tom merges" });
   assert.deepEqual(laneUnits([
     "git remote set-url origin /tmp/elsewhere",
     `git push origin ${branch}`,
   ], worktree, {
     fullCommand: `git remote set-url origin /tmp/elsewhere && git push origin ${branch}`,
-  }), { kind: "defer" });
+  }), { kind: "deny", reason: "lanes never merge; Tom merges" });
   assert.deepEqual(laneUnits([
     `git push origin ${branch}`,
   ], worktree, {
     fullCommand: `git status --short | cat && git push origin ${branch}`,
-  }), { kind: "defer" });
+  }), { kind: "deny", reason: "lanes never merge; Tom merges" });
   assert.deepEqual(laneUnits([
     `git push origin ${branch}`,
   ], worktree, {
@@ -219,19 +517,19 @@ test("lane authorizer handles literal environment prefixes and conservative Bash
     `git push origin ${branch}`,
   ], worktree, {
     fullCommand: `git branch -m renamed && git push origin ${branch}`,
-  }), { kind: "defer" });
+  }), { kind: "deny", reason: "lanes never merge; Tom merges" });
   assert.deepEqual(laneUnits([
     "git switch other",
     "git push",
   ], worktree, {
     fullCommand: "git switch other && git push",
-  }), { kind: "defer" });
+  }), { kind: "deny", reason: "lanes never merge; Tom merges" });
   assert.deepEqual(laneUnits([
     "rm .git",
     "git push",
   ], worktree, {
     fullCommand: "rm .git && git push",
-  }), { kind: "defer" });
+  }), { kind: "deny", reason: "lanes never merge; Tom merges" });
   assert.deepEqual(laneUnits([
     "cd /tmp/other",
     "rm notes.txt",
@@ -247,7 +545,7 @@ test("lane authorizer handles literal environment prefixes and conservative Bash
   git(worktree, "config", "core.fsmonitor", "false");
   assert.deepEqual(laneUnits([
     `echo $(git push origin ${branch})`,
-  ], worktree), { kind: "defer" });
+  ], worktree), { kind: "deny", reason: "lanes never merge; Tom merges" });
   assert.deepEqual(laneUnits([
     `git push origin ${branch}`,
   ], worktree, { forwarded: true }), { kind: "defer" });
@@ -264,7 +562,10 @@ test("lane authorizer does not trust inherited Git repository variables", (t) =>
   process.env.GIT_WORK_TREE = root;
   try {
     assert.deepEqual(laneCommand("rm outside.txt", root), { kind: "defer" });
-    assert.deepEqual(laneCommand(`git push origin ${branch}`, worktree), { kind: "defer" });
+    assert.deepEqual(laneCommand(`git push origin ${branch}`, worktree), {
+      kind: "deny",
+      reason: "lanes never merge; Tom merges",
+    });
   } finally {
     if (previousDir === undefined) delete process.env.GIT_DIR;
     else process.env.GIT_DIR = previousDir;
@@ -433,7 +734,6 @@ test("lane authorizer allows only parsed read-only GraphQL API commands", (t) =>
     `gh api repos/example/project -f name=changed`,
     `gh api repos/example/project -F name=changed`,
     `gh api graphql --method POST -f query='query Safe { viewer { login } }'`,
-    `gh api graphql -f query='query Safe { viewer { login } }' --input payload.json`,
     `gh api graphql -f query="query Safe($owner: String!) { repository(owner: $owner, name: \\"repo\\") { id } }" -F owner=me`,
     `gh api graphql -f query='query Safe { viewer { login } }' && gh api graphql -f query='query More { rateLimit { remaining } }'`,
     `gh api graphql -f query='query Safe { viewer { login } } # hidden\r mutation Unsafe { updateIssue(input: {}) { issue { id } } }' -f operationName=Unsafe`,
