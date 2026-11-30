@@ -196,7 +196,7 @@ python-test:
 	python3 libexec/run-python-tests tests/python --jobs $(JOBS)
 
 pi-runtime-test: ## Exercise selected installed Pi/permission/subagents/LSP packages without paid providers
-	node --test tests/pi_extension_runtime.test.mjs tests/pi_native_packages.test.mjs tests/pi_settings_publication.test.mjs
+	node --test tests/pi_extension_runtime.test.mjs tests/pi_lane_permissions.test.mjs tests/pi_native_packages.test.mjs tests/pi_settings_publication.test.mjs
 
 pi-security-gate: ## Validate the permission pipeline (PI_TEST_PERMISSION_ROOT/PI_TEST_HOST_ROOT or installed Pi)
 	libexec/validate-pi-security-runtime \
