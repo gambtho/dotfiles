@@ -1395,7 +1395,7 @@ function ghApiFacts(args: readonly string[]): {
   for (let index = 0; index < values.length; index += 1) {
     const token = values[index]!;
     const compactMethod = token.match(/^-[^-]*X(?:=)?(.+)$/)?.[1] ?? token.match(/\{-X(?:=)?([^,}]+),?\}/)?.[1];
-    if (token.includes("{") && token.includes("-") && /[XfF]/.test(token)) {
+    if (/^(?:-|\{-)/.test(token) && token.includes("{") && /[XfF]/.test(token)) {
       method = "POST";
       continue;
     }

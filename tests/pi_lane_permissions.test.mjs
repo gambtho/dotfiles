@@ -164,6 +164,7 @@ test("lane sessions hard-deny merge operations before session approvals", (t) =>
     "gh api -iXPUT repos/owner/repo/pulls/42/merge",
     "gh api repos/owner/repo/pulls/42/merge {-X,PUT}",
     "gh api {-X,PUT} repos/owner/repo/pulls/42/merge",
+    "gh api repos/{owner}/my-fork/pulls/42/merge -X PUT",
     "bash -c 'gh api -iXPUT repos/owner/repo/pulls/42/merge'",
     "bash -c 'gh api repos/owner/repo/pulls/42/merge {-XPUT,}'",
     `gh api graphql -f query='mutation Merge { mergePullRequest(input: {pullRequestId: "P"}) { pullRequest { id } } }'`,
