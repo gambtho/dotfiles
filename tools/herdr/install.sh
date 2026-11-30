@@ -16,6 +16,8 @@ set -euo pipefail
 
 # shellcheck source=libexec/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../libexec/common.sh"
+# shellcheck source=libexec/lib/retired-herdr.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../libexec/lib/retired-herdr.sh"
 
 DOTFILES_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 
@@ -282,6 +284,8 @@ main() {
 
   install_pinned_binary "$arch" "$os"
   install_config
+  cleanup_retired_herdr_artifacts apply "$DOTFILES_ROOT" "$HERDR_INSTALL_DIR" \
+    "${XDG_DATA_HOME:-$HOME/.local/share}/dotfiles"
 }
 
 if [[ "${HERDR_INSTALL_SOURCE_ONLY:-0}" != "1" ]]; then
