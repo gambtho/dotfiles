@@ -28,12 +28,16 @@ creates credentials. Put one `.review-model.json` at the repository root:
 Supported modes are `open-source` and `microsoft`. If the file is absent, the mode
 defaults to `microsoft`. If present, the file must be a JSON object with exactly one
 property, `"mode"`, whose value is `open-source` or `microsoft`; malformed JSON, `{}`,
-an extra property or another value is an error. `--mode` may assert the same declared
-value for a caller that already knows it; a different value is rejected before dispatch.
+an extra property or another value is an error. For Git repositories, the helper reads
+this declaration from the merge-base with `origin/HEAD`, not from the feature branch;
+without that remote ref it reads committed `HEAD`. Dirty, staged or untracked policy
+changes therefore cannot broaden provider access before that policy lands. `--mode`
+may assert the effective value; a different value is rejected before dispatch.
 Open-source mode tries Claude Opus 5.5, Codex GPT-6.1 Sol, then Copilot Sol, Astra and MAI-Code-2.
 Microsoft mode permits only the three Copilot routes. Here, “author” means the model
 that produced the work under review. Use `gpt`, `claude`, `mai`, `gemini`, `grok` or
-`human`. Aliases for `gpt` are `openai`, `sol`, `astra`, `gpt-6` and `gpt-6.1-sol`;
+`human`. Aliases for `gpt` are `openai`, `sol`, `astra`, `gpt-6`, `gpt-6-astra` and
+`gpt-6.1-sol`;
 for `claude`, `opus`, `claude-opus-5.5` and `claude-opus-5-5`; for `mai`, `mai-code`
 and `mai-code-2`. Every route in that family is removed before the first attempt.
 `human` removes none. The argument accepts one author. For mixed-authored work, the
@@ -53,8 +57,11 @@ Microsoft mode contains rows 3–5 only. The default profile is `review`. For `c
 eligible routes are the intersection of the selected mode, rows 3–5 and the routes left
 after author-family exclusion. It applies no additional adapter-type rule.
 
-The helper sends prompts on stdin and constrains each review adapter to read-only tools.
-It falls forward only when a binary is absent or an adapter's structured terminal error
+The helper sends prompts on stdin, prefixes review prompts with a rule forbidding reads
+outside the repository and credential access, and constrains each adapter to read-only
+tools. Read-only is not an OS-level path sandbox: Pi and Codex can still read other local
+files unless their instructions and provider behavior are respected. Do not use the
+helper with an untrusted checkout when ambient files contain secrets. It falls forward only when a binary is absent or an adapter's structured terminal error
 field reports unavailable, usage cap, rate limit, quota or missing authentication. Text in the
 review body, tool output or unrelated stderr cannot trigger fallback. Sandbox denial,
 cancellation, malformed output, unsupported flags, model mismatch or an ordinary

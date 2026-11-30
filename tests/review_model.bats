@@ -58,6 +58,13 @@ write_fake_pi() {
   [[ "$output" == *"unknown author/model family"* ]]
 }
 
+@test "model aliases normalize to the route family" {
+  resolve_routes gpt-6-astra --mode microsoft
+  [ "$status" -eq 0 ]
+  run jq -e 'length == 1 and .[0].family == "mai"' <<<"$output"
+  [ "$status" -eq 0 ]
+}
+
 @test "review resolver starts Claude authors at Codex" {
   resolve_routes claude --mode open-source
   [ "$status" -eq 0 ]
@@ -124,26 +131,27 @@ write_fake_pi() {
   [[ "$output" == *"does not match repository mode"* ]]
 }
 
-@test "real Git repositories require a committed mode declaration" {
+@test "review policy comes from the trusted merge-base, not the feature branch" {
   local policy_repo="$TEST_ROOT/policy-repo"
   mkdir -p "$policy_repo"
   git -C "$policy_repo" init -q
   git -C "$policy_repo" config user.email test@example.invalid
   git -C "$policy_repo" config user.name Test
-  printf '%s\n' '{"mode":"open-source"}' >"$policy_repo/.review-model.json"
-  run "$REVIEW_MODEL" resolve \
-    --config "$ROUTES" \
-    --repo-root "$policy_repo" \
-    --author-family mai
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"committed HEAD"* ]]
-
+  printf '%s\n' '{"mode":"microsoft"}' >"$policy_repo/.review-model.json"
   git -C "$policy_repo" add .review-model.json
-  git -C "$policy_repo" commit -qm policy
+  git -C "$policy_repo" commit -qm base-policy
+  git -C "$policy_repo" update-ref refs/remotes/origin/main HEAD
+  git -C "$policy_repo" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+  printf '%s\n' '{"mode":"open-source"}' >"$policy_repo/.review-model.json"
+  git -C "$policy_repo" commit -qam feature-policy
+
   run "$REVIEW_MODEL" resolve \
     --config "$ROUTES" \
     --repo-root "$policy_repo" \
-    --author-family mai
+    --mode microsoft \
+    --author-family human
+  [ "$status" -eq 0 ]
+  run jq -e 'length == 3 and ([.[].route] | all(. == "pi"))' <<<"$output"
   [ "$status" -eq 0 ]
 }
 
@@ -208,6 +216,42 @@ write_fake_pi() {
   record="${record_line#REVIEW_MODEL_RECORD=}"
   run jq -e '.route == "pi" and .fallback_count == 2' <<<"$record"
   [ "$status" -eq 0 ]
+}
+
+@test "Codex ignores an earlier retry error when the terminal event is hard failure" {
+  printf '%s\n' '{"mode":"open-source"}' >"$TEST_REPO/.review-model.json"
+  stub_command claude 'printf '\''%s\n'\'' '\''{"type":"result","subtype":"error_during_execution","is_error":true,"result":"usage limit exceeded"}'\''; exit 1'
+  stub_command codex 'printf '\''%s\n'\'' '\''{"type":"error","message":"rate limit retry"}'\'' '\''{"type":"stream.incomplete"}'\''; exit 1'
+  stub_command pi 'echo wrong-fallback >>"$TEST_ROOT/fallback-probe"; exit 0'
+  run "$REVIEW_MODEL" run \
+    --config "$ROUTES" \
+    --repo-root "$TEST_REPO" \
+    --author-family mai \
+    --prompt-file "$TEST_ROOT/prompt.md" \
+    --body-file "$TEST_ROOT/review.md"
+  [ "$status" -eq 70 ]
+  [ ! -e "$TEST_ROOT/fallback-probe" ]
+  [[ "$output" == *"completed terminal turn"* ]]
+}
+
+@test "review prompt forbids outside-repository credential reads" {
+  printf '%s\n' '{"mode":"open-source"}' >"$TEST_REPO/.review-model.json"
+  stub_command claude 'printf '\''%s\n'\'' '\''{"type":"result","subtype":"error_during_execution","is_error":true,"result":"usage limit exceeded"}'\''; exit 1'
+  stub_command codex '
+    cat >"$TEST_ROOT/codex-prompt"
+    printf '\''%s\n'\'' '\''{"type":"item.completed","item":{"type":"agent_message","text":"body"}}'\'' '\''{"type":"turn.completed","usage":{}}'\''
+  '
+  run "$REVIEW_MODEL" run \
+    --config "$ROUTES" \
+    --repo-root "$TEST_REPO" \
+    --author-family mai \
+    --prompt-file "$TEST_ROOT/prompt.md" \
+    --body-file "$TEST_ROOT/review.md"
+  [ "$status" -eq 0 ]
+  run cat "$TEST_ROOT/codex-prompt"
+  [[ "$output" == *"Do not read files outside the repository root"* ]]
+  [[ "$output" == *"Never read or repeat credentials"* ]]
+  [[ "$output" == *"review this change"* ]]
 }
 
 @test "missing first executable falls back without attempting it" {
