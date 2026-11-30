@@ -155,6 +155,46 @@ write_fake_pi() {
   [ "$status" -eq 0 ]
 }
 
+@test "an unrelated origin ref fails closed before dispatch" {
+  local policy_repo="$TEST_ROOT/policy-repo"
+  mkdir -p "$policy_repo"
+  git -C "$policy_repo" init -q
+  git -C "$policy_repo" config user.email test@example.invalid
+  git -C "$policy_repo" config user.name Test
+  printf '%s\n' '{"mode":"open-source"}' >"$policy_repo/.review-model.json"
+  git -C "$policy_repo" add .review-model.json
+  git -C "$policy_repo" commit -qm feature-policy
+  tree=$(git -C "$policy_repo" mktree </dev/null)
+  unrelated=$(printf 'unrelated\n' | GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.invalid GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.invalid git -C "$policy_repo" commit-tree "$tree")
+  git -C "$policy_repo" update-ref refs/remotes/origin/main "$unrelated"
+  git -C "$policy_repo" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+
+  run "$REVIEW_MODEL" resolve \
+    --config "$ROUTES" \
+    --repo-root "$policy_repo" \
+    --author-family human
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"trusted merge-base"* ]]
+}
+
+@test "an empty committed policy is malformed, not absent" {
+  local policy_repo="$TEST_ROOT/policy-repo"
+  mkdir -p "$policy_repo"
+  git -C "$policy_repo" init -q
+  git -C "$policy_repo" config user.email test@example.invalid
+  git -C "$policy_repo" config user.name Test
+  : >"$policy_repo/.review-model.json"
+  git -C "$policy_repo" add .review-model.json
+  git -C "$policy_repo" commit -qm empty-policy
+
+  run "$REVIEW_MODEL" resolve \
+    --config "$ROUTES" \
+    --repo-root "$policy_repo" \
+    --author-family human
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"invalid JSON"* ]]
+}
+
 @test "invalid repository mode fails before probing an executable" {
   printf '%s\n' '{"mode":"other"}' >"$TEST_REPO/.review-model.json"
   stub_command pi 'echo probed >>"$TEST_ROOT/probed"; exit 0'
@@ -325,6 +365,20 @@ write_fake_pi() {
     --body-file "$TEST_ROOT/review.md"
   [ "$status" -eq 70 ]
   [[ "$output" == *"all eligible routes unavailable"* ]]
+}
+
+@test "aborted Pi turn never inherits an earlier availability error" {
+  stub_command pi 'printf '\''%s\n'\'' '\''{"type":"error","message":"rate limit retry"}'\'' '\''{"type":"message_end","message":{"role":"assistant","content":[],"provider":"github-copilot","model":"gpt-6.1-sol","stopReason":"aborted"}}'\''; exit 1'
+  stub_command codex 'echo wrong-fallback >>"$TEST_ROOT/fallback-probe"; exit 0'
+  run "$REVIEW_MODEL" run \
+    --config "$ROUTES" \
+    --repo-root "$TEST_REPO" \
+    --author-family mai \
+    --prompt-file "$TEST_ROOT/prompt.md" \
+    --body-file "$TEST_ROOT/review.md"
+  [ "$status" -eq 70 ]
+  [ ! -e "$TEST_ROOT/fallback-probe" ]
+  [[ "$output" == *"Pi stopped with aborted"* ]]
 }
 
 @test "Pi requires an exact provider and model identity" {
