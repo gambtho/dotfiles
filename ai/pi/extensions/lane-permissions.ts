@@ -572,11 +572,11 @@ function ansiShellEscape(source: string, start: number): { text: string; next: n
   if (char === "\n") return { text: "", next: start + 1 };
   if (char === "u" || char === "U") {
     const width = char === "u" ? 4 : 8;
-    const hex = source.slice(start + 1, start + 1 + width);
-    if (new RegExp(`^[0-9A-Fa-f]{${width}}$`).test(hex)) {
+    const hex = source.slice(start + 1).match(new RegExp(`^[0-9A-Fa-f]{1,${width}}`))?.[0];
+    if (hex) {
       const codePoint = Number.parseInt(hex, 16);
       if (codePoint <= 0x10ffff && !(codePoint >= 0xd800 && codePoint <= 0xdfff)) {
-        return { text: String.fromCodePoint(codePoint), next: start + 1 + width };
+        return { text: String.fromCodePoint(codePoint), next: start + 1 + hex.length };
       }
     }
     return { text: "", next: start + 1 };
@@ -773,6 +773,7 @@ function shellTokens(command: string): string[][] {
   let word = "";
   let started = false;
   let quote: ShellQuote;
+  let ansiTruncated = false;
 
   const flushWord = () => {
     if (!started) return;
@@ -798,11 +799,16 @@ function shellTokens(command: string): string[][] {
       continue;
     }
     if (quote === "ansi-single") {
-      if (char === "'") quote = undefined;
-      else if (char === "\\") {
+      if (char === "'") {
+        quote = undefined;
+        ansiTruncated = false;
+      } else if (ansiTruncated) {
+        // Bash discards the rest of an ANSI-C quoted shell word after NUL.
+      } else if (char === "\\") {
         const decoded = ansiShellEscape(command, index + 1);
         started = true;
-        word += decoded.text;
+        if (decoded.text.includes("\0")) ansiTruncated = true;
+        else word += decoded.text;
         index = decoded.next - 1;
       } else {
         started = true;
@@ -1020,7 +1026,8 @@ function leadingCommand(
   }
   const remaining = tokens[index] ?? "";
   const unsafeTraversal = commandProgram(remaining, "env") ||
-    ["command", "exec", "nohup"].some((name) => commandProgram(remaining, name));
+    ["command", "exec", "nohup"].some((name) => commandProgram(remaining, name)) ||
+    ["!", "{", "}", "if", "then", "else", "elif", "do", "while", "until", "for", "case", "fi", "done", "esac"].includes(remaining);
   return remaining
     ? { index, cwd: effectiveCwd, unsafeGitEnvironment, unsafeTraversal }
     : undefined;
