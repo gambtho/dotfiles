@@ -129,6 +129,8 @@ test("lane sessions hard-deny merge operations before session approvals", (t) =>
     "cat <<EOF\n`gh pr merge 42`\nEOF\n",
     `printf '%s' "$( (echo ok); gh pr merge 42 )"`,
     `printf '%s' "$(case x in x) gh pr merge 42;; esac)"`,
+    `printf '%s' "$(echo case; gh pr merge 42)"`,
+    `: >"$(gh pr merge 42)"`,
     "cat <<\\EOF\ndata\nEOF\ngh pr merge 42",
     "cat <<E'OF'\ndata\nEOF\ngh pr merge 42",
     "cat <<ONE <<TWO\ngh pr merge 42\nONE\nplain\nTWO\ngh pr merge 42",
@@ -141,8 +143,10 @@ test("lane sessions hard-deny merge operations before session approvals", (t) =>
     "gh pr >/tmp/lane-merge-output merge 42",
     "gh pr 2>/tmp/lane-merge-error merge 42",
     `gh pr $'mer\\x67e' 42`,
+    "$'\\u0067h' pr merge 42",
     "g'h' p'r' m'erge' 42",
     "command env CI=1 gh pr merge 42",
+    "env env env env env env env env env gh pr merge 42",
     "env --chdir=. gh pr merge 42",
     "env --unset=TOKEN gh pr merge 42",
     "exec -a foo gh pr merge 42",
@@ -181,6 +185,7 @@ test("lane sessions hard-deny merge operations before session approvals", (t) =>
     "git push --branches origin",
     "git -c push.default=matching push",
     "git -c remote.origin.mirror=true push",
+    "git --work-tree=. push origin lane/test-42:refs/heads/lane/test-42",
     "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=push.default GIT_CONFIG_VALUE_0=matching git push",
     "git push --dry-run --no-dry-run origin main",
     "git push origin 'refs/heads/*:refs/heads/*'",
@@ -188,6 +193,9 @@ test("lane sessions hard-deny merge operations before session approvals", (t) =>
     "git switch main && git push",
     "cd . && git push",
   ];
+  let nestedShell = "gh pr merge 42";
+  for (let depth = 0; depth < 6; depth += 1) nestedShell = `bash -c ${JSON.stringify(nestedShell)}`;
+  denied.push(nestedShell);
   for (const command of denied) {
     assert.deepEqual(
       laneCommand(command, worktree),

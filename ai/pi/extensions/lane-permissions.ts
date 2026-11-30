@@ -570,6 +570,17 @@ type ShellQuote = "single" | "double" | "ansi-single" | undefined;
 function ansiShellEscape(source: string, start: number): { text: string; next: number } {
   const char = source[start];
   if (char === "\n") return { text: "", next: start + 1 };
+  if (char === "u" || char === "U") {
+    const width = char === "u" ? 4 : 8;
+    const hex = source.slice(start + 1, start + 1 + width);
+    if (new RegExp(`^[0-9A-Fa-f]{${width}}$`).test(hex)) {
+      const codePoint = Number.parseInt(hex, 16);
+      if (codePoint <= 0x10ffff && !(codePoint >= 0xd800 && codePoint <= 0xdfff)) {
+        return { text: String.fromCodePoint(codePoint), next: start + 1 + width };
+      }
+    }
+    return { text: "", next: start + 1 };
+  }
   if (char === "x") {
     const hex = source.slice(start + 1).match(/^[0-9A-Fa-f]{1,2}/)?.[0];
     return hex
@@ -663,6 +674,8 @@ function withoutHeredocBodies(command: string): string {
             if (end !== undefined) {
               output.push(`${source.slice(bodyIndex + 2, end)}\n`);
               bodyIndex = end;
+            } else {
+              output.push("gh pr merge\n");
             }
           } else if (source[bodyIndex] === "`") {
             const end = backtickEnd(source, bodyIndex + 1);
@@ -681,6 +694,8 @@ function withoutHeredocBodies(command: string): string {
 function commandSubstitutionEnd(command: string, start: number): number | undefined {
   let depth = 1;
   let quote: ShellQuote;
+  let commandStart = true;
+  const caseDepths: number[] = [];
   for (let index = start; index < command.length; index += 1) {
     const char = command[index]!;
     if (quote === "single") {
@@ -691,35 +706,54 @@ function commandSubstitutionEnd(command: string, start: number): number | undefi
       if (char === '"') quote = undefined;
       continue;
     }
+    if (/[A-Za-z_]/.test(char)) {
+      const word = command.slice(index).match(/^[A-Za-z_][A-Za-z0-9_]*/)?.[0];
+      if (word) {
+        if (commandStart && word === "case") caseDepths.push(depth);
+        if (commandStart && word === "esac" && caseDepths.length > 0) caseDepths.pop();
+        commandStart = false;
+        index += word.length - 1;
+        continue;
+      }
+    }
     if (char === "'") {
       quote = "single";
+      commandStart = false;
       continue;
     }
     if (char === '"') {
       quote = "double";
+      commandStart = false;
       continue;
     }
     if (char === "\\") {
       index += 1;
+      commandStart = false;
       continue;
     }
     if (char === "$" && command[index + 1] === "(") {
       depth += 1;
       index += 1;
+      commandStart = false;
       continue;
     }
     if (char === "(") {
       depth += 1;
+      commandStart = true;
       continue;
     }
     if (char === ")") {
-      const prefix = command.slice(start, index);
-      const openCases = prefix.match(/\bcase\b/g)?.length ?? 0;
-      const closedCases = prefix.match(/\besac\b/g)?.length ?? 0;
-      if (openCases > closedCases) continue;
+      if (caseDepths.at(-1) === depth) {
+        commandStart = true;
+        continue;
+      }
       depth -= 1;
       if (depth === 0) return index;
+      commandStart = true;
+      continue;
     }
+    if (";&|\n".includes(char)) commandStart = true;
+    else if (!/\s/.test(char)) commandStart = false;
   }
   return undefined;
 }
@@ -784,6 +818,8 @@ function shellTokens(command: string): string[][] {
           segments.push(...shellTokens(command.slice(index + 2, end)));
           index = end;
           started = true;
+        } else {
+          segments.push(["gh", "pr", "merge"]);
         }
       } else if (char === "`") {
         const end = backtickEnd(command, index + 1);
@@ -856,6 +892,7 @@ function shellTokens(command: string): string[][] {
       index += 1;
       while (index < command.length && ["<", ">", "&", "|"].includes(command[index]!)) index += 1;
       while (index < command.length && (command[index] === " " || command[index] === "\t")) index += 1;
+      const redirectOperandStart = index;
       let redirectQuote: ShellQuote;
       while (index < command.length) {
         const redirectChar = command[index]!;
@@ -872,6 +909,8 @@ function shellTokens(command: string): string[][] {
         }
         index += 1;
       }
+      const operand = command.slice(redirectOperandStart, index);
+      if (operand) segments.push(...shellTokens(operand));
       index -= 1;
       continue;
     }
@@ -908,7 +947,12 @@ function shellAssignment(token: string): boolean {
 function leadingCommand(
   tokens: readonly string[],
   cwd: string,
-): { index: number; cwd: string; unsafeGitEnvironment: boolean } | undefined {
+): {
+  index: number;
+  cwd: string;
+  unsafeGitEnvironment: boolean;
+  unsafeTraversal: boolean;
+} | undefined {
   let index = 0;
   let effectiveCwd = cwd;
   let unsafeGitEnvironment = false;
@@ -974,8 +1018,11 @@ function leadingCommand(
     }
     break;
   }
-  return tokens[index]
-    ? { index, cwd: effectiveCwd, unsafeGitEnvironment }
+  const remaining = tokens[index] ?? "";
+  const unsafeTraversal = commandProgram(remaining, "env") ||
+    ["command", "exec", "nohup"].some((name) => commandProgram(remaining, name));
+  return remaining
+    ? { index, cwd: effectiveCwd, unsafeGitEnvironment, unsafeTraversal }
     : undefined;
 }
 
@@ -985,11 +1032,23 @@ function executedShellCommands(
   depth = 0,
   inheritedUnsafeGitEnvironment = false,
 ): Array<{ tokens: string[]; cwd: string; unsafeGitEnvironment: boolean }> {
-  if (depth > 4) return [];
+  if (depth > 4) return [{
+    tokens: ["gh", "pr", "merge"],
+    cwd,
+    unsafeGitEnvironment: inheritedUnsafeGitEnvironment,
+  }];
   const commands: Array<{ tokens: string[]; cwd: string; unsafeGitEnvironment: boolean }> = [];
   for (const segment of shellTokens(command)) {
     const leading = leadingCommand(segment, cwd);
     if (!leading) continue;
+    if (leading.unsafeTraversal) {
+      commands.push({
+        tokens: ["gh", "pr", "merge"],
+        cwd: leading.cwd,
+        unsafeGitEnvironment: inheritedUnsafeGitEnvironment || leading.unsafeGitEnvironment,
+      });
+      continue;
+    }
     const tokens = segment.slice(leading.index);
     if (["sh", "bash", "zsh", "dash", "ksh"].some((name) => commandProgram(tokens[0] ?? "", name))) {
       const cOption = tokens.findIndex((token) => token.includes("c") && token.startsWith("-"));
@@ -1015,7 +1074,12 @@ function gitPushInvocation(
   tokens: readonly string[],
   cwd: string,
   fallbackRepo: RepoInfo | undefined,
-): { args: string[]; repo: RepoInfo | undefined; unsafeImplicit: boolean } | undefined {
+): {
+  args: string[];
+  repo: RepoInfo | undefined;
+  unsafeImplicit: boolean;
+  unsafeRepository: boolean;
+} | undefined {
   if (!commandProgram(tokens[0] ?? "", "git")) return undefined;
   let index = 1;
   let selectedCwd = cwd;
@@ -1028,6 +1092,7 @@ function gitPushInvocation(
     repo = undefined;
   }
   let unsafeImplicit = false;
+  let unsafeRepository = false;
   while (index < tokens.length) {
     const token = tokens[index]!;
     if (token === "-C") {
@@ -1061,6 +1126,7 @@ function gitPushInvocation(
     }
     if (["--git-dir", "--work-tree"].includes(token) || /^(?:--git-dir|--work-tree)=/.test(token)) {
       repo = undefined;
+      unsafeRepository = true;
       index += token.includes("=") ? 1 : 2;
       continue;
     }
@@ -1071,7 +1137,7 @@ function gitPushInvocation(
     break;
   }
   return tokens[index] === "push"
-    ? { args: tokens.slice(index + 1), repo, unsafeImplicit }
+    ? { args: tokens.slice(index + 1), repo, unsafeImplicit, unsafeRepository }
     : undefined;
 }
 
@@ -1084,7 +1150,8 @@ function pushesAwayFromLaneBranch(
 ): boolean {
   const invocation = gitPushInvocation(tokens, cwd, fallbackRepo);
   if (!invocation) return false;
-  const { args, repo, unsafeImplicit } = invocation;
+  const { args, repo, unsafeImplicit, unsafeRepository } = invocation;
+  if (unsafeRepository) return true;
   const operands: string[] = [];
   let selectedRepository: string | undefined;
   let dryRun = false;
