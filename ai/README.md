@@ -28,10 +28,11 @@ creates credentials. Put one `.review-model.json` at the repository root:
 Supported modes are `open-source` and `microsoft`. If the file is absent, the mode
 defaults to `microsoft`. If present, the file must be a JSON object with exactly one
 property, `"mode"`, whose value is `open-source` or `microsoft`; malformed JSON, `{}`,
-an extra property or another value is an error. For Git repositories, the helper reads
-this declaration from the merge-base with `origin/HEAD`, not from the feature branch;
-without that remote ref it reads committed `HEAD`. Dirty, staged or untracked policy
-changes therefore cannot broaden provider access before that policy lands. `--mode`
+an extra property or another value is an error. For Git repositories, the helper reads this declaration from the merge-base with
+`origin/HEAD`, not from the feature branch. If that trusted ref or its merge-base is
+unavailable, it uses the Copilot-only `microsoft` default instead of reading `HEAD`.
+Dirty, staged or untracked policy changes therefore cannot broaden provider access
+before that policy lands. `--mode`
 may assert the effective value; a different value is rejected before dispatch.
 Open-source mode tries Claude Opus 5.5, Codex GPT-6.1 Sol, then Copilot Sol, Astra and MAI-Code-2.
 Microsoft mode permits only the three Copilot routes. Here, “author” means the model
@@ -77,6 +78,8 @@ file stays unchanged.
 review_state="${XDG_STATE_HOME:-$HOME/.local/state}/review-model"
 mkdir -p "$review_state"
 chmod 700 "$review_state"
+printf '%s\n' 'Review the intended change against the repository rules.' \
+  >"$review_state/prompt.md"
 libexec/review-model resolve --repo-root . --author-family mai
 libexec/review-model run --repo-root . --author-family mai \
   --prompt-file "$review_state/prompt.md" --body-file "$review_state/body.md"
@@ -89,10 +92,12 @@ bound; `--timeout-seconds` changes it for one run. Its sole stdout line is a pub
 metadata record such as:
 
 ```text
-REVIEW_MODEL_RECORD={"author_family":"mai","complete":true,"evidence":"Claude terminal success with matching model","fallback_count":0,"family":"claude","mode":"open-source","model":"claude-opus-5-5","profile":"review","provider":"anthropic","route":"claude"}
+REVIEW_MODEL_RECORD={"author_family":"mai","complete":true,"evidence":"Claude terminal success with matching model","fallback_count":0,"family":"claude","mode":"open-source","model":"claude-opus-5-5","model_observed":true,"profile":"review","provider":"anthropic","route":"claude"}
 ```
 
-When publicly reporting this helper's result, use only information contained in
+Codex's current JSON output does not report an effective model. Its record names the
+exact `--model` request and sets `model_observed` to `false`; Claude and Pi records set it
+to `true` only after matching structured model evidence. When publicly reporting this helper's result, use only information contained in
 `REVIEW_MODEL_RECORD`; never quote, paraphrase or summarize the private review body or
 provider diagnostics. This does not restrict independently produced maintainer
 commentary. `fallback_count` counts skipped missing binaries and unavailable/cap/auth-absent attempts; routes removed by mode,

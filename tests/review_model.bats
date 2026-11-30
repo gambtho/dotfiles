@@ -7,8 +7,20 @@ setup() {
   REVIEW_MODEL="$REPO_ROOT/libexec/review-model"
   ROUTES="$REPO_ROOT/config/review-models.json"
   TEST_REPO="$TEST_ROOT/repo"
-  mkdir -p "$TEST_REPO/.git"
+  mkdir -p "$TEST_REPO"
+  git -C "$TEST_REPO" init -q
+  git -C "$TEST_REPO" config user.email test@example.invalid
+  git -C "$TEST_REPO" config user.name Test
+  git -C "$TEST_REPO" commit --allow-empty -qm initial
   printf '%s\n' 'review this change' >"$TEST_ROOT/prompt.md"
+}
+
+set_repo_policy() {
+  printf '%s\n' "$1" >"$TEST_REPO/.review-model.json"
+  git -C "$TEST_REPO" add .review-model.json
+  git -C "$TEST_REPO" commit -qm policy
+  git -C "$TEST_REPO" update-ref refs/remotes/origin/main HEAD
+  git -C "$TEST_REPO" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
 }
 
 resolve_routes() {
@@ -24,7 +36,7 @@ resolve_routes() {
     fi
   done
   if [ -n "$mode" ]; then
-    printf '{"mode":"%s"}\n' "$mode" >"$TEST_REPO/.review-model.json"
+    set_repo_policy "{\"mode\":\"$mode\"}"
   fi
   run "$REVIEW_MODEL" resolve \
     --config "$ROUTES" \
@@ -116,8 +128,17 @@ write_fake_pi() {
   [[ "$output" == *"qualified github-copilot model"* ]]
 }
 
+@test "route config reports non-string route fields as configuration errors" {
+  jq '.modes["microsoft"][0].family = []' "$ROUTES" >"$TEST_ROOT/routes.json"
+  resolve_routes human --config "$TEST_ROOT/routes.json" --mode microsoft
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"empty or non-string field"* ]]
+  [[ "$output" != *"TypeError"* ]]
+}
+
 @test "CLI mode cannot override the repository declaration" {
-  printf '%s\n' '{"mode":"microsoft"}' >"$TEST_REPO/.review-model.json"
+  set_repo_policy '{"mode":"microsoft"}'
+  printf '%s\n' '{"mode":"open-source"}' >"$TEST_REPO/.review-model.json"
   stub_command claude 'echo personal-cli >>"$TEST_ROOT/personal-cli-probes"; exit 0'
   run "$REVIEW_MODEL" run \
     --config "$ROUTES" \
@@ -186,6 +207,8 @@ write_fake_pi() {
   : >"$policy_repo/.review-model.json"
   git -C "$policy_repo" add .review-model.json
   git -C "$policy_repo" commit -qm empty-policy
+  git -C "$policy_repo" update-ref refs/remotes/origin/main HEAD
+  git -C "$policy_repo" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
 
   run "$REVIEW_MODEL" resolve \
     --config "$ROUTES" \
@@ -196,7 +219,7 @@ write_fake_pi() {
 }
 
 @test "invalid repository mode fails before probing an executable" {
-  printf '%s\n' '{"mode":"other"}' >"$TEST_REPO/.review-model.json"
+  set_repo_policy '{"mode":"other"}'
   stub_command pi 'echo probed >>"$TEST_ROOT/probed"; exit 0'
   resolve_routes gpt
   [ "$status" -ne 0 ]
@@ -207,7 +230,7 @@ write_fake_pi() {
 @test "cap failure falls back to the next eligible route and reports the model" {
   stub_command claude 'printf '\''%s\n'\'' '\''{"type":"result","subtype":"error_during_execution","is_error":true,"result":"usage limit exceeded"}'\''; exit 1'
   stub_command codex 'printf '\''%s\n'\'' '\''{"type":"item.completed","item":{"type":"agent_message","text":"private review body"}}'\'' '\''{"type":"turn.completed","usage":{"input_tokens":1}}'\'''
-  printf '%s\n' '{"mode":"open-source"}' >"$TEST_REPO/.review-model.json"
+  set_repo_policy '{"mode":"open-source"}'
   run "$REVIEW_MODEL" run \
     --config "$ROUTES" \
     --repo-root "$TEST_REPO" \
@@ -219,14 +242,14 @@ write_fake_pi() {
   record_line="${output##*$'\n'}"
   [[ "$record_line" == REVIEW_MODEL_RECORD=* ]]
   record="${record_line#REVIEW_MODEL_RECORD=}"
-  run jq -e '.model == "gpt-6.1-sol" and .route == "codex" and .fallback_count == 1 and .complete == true' <<<"$record"
+  run jq -e '.model == "gpt-6.1-sol" and .route == "codex" and .fallback_count == 1 and .model_observed == false and .complete == true' <<<"$record"
   [ "$status" -eq 0 ]
 }
 
 @test "Claude login absence falls back through its structured error" {
   stub_command claude 'printf '\''%s\n'\'' '\''{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Invalid API key. Please run /login"}'\''; exit 1'
   stub_command codex 'printf '\''%s\n'\'' '\''{"type":"item.completed","item":{"type":"agent_message","text":"fallback body"}}'\'' '\''{"type":"turn.completed","usage":{}}'\'''
-  printf '%s\n' '{"mode":"open-source"}' >"$TEST_REPO/.review-model.json"
+  set_repo_policy '{"mode":"open-source"}'
   run "$REVIEW_MODEL" run \
     --config "$ROUTES" \
     --repo-root "$TEST_REPO" \
@@ -241,7 +264,7 @@ write_fake_pi() {
 }
 
 @test "Codex terminal failure falls back from its structured error" {
-  printf '%s\n' '{"mode":"open-source"}' >"$TEST_REPO/.review-model.json"
+  set_repo_policy '{"mode":"open-source"}'
   stub_command claude 'printf '\''%s\n'\'' '\''{"type":"result","subtype":"error_during_execution","is_error":true,"result":"usage limit exceeded"}'\''; exit 1'
   stub_command codex 'printf '\''%s\n'\'' '\''{"type":"turn.failed","error":{"message":"usage limit exceeded"}}'\''; exit 1'
   write_fake_pi
@@ -259,7 +282,7 @@ write_fake_pi() {
 }
 
 @test "Codex ignores an earlier retry error when the terminal event is hard failure" {
-  printf '%s\n' '{"mode":"open-source"}' >"$TEST_REPO/.review-model.json"
+  set_repo_policy '{"mode":"open-source"}'
   stub_command claude 'printf '\''%s\n'\'' '\''{"type":"result","subtype":"error_during_execution","is_error":true,"result":"usage limit exceeded"}'\''; exit 1'
   stub_command codex 'printf '\''%s\n'\'' '\''{"type":"error","message":"rate limit retry"}'\'' '\''{"type":"stream.incomplete"}'\''; exit 1'
   stub_command pi 'echo wrong-fallback >>"$TEST_ROOT/fallback-probe"; exit 0'
@@ -275,7 +298,7 @@ write_fake_pi() {
 }
 
 @test "review prompt forbids outside-repository credential reads" {
-  printf '%s\n' '{"mode":"open-source"}' >"$TEST_REPO/.review-model.json"
+  set_repo_policy '{"mode":"open-source"}'
   stub_command claude 'printf '\''%s\n'\'' '\''{"type":"result","subtype":"error_during_execution","is_error":true,"result":"usage limit exceeded"}'\''; exit 1'
   stub_command codex '
     cat >"$TEST_ROOT/codex-prompt"
@@ -296,11 +319,12 @@ write_fake_pi() {
 
 @test "missing first executable falls back without attempting it" {
   stub_command codex 'printf '\''%s\n'\'' '\''{"type":"item.completed","item":{"type":"agent_message","text":"fallback body"}}'\'' '\''{"type":"turn.completed","usage":{}}'\'''
-  printf '%s\n' '{"mode":"open-source"}' >"$TEST_REPO/.review-model.json"
+  set_repo_policy '{"mode":"open-source"}'
   local isolated="$TEST_ROOT/isolated-bin"
   mkdir -p "$isolated"
   ln -s "$(command -v python3)" "$isolated/python3"
   ln -s "$(command -v bash)" "$isolated/bash"
+  ln -s "$(command -v git)" "$isolated/git"
   cp "$STUB_BIN/codex" "$isolated/codex"
   PATH="$isolated" run "$REVIEW_MODEL" run \
     --config "$ROUTES" \
@@ -317,8 +341,16 @@ write_fake_pi() {
 }
 
 @test "cap-looking stderr cannot turn malformed output into fallback" {
-  stub_command pi 'printf '\''%s\n'\'' '\''not structured json'\''; echo '\''usage limit exceeded'\'' >&2; exit 1'
-  stub_command codex 'echo fallback-probe >>"$TEST_ROOT/fallback-probe"; exit 0'
+  stub_command pi '
+    if [ "$1" = auth ]; then printf '\''%s\n'\'' '\''{"status":"ready"}'\''; exit 0; fi
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = --model ]; then printf '\''%s\n'\'' "$2" >>"$TEST_ROOT/pi-attempts"; fi
+      shift
+    done
+    printf '\''%s\n'\'' '\''not structured json'\''
+    echo '\''usage limit exceeded'\'' >&2
+    exit 1
+  '
   run "$REVIEW_MODEL" run \
     --config "$ROUTES" \
     --repo-root "$TEST_REPO" \
@@ -326,7 +358,8 @@ write_fake_pi() {
     --prompt-file "$TEST_ROOT/prompt.md" \
     --body-file "$TEST_ROOT/review.md"
   [ "$status" -eq 70 ]
-  [ ! -e "$TEST_ROOT/fallback-probe" ]
+  [ "$(cat "$TEST_ROOT/pi-attempts")" = "github-copilot/gpt-6.1-sol" ]
+  [ "$(wc -l <"$TEST_ROOT/pi-attempts")" -eq 1 ]
   [[ "$output" == *"malformed Pi output"* ]]
 }
 
@@ -341,6 +374,26 @@ write_fake_pi() {
   [ "$status" -eq 70 ]
   [[ "$output" == *"review process exited nonzero"* ]]
   [[ "$output" != *"trying next route"* ]]
+}
+
+@test "Pi preflight auth failure falls back without sending a prompt" {
+  stub_command pi '
+    if [ "$1" = auth ]; then
+      printf '\''%s\n'\'' '\''{"status":"not_ready","provider":"github-copilot","reason":"credentials_not_configured"}'\''
+      exit 1
+    fi
+    echo prompt-sent >>"$TEST_ROOT/pi-prompt-probes"
+    exit 1
+  '
+  run "$REVIEW_MODEL" run \
+    --config "$ROUTES" \
+    --repo-root "$TEST_REPO" \
+    --author-family mai \
+    --prompt-file "$TEST_ROOT/prompt.md" \
+    --body-file "$TEST_ROOT/review.md"
+  [ "$status" -eq 70 ]
+  [ ! -e "$TEST_ROOT/pi-prompt-probes" ]
+  [[ "$output" == *"all eligible routes unavailable"* ]]
 }
 
 @test "Pi terminal error reports an unavailable provider for fallback" {
@@ -368,8 +421,15 @@ write_fake_pi() {
 }
 
 @test "aborted Pi turn never inherits an earlier availability error" {
-  stub_command pi 'printf '\''%s\n'\'' '\''{"type":"error","message":"rate limit retry"}'\'' '\''{"type":"message_end","message":{"role":"assistant","content":[],"provider":"github-copilot","model":"gpt-6.1-sol","stopReason":"aborted"}}'\''; exit 1'
-  stub_command codex 'echo wrong-fallback >>"$TEST_ROOT/fallback-probe"; exit 0'
+  stub_command pi '
+    if [ "$1" = auth ]; then printf '\''%s\n'\'' '\''{"status":"ready"}'\''; exit 0; fi
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = --model ]; then printf '\''%s\n'\'' "$2" >>"$TEST_ROOT/pi-attempts"; fi
+      shift
+    done
+    printf '\''%s\n'\'' '\''{"type":"error","message":"rate limit retry"}'\'' '\''{"type":"message_end","message":{"role":"assistant","content":[],"provider":"github-copilot","model":"gpt-6.1-sol","stopReason":"aborted"}}'\''
+    exit 1
+  '
   run "$REVIEW_MODEL" run \
     --config "$ROUTES" \
     --repo-root "$TEST_REPO" \
@@ -377,7 +437,8 @@ write_fake_pi() {
     --prompt-file "$TEST_ROOT/prompt.md" \
     --body-file "$TEST_ROOT/review.md"
   [ "$status" -eq 70 ]
-  [ ! -e "$TEST_ROOT/fallback-probe" ]
+  [ "$(cat "$TEST_ROOT/pi-attempts")" = "github-copilot/gpt-6.1-sol" ]
+  [ "$(wc -l <"$TEST_ROOT/pi-attempts")" -eq 1 ]
   [[ "$output" == *"Pi stopped with aborted"* ]]
 }
 
@@ -409,7 +470,7 @@ write_fake_pi() {
 }
 
 @test "Claude review uses only read tools and an empty strict MCP config" {
-  printf '%s\n' '{"mode":"open-source"}' >"$TEST_REPO/.review-model.json"
+  set_repo_policy '{"mode":"open-source"}'
   stub_command claude '
     printf '\''%s\n'\'' "$@" >"$TEST_ROOT/claude-args"
     config=""
@@ -444,7 +505,7 @@ write_fake_pi() {
 }
 
 @test "Claude permission denial is never accepted as a completed review" {
-  printf '%s\n' '{"mode":"open-source"}' >"$TEST_REPO/.review-model.json"
+  set_repo_policy '{"mode":"open-source"}'
   stub_command claude 'printf '\''%s\n'\'' '\''{"type":"system","subtype":"init","model":"claude-opus-5-5"}'\'' '\''{"type":"assistant","message":{"model":"claude-opus-5-5","content":[{"type":"text","text":"partial"}]}}'\'' '\''{"type":"result","subtype":"success","is_error":false,"result":"partial","permission_denials":[{"tool_name":"Read"}]}'\'''
   run "$REVIEW_MODEL" run \
     --config "$ROUTES" \
@@ -474,7 +535,7 @@ JSON
 }
 
 @test "unknown failure is a hard stop and never overwrites a prior body" {
-  printf '%s\n' '{"mode":"open-source"}' >"$TEST_REPO/.review-model.json"
+  set_repo_policy '{"mode":"open-source"}'
   printf '%s\n' 'prior private evidence' >"$TEST_ROOT/review.md"
   stub_command claude 'printf '\''%s\n'\'' '\''{"type":"result","subtype":"error_during_execution","is_error":true,"result":"unexpected transport failure"}'\''; exit 1'
   stub_command codex 'echo unexpected-next-route >>"$TEST_ROOT/fallback-probe"; exit 0'
@@ -537,9 +598,14 @@ JSON
     --body-file "$TEST_ROOT/review.md"
   [ "$status" -eq 70 ]
   [[ "$output" == *"timed out"* ]]
-  sleep 0.2
   child=$(cat "$TEST_ROOT/adapter-child.pid")
-  ! kill -0 "$child" 2>/dev/null
+  child_state=""
+  for _ in 1 2 3 4 5; do
+    child_state=$(ps -o stat= -p "$child" 2>/dev/null | tr -d ' ' || true)
+    [ -z "$child_state" ] || [[ "$child_state" == Z* ]] && break
+    sleep 0.1
+  done
+  [ -z "$child_state" ] || [[ "$child_state" == Z* ]]
 }
 
 @test "launcher failure is a hard stop with the launch error" {
@@ -557,7 +623,7 @@ JSON
 }
 
 @test "cold-read rejects any tool execution evidence" {
-  printf '%s\n' '{"mode":"open-source"}' >"$TEST_REPO/.review-model.json"
+  set_repo_policy '{"mode":"open-source"}'
   stub_command pi 'printf '\''%s\n'\'' '\''{"type":"tool_execution_start","toolName":"read"}'\'' '\''{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"body"}],"provider":"github-copilot","model":"gpt-6.1-sol","stopReason":"stop"}}'\'''
   run "$REVIEW_MODEL" run \
     --config "$ROUTES" \
@@ -571,7 +637,7 @@ JSON
 }
 
 @test "cold-read filters to Pi before probing external review CLIs" {
-  printf '%s\n' '{"mode":"open-source"}' >"$TEST_REPO/.review-model.json"
+  set_repo_policy '{"mode":"open-source"}'
   stub_command claude 'echo claude >>"$TEST_ROOT/cold-read-probes"; exit 0'
   stub_command codex 'echo codex >>"$TEST_ROOT/cold-read-probes"; exit 0'
   stub_command pi '
@@ -592,6 +658,8 @@ JSON
   run cat "$TEST_ROOT/pi-args"
   [[ "$output" == *"--no-tools"* ]]
   [[ "$output" == *"--no-extensions"* ]]
+  [[ "$output" == *"--provider"* ]]
+  [[ "$output" == *"github-copilot"* ]]
   [[ "$output" == *"--append-system-prompt"* ]]
   [ "$(cat "$TEST_ROOT/pi-cwd")" != "$TEST_REPO" ]
   record_line="${helper_output##*$'\n'}"
