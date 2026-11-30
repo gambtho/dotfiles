@@ -12,9 +12,106 @@ Pi connects directly to the GitHub Copilot subscription; no model proxy is requi
 - Select an enabled model with `/model`; Ctrl+S saves the highlighted model as the startup default.
 - Keep OAuth credentials in `~/.pi/agent/auth.json`. Never commit or link that file.
 
+### Review model routing
+
+Repository review workflows use the private `libexec/review-model` helper included in
+this repository. `claude`, `codex` and `pi` are optional route executables on `PATH`.
+Authenticate only the routes you intend to use: `claude auth login`,
+`codex login --device-auth`, and `pi auth login github-copilot`. A missing executable
+or missing authentication falls through to the next eligible route. The helper never
+creates credentials. Put one `.review-model.json` at the repository root:
+
+```json
+{"mode":"open-source"}
+```
+
+Supported modes are `open-source` and `microsoft`. If the file is absent, the mode
+defaults to `microsoft`. If present, the file must be a JSON object with exactly one
+property, `"mode"`, whose value is `open-source` or `microsoft`; malformed JSON, `{}`,
+an extra property or another value is an error. `--mode` may assert the same declared
+value for a caller that already knows it; a different value is rejected before dispatch.
+Open-source mode tries Claude Opus 5.5, Codex GPT-6.1 Sol, then Copilot Sol, Astra and MAI-Code-2.
+Microsoft mode permits only the three Copilot routes. Here, “author” means the model
+that produced the work under review. Use `gpt`, `claude`, `mai`, `gemini`, `grok` or
+`human`. Aliases for `gpt` are `openai`, `sol`, `astra`, `gpt-6` and `gpt-6.1-sol`;
+for `claude`, `opus`, `claude-opus-5.5` and `claude-opus-5-5`; for `mai`, `mai-code`
+and `mai-code-2`. Every route in that family is removed before the first attempt.
+`human` removes none. The argument accepts one author. For mixed-authored work, the
+maintainer chooses the family responsible for the substantive changes before invoking
+the helper; the helper does not determine primary authorship. Unknown authorship is an
+error; do not guess. This repository uses the `open-source` declaration shown above.
+
+| Order | Adapter | Provider | Model ID | Family | Cold-read |
+|---|---|---|---|---|---|
+| 1 | Claude | Anthropic | `claude-opus-5-5` | `claude` | no |
+| 2 | Codex | OpenAI | `gpt-6.1-sol` | `gpt` | no |
+| 3 | Pi | GitHub Copilot | `github-copilot/gpt-6.1-sol` | `gpt` | yes |
+| 4 | Pi | GitHub Copilot | `github-copilot/gpt-6-astra` | `gpt` | yes |
+| 5 | Pi | GitHub Copilot | `github-copilot/mai-code-2` | `mai` | yes |
+
+Microsoft mode contains rows 3–5 only. The default profile is `review`. For `cold-read`,
+eligible routes are the intersection of the selected mode, rows 3–5 and the routes left
+after author-family exclusion. It applies no additional adapter-type rule.
+
+The helper sends prompts on stdin and constrains each review adapter to read-only tools.
+It falls forward only when a binary is absent or an adapter's structured terminal error
+field reports unavailable, usage cap, rate limit, quota or missing authentication. Text in the
+review body, tool output or unrelated stderr cannot trigger fallback. Sandbox denial,
+cancellation, malformed output, unsupported flags, model mismatch or an ordinary
+failure stops the review. Claude must return a successful terminal result with the
+selected model, Codex must return a completed turn after exact model selection, and Pi
+must end with `stopReason: "stop"` plus the selected provider/model. Otherwise the
+helper exits as `review incomplete`; Copilot is the only provider used by Microsoft
+mode. Every `review incomplete` run exits 70 with no `REVIEW_MODEL_RECORD`; this covers
+empty eligibility, exhausted unavailable routes and hard stop failures. An existing body
+file stays unchanged.
+
+```sh
+review_state="${XDG_STATE_HOME:-$HOME/.local/state}/review-model"
+mkdir -p "$review_state"
+chmod 700 "$review_state"
+libexec/review-model resolve --repo-root . --author-family mai
+libexec/review-model run --repo-root . --author-family mai \
+  --prompt-file "$review_state/prompt.md" --body-file "$review_state/body.md"
+```
+
+`resolve` performs no provider call and prints the remaining ordered routes as a JSON
+array. `run` writes the review body only to `--body-file`, after a route completes; a
+failed attempt leaves an existing body unchanged. Each adapter has a 600-second default
+bound; `--timeout-seconds` changes it for one run. Its sole stdout line is a public-safe
+metadata record such as:
+
+```text
+REVIEW_MODEL_RECORD={"author_family":"mai","complete":true,"evidence":"Claude terminal success with matching model","fallback_count":0,"family":"claude","mode":"open-source","model":"claude-opus-5-5","profile":"review","provider":"anthropic","route":"claude"}
+```
+
+When publicly reporting this helper's result, use only information contained in
+`REVIEW_MODEL_RECORD`; never quote, paraphrase or summarize the private review body or
+provider diagnostics. This does not restrict independently produced maintainer
+commentary. `fallback_count` counts skipped missing binaries and unavailable/cap/auth-absent attempts; routes removed by mode,
+profile or author-family filtering do not count. The body and provider diagnostics stay
+private review evidence; don't publish them or quote them in public text. A cold-read
+is the separate no-tools flow that checks how a fresh reader understands a document.
+Use `--profile cold-read`: it applies the eligibility intersection above (all current
+cold-read routes use Pi), replaces the system prompt, passes `--no-tools` to Pi, and
+runs outside the checkout with repository skills, extensions, MCP and discovered
+context disabled. The helper supplies the fresh-reader feedback questions; the prompt
+file must contain the audience description and document text. Exclude private notes that state the
+author's intended meaning, expected reader response or desired evaluation outcome;
+those notes are the sealed intent.
+Relative `--repo-root`, `--prompt-file` and `--body-file` paths are resolved from the
+invoking shell before the adapter process changes directories. Other CLIs are not
+substituted into that narrower contract. Both `resolve` and `run` accept the profile,
+so this previews the same eligible set without contacting a provider:
+
+```sh
+libexec/review-model resolve --repo-root . --author-family human \
+  --profile cold-read
+```
+
 ### Machine-local MAI-Code-2 entries
 
-Until Pi's native catalog includes them, hosts need machine-local `mai-code-2` and `mai-code-2-flash` entries under `providers.github-copilot.models` in `~/.pi/agent/models.json`. These owner-managed entries are not installed by `make ai` or versioned here; use verified model definitions, not edits to the generated `models-store.json` catalog. The `review` child uses `github-copilot/mai-code-2`, not Flash. Check `pi --list-models mai-code-2` and a throwaway subagent's actual resolved model before using the role. Start a fresh Pi session after adding entries if the running session's registry does not see them; an unavailable model is a blocker, not permission to fall back to Opus or the author's family.
+Until Pi's native catalog includes them, hosts need machine-local `mai-code-2` and `mai-code-2-flash` entries under `providers.github-copilot.models` in `~/.pi/agent/models.json`. These owner-managed entries are not installed by `make ai` or versioned here; use verified model definitions, not edits to the generated `models-store.json` catalog. The `review` child uses `github-copilot/mai-code-2`, not Flash. Check `pi --list-models mai-code-2` and a throwaway subagent's actual resolved model before using the role. Start a fresh Pi session after adding entries if the running session's registry does not see them; an unavailable named-child model blocks that workflow rather than silently substituting a different family. The `review-model` helper follows the separate ordered fallback table above, including its route/model completion record.
 
 ### Astra override retirement
 
