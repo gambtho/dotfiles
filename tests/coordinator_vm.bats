@@ -277,12 +277,13 @@ esac'
 # that they ran.
 make_provision_checkout() {
   local checkout="$HOME/.dotfiles"
-  mkdir -p "$checkout/tools/coordinator-vm" "$checkout/libexec/lib" "$checkout/bin" "$checkout/core/git" "$checkout/config"
+  mkdir -p "$checkout/tools/coordinator-vm" "$checkout/libexec/lib" "$checkout/bin" "$checkout/core/git" "$checkout/config" "$checkout/ai/claude"
   cp "$SRC/provision.sh" "$SRC/coordinator-herdr.service" "$checkout/tools/coordinator-vm/"
   cp "$REPO_ROOT/libexec/lib/artifacts.sh" "$checkout/libexec/lib/"
   cp "$REPO_ROOT/config/versions.env" "$checkout/config/"
   printf '#!/usr/bin/env bash\nprintf "bootstrap %%s global=%%s\\n" "$*" "${GIT_CONFIG_GLOBAL:-}" >>"$CALLS"\n' >"$checkout/libexec/bootstrap"
   printf '#!/usr/bin/env bash\nprintf "dot-install\\n" >>"$CALLS"\n' >"$checkout/bin/dot-install"
+  printf '#!/usr/bin/env bash\nprintf "claude-skills\\n" >>"$CALLS"\n' >"$checkout/ai/claude/install.sh"
   stub_command systemctl 'printf "systemctl %s\n" "$*" >>"$CALLS"'
   stub_command sleep ':'
 }
@@ -301,7 +302,7 @@ make_provision_checkout() {
   run bash "$checkout/tools/coordinator-vm/provision.sh" "$TEST_ROOT/identity"
   [ "$status" -eq 1 ]
   [[ "$output" == *"Herdr was not installed"* ]]
-  [ "$(tail -n 1 "$CALLS")" = dot-install ]
+  [ "$(tail -n 1 "$CALLS")" = claude-skills ]
 
   : >"$CALLS"
   printf '#!/bin/sh\n[ "${HERDR_DOWN:-0}" != 1 ]\n' >"$HOME/.local/bin/herdr"
@@ -310,6 +311,7 @@ make_provision_checkout() {
   [ "$status" -eq 0 ]
   [ "$(cat "$CALLS")" = "bootstrap --non-interactive --profile server global=$TEST_ROOT/identity
 dot-install
+claude-skills
 systemctl --user daemon-reload
 systemctl --user enable --now coordinator-herdr.service" ]
   cmp "$SRC/coordinator-herdr.service" "$XDG_CONFIG_HOME/systemd/user/coordinator-herdr.service"
@@ -364,6 +366,9 @@ esac'
   run bash "$checkout/tools/coordinator-vm/provision.sh" "$TEST_ROOT/identity"
   [ "$status" -eq 0 ]
   grep -Fxq 'curl https://claude.ai/install.sh' "$CALLS"
+  claude_line=$(grep -n -F 'curl https://claude.ai/install.sh' "$CALLS" | cut -d: -f1)
+  skills_line=$(grep -n -F 'claude-skills' "$CALLS" | cut -d: -f1)
+  [ "$skills_line" -gt "$claude_line" ]
   # shellcheck source=config/versions.env
   source "$REPO_ROOT/config/versions.env"
   grep -Fxq "curl $UV_RELEASE_BASE/uv-$target.tar.gz" "$CALLS"

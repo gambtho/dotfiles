@@ -52,6 +52,18 @@ PI
   SCRIPT="$FIXTURE/tools/lane-worker/worker-health.py"
 }
 
+teardown() {
+  if [[ -n "${first_pid:-}" ]]; then
+    : >"$TEST_ROOT/release-repair"
+    kill "$first_pid" 2>/dev/null || true
+    wait "$first_pid" 2>/dev/null || true
+  fi
+  if [ -s "$TEST_ROOT/repair-pid" ]; then
+    repair_pid=$(cat "$TEST_ROOT/repair-pid")
+    kill "$repair_pid" 2>/dev/null || true
+  fi
+}
+
 json_status() {
   /usr/bin/python3 -c 'import json,sys; json.load(sys.stdin);' \
     <"$WORKER_HEALTH_STATE_DIR/worker-health.json"
@@ -104,6 +116,108 @@ SH
   [ -e "$TEST_ROOT/repair-called" ]
   [[ "$output" == *"repaired pi-repair"* ]]
   [[ "$output" == *"ok pi-resources"* ]]
+}
+
+@test "overlapping worker health runs leave one repair in progress" {
+  rm "$AGENT/extensions/worktree-guard.ts"
+  mkdir -p "$FIXTURE/ai/pi"
+  cat >"$FIXTURE/ai/pi/install.sh" <<SH
+#!/usr/bin/env bash
+printf 'started\\n' >>"$TEST_ROOT/repair-calls"
+for _ in \$(seq 1 100); do
+  [ -e "$TEST_ROOT/release-repair" ] && break
+  sleep 0.05
+done
+[ -e "$TEST_ROOT/release-repair" ] || exit 124
+ln -sf "$FIXTURE/ai/pi/extensions/worktree-guard.ts" "$AGENT/extensions/worktree-guard.ts"
+SH
+  chmod +x "$FIXTURE/ai/pi/install.sh"
+
+  env PATH="$STUB_BIN:/usr/bin:/bin" /usr/bin/python3 "$SCRIPT" >"$TEST_ROOT/first-health.out" 2>&1 &
+  first_pid=$!
+  for _ in $(seq 1 50); do
+    [ -e "$TEST_ROOT/repair-calls" ] && break
+    sleep 0.02
+  done
+  [ -e "$TEST_ROOT/repair-calls" ]
+
+  run env PATH="$STUB_BIN:/usr/bin:/bin" /usr/bin/python3 "$SCRIPT"
+  : >"$TEST_ROOT/release-repair"
+  wait "$first_pid"
+  first_pid=
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"repair in progress"* ]]
+  [ "$(wc -l <"$TEST_ROOT/repair-calls")" -eq 1 ]
+}
+
+@test "an interrupted worker health caller leaves the repair lock held" {
+  rm "$AGENT/extensions/worktree-guard.ts"
+  mkdir -p "$FIXTURE/ai/pi"
+  cat >"$FIXTURE/ai/pi/install.sh" <<SH
+#!/usr/bin/env bash
+printf '%s\\n' "\$BASHPID" >"$TEST_ROOT/repair-pid"
+printf 'started\\n' >>"$TEST_ROOT/repair-calls"
+for _ in \$(seq 1 100); do
+  [ -e "$TEST_ROOT/release-repair" ] && break
+  sleep 0.05
+done
+[ -e "$TEST_ROOT/release-repair" ] || exit 124
+ln -sf "$FIXTURE/ai/pi/extensions/worktree-guard.ts" "$AGENT/extensions/worktree-guard.ts"
+SH
+  chmod +x "$FIXTURE/ai/pi/install.sh"
+
+  env PATH="$STUB_BIN:/usr/bin:/bin" /usr/bin/python3 "$SCRIPT" >"$TEST_ROOT/first-health.out" 2>&1 &
+  first_pid=$!
+  for _ in $(seq 1 50); do
+    [ -e "$TEST_ROOT/repair-calls" ] && break
+    sleep 0.02
+  done
+  [ -e "$TEST_ROOT/repair-calls" ]
+
+  kill -KILL "$first_pid"
+  wait "$first_pid" 2>/dev/null || true
+  first_pid=
+  run env PATH="$STUB_BIN:/usr/bin:/bin" /usr/bin/python3 "$SCRIPT"
+  : >"$TEST_ROOT/release-repair"
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"repair in progress"* ]]
+  [ "$(wc -l <"$TEST_ROOT/repair-calls")" -eq 1 ]
+}
+
+@test "a detached repair still obeys the timeout after the caller exits" {
+  rm "$AGENT/extensions/worktree-guard.ts"
+  mkdir -p "$FIXTURE/ai/pi"
+  cat >"$FIXTURE/ai/pi/install.sh" <<SH
+#!/usr/bin/env bash
+printf '%s\\n' "\$BASHPID" >"$TEST_ROOT/repair-pid"
+printf 'started\\n' >>"$TEST_ROOT/repair-calls"
+sleep 5
+: >"$TEST_ROOT/late-repair"
+SH
+  chmod +x "$FIXTURE/ai/pi/install.sh"
+
+  env WORKER_HEALTH_REPAIR_TIMEOUT=0.5 PATH="$STUB_BIN:/usr/bin:/bin" \
+    /usr/bin/python3 "$SCRIPT" >"$TEST_ROOT/first-health.out" 2>&1 &
+  first_pid=$!
+  for _ in $(seq 1 50); do
+    [ -e "$TEST_ROOT/repair-calls" ] && break
+    sleep 0.02
+  done
+  [ -e "$TEST_ROOT/repair-calls" ]
+  repair_pid=$(cat "$TEST_ROOT/repair-pid")
+
+  kill -KILL "$first_pid"
+  wait "$first_pid" 2>/dev/null || true
+  first_pid=
+  for _ in $(seq 1 40); do
+    kill -0 "$repair_pid" 2>/dev/null || break
+    sleep 0.02
+  done
+
+  ! kill -0 "$repair_pid" 2>/dev/null
+  [ ! -e "$TEST_ROOT/late-repair" ]
 }
 
 @test "missing Pi resources are deferred while Pi is running" {

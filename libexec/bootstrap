@@ -73,6 +73,8 @@ setup_gitconfig() {
     log_info "Setting up gitconfig"
     local git_authorname
     local git_authoremail
+    local quoted_authorname quoted_authoremail
+    local esc_authorname esc_authoremail
     if [[ "$NON_INTERACTIVE" == true ]]; then
       git_authorname="$BOOTSTRAP_GIT_NAME"
       git_authoremail="$BOOTSTRAP_GIT_EMAIL"
@@ -83,8 +85,13 @@ setup_gitconfig() {
       read -r -e git_authoremail
     fi
 
-    sed -e "s|AUTHORNAME|$git_authorname|g" \
-      -e "s|AUTHOREMAIL|$git_authoremail|g" \
+    quoted_authorname=$(printf '%s' "$git_authorname" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
+    quoted_authoremail=$(printf '%s' "$git_authoremail" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
+    esc_authorname=$(printf '"%s"' "$quoted_authorname" | sed -e 's/[\\&|]/\\&/g')
+    esc_authoremail=$(printf '"%s"' "$quoted_authoremail" | sed -e 's/[\\&|]/\\&/g')
+
+    sed -e "s|AUTHORNAME|$esc_authorname|g" \
+      -e "s|AUTHOREMAIL|$esc_authoremail|g" \
       "$DOTFILES_ROOT/core/git/gitconfig.local.symlink.example" >"$DOTFILES_ROOT/core/git/gitconfig.local.symlink"
 
     if [[ "${OS:-}" == WSL ]]; then
