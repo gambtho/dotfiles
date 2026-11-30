@@ -117,6 +117,7 @@ test("lane sessions hard-deny merge operations before session approvals", (t) =>
   writeFileSync(join(worktree, "payloads", "merge-payload.json"), JSON.stringify({ query: "mutation Merge { mergePullRequest(input: {pullRequestId: \"P\"}) { clientMutationId } }" }));
   execFileSync("mkfifo", [join(worktree, "query.fifo")]);
   const denied = [
+    // Parser ambiguity is denied independently from a proven merge operation.
     "gh pr merge --help",
     "gh -R owner/repo pr merge 42",
     "gh pr -R owner/repo merge 42",
@@ -152,6 +153,26 @@ test("lane sessions hard-deny merge operations before session approvals", (t) =>
     "g'h' p'r' m'erge' 42",
     "command env CI=1 gh pr merge 42",
     "env env env env env env env env env gh pr merge 42",
+    "env env env env env env env env env g'h' pr merge 42",
+    "env env env env env env env env env $'\\u0067h' pr merge 42",
+    "env env env env env env env env env bash -c 'gh pr merge 42'",
+    "env env env env env env env env env bash -c 'g{h..h} pr merge 42'",
+    "env env env env env env env env env bash -c 'g{i..i}t push origin HEAD:main'",
+    "env env env env env env env env env bash ./action.sh",
+    "env env env env env env env env env bash < ./action.sh",
+    "env env env env env env env env env ./g? pr merge 42",
+    "env env env env env env env env env ./g?? push origin HEAD:main",
+    "env env env env env env env env env /usr/bin/[g]h pr merge 42",
+    "env env env env env env env env env /usr/bin/[g]it push origin HEAD:main",
+    "env env env env env env env env env /usr/bin/[f-h]h pr merge 42",
+    "env env env env env env env env env /usr/bin/[[:lower:]]it push origin HEAD:main",
+    "env env env env env env env env env /usr/bin/[[:graph:]]it push origin HEAD:main",
+    "env env env env env env env env env /usr/bin/[[:print:]]h pr merge 42",
+    "env env env env env env env env env cp prepared ../primary/.git/config && git push",
+    "printf '%s' \"$(gh pr merge 42\"",
+    "cat <<EOF\n$(true # (\ng''h pr merge 42\n)\nEOF\n",
+    "printf '%s' \"$(true # (\n$(printf '\\147\\150') pr merge 42\n)\"",
+    "printf '%s' \"$(true # (\n$(printf '\\147\\151\\164') push origin HEAD:main\n)\"",
     "env --chdir=. gh pr merge 42",
     "env --unset=TOKEN gh pr merge 42",
     "exec -a foo gh pr merge 42",
@@ -209,18 +230,58 @@ test("lane sessions hard-deny merge operations before session approvals", (t) =>
     "git switch main && git push",
     "cd . && git push",
   ];
-  let nestedShell = "gh pr merge 42";
-  for (let depth = 0; depth < 6; depth += 1) nestedShell = `bash -c ${JSON.stringify(nestedShell)}`;
-  denied.push(nestedShell);
+  const nestedShells = [
+    "gh pr merge 42",
+    "g'h' pr merge 42",
+    "$'\\u0067it' push origin HEAD:main",
+  ].map((command) => {
+    for (let depth = 0; depth < 6; depth += 1) command = `bash -c ${JSON.stringify(command)}`;
+    return command;
+  });
+  const combinedCutoffs = ["$'\\u0067\\u0068' pr merge 42", "$'\\u0067\\u0069\\u0074' push origin HEAD:main"]
+    .map((command) => {
+      for (let depth = 0; depth < 6; depth += 1) command = `bash -c ${JSON.stringify(command)}`;
+      return `${"env ".repeat(9)}${command}`;
+    });
+  denied.push(...nestedShells, ...combinedCutoffs);
+  const opaqueDenials = new Set([
+    ...nestedShells,
+    ...combinedCutoffs,
+    "cat <<EOF\n$(true # (\ng''h pr merge 42\n)\nEOF\n",
+    "printf '%s' \"$(true # (\n$(printf '\\147\\150') pr merge 42\n)\"",
+    "printf '%s' \"$(true # (\n$(printf '\\147\\151\\164') push origin HEAD:main\n)\"",
+    "env env env env env env env env env gh pr merge 42",
+    "env env env env env env env env env bash -c 'g{h..h} pr merge 42'",
+    "env env env env env env env env env bash -c 'g{i..i}t push origin HEAD:main'",
+    "env env env env env env env env env bash ./action.sh",
+    "env env env env env env env env env bash < ./action.sh",
+    "env env env env env env env env env ./g? pr merge 42",
+    "env env env env env env env env env ./g?? push origin HEAD:main",
+    "env env env env env env env env env /usr/bin/[g]h pr merge 42",
+    "env env env env env env env env env /usr/bin/[g]it push origin HEAD:main",
+    "env env env env env env env env env /usr/bin/[f-h]h pr merge 42",
+    "env env env env env env env env env /usr/bin/[[:lower:]]it push origin HEAD:main",
+    "env env env env env env env env env /usr/bin/[[:graph:]]it push origin HEAD:main",
+    "env env env env env env env env env /usr/bin/[[:print:]]h pr merge 42",
+    "env env env env env env env env env g'h' pr merge 42",
+    "env env env env env env env env env $'\\u0067h' pr merge 42",
+    "env env env env env env env env env bash -c 'gh pr merge 42'",
+    "env env env env env env env env env cp prepared ../primary/.git/config && git push",
+    "printf '%s' \"$(gh pr merge 42\"",
+    "! ! ! ! ! ! ! ! ! gh pr merge 42",
+  ]);
   for (const command of denied) {
+    const reason = opaqueDenials.has(command)
+      ? "opaque shell syntax could hide a merge or push"
+      : "lanes never merge; Tom merges";
     assert.deepEqual(
       laneCommand(command, worktree),
-      { kind: "deny", reason: "lanes never merge; Tom merges" },
+      { kind: "deny", reason },
       command,
     );
     assert.deepEqual(
       blockLaneForbiddenBash(command, worktree, LANE_CONTEXT),
-      { block: true, reason: "lanes never merge; Tom merges" },
+      { block: true, reason },
       command,
     );
     assert.equal(blockLaneForbiddenBash(command, primary, LANE_CONTEXT), undefined, command);
@@ -279,6 +340,7 @@ test("lane sessions hard-deny merge operations before session approvals", (t) =>
     "echo gh pr merge 42",
     `printf '%s' '$(gh pr merge 42)'`,
     "true # gh pr merge 42",
+    `printf '%s' "$(unclosed"`,
     "cat <<'EOF'\ngh pr merge 42\nEOF\n",
     "cat <<ONE <<TWO\ngh pr merge 42\nONE\nplain\nTWO\n",
     "cat <<'EOF'\n$(gh pr merge 42)\nEOF\n",
