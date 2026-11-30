@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync, mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 for (const name of Object.keys(process.env)) {
@@ -359,6 +361,252 @@ test("lane sessions hard-deny merge operations before session approvals", (t) =>
     toolName: "bash",
     input: { command: "gh pr merge 42" },
   }, sessionContext), { block: true, reason: "lanes never merge; Tom merges" });
+});
+
+test("lane permission service wiring registers at readiness and returns allow_units", async (t) => {
+  const { worktree } = setupLinkedWorktree(t);
+  const agentDir = mkdtempSync(join(tmpdir(), "pi-agent-permissions-"));
+  const service = join(agentDir, "npm", "node_modules", "@gotgenes", "pi-permission-system", "src", "service.ts");
+  const serviceSource = join(agentDir, "permission-service.mjs");
+  mkdirSync(join(agentDir, "npm", "node_modules", "@gotgenes", "pi-permission-system", "src"), { recursive: true });
+  writeFileSync(serviceSource, `
+export function getPermissionsService(id) {
+  globalThis.__lanePermissionServiceLookups?.push(id);
+  return globalThis.__lanePermissionServices?.get(id);
+}
+`);
+  symlinkSync(serviceSource, service);
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+  const previousServices = globalThis.__lanePermissionServices;
+  const previousLookups = globalThis.__lanePermissionServiceLookups;
+  const services = new Map();
+  const lookups = [];
+  let registered;
+  let registrationCount = 0;
+  services.set("session-42", {
+    registerAuthorizer(name, authorize) {
+      registrationCount += 1;
+      registered = { name, authorize };
+      return () => {};
+    },
+  });
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  globalThis.__lanePermissionServices = services;
+  globalThis.__lanePermissionServiceLookups = lookups;
+  t.after(() => {
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+    if (previousServices === undefined) delete globalThis.__lanePermissionServices;
+    else globalThis.__lanePermissionServices = previousServices;
+    if (previousLookups === undefined) delete globalThis.__lanePermissionServiceLookups;
+    else globalThis.__lanePermissionServiceLookups = previousLookups;
+    rmSync(agentDir, { recursive: true, force: true });
+  });
+
+  const toolHooks = new Map();
+  const eventHooks = new Map();
+  installLanePermissions({
+    on(name, handler) { toolHooks.set(name, handler); },
+    events: { on(name, handler) { eventHooks.set(name, handler); } },
+  });
+  const sessionContext = {
+    cwd: worktree,
+    sessionManager: {
+      getSessionId: () => LANE_CONTEXT.sessionId,
+      getSessionName: () => SESSION_NAME,
+    },
+  };
+  const savedLaneEnvironment = Object.fromEntries(
+    Object.keys(LANE_ENV).map((name) => [name, process.env[name]]),
+  );
+  Object.assign(process.env, LANE_ENV);
+  try {
+    toolHooks.get("session_start")({}, sessionContext);
+    assert.equal(registered, undefined);
+    eventHooks.get("permissions:ready")({});
+    eventHooks.get("permissions:ready")({ sessionId: "unknown-session" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(lookups, []);
+    assert.equal(registered, undefined);
+    eventHooks.get("permissions:ready")({ sessionId: LANE_CONTEXT.sessionId });
+    for (let attempts = 0; attempts < 100 && registered === undefined; attempts += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(registrationCount, 1);
+    assert.equal(registered?.name, "lane-owned-operations");
+    eventHooks.get("permissions:ready")({ sessionId: LANE_CONTEXT.sessionId });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(registrationCount, 1);
+    assert.deepEqual(lookups, [LANE_CONTEXT.sessionId]);
+    const reviewEvents = [];
+    assert.deepEqual(await registered.authorize({
+      requestId: "request-42",
+      accessIntent: { askingUnits: [{ command: `git push origin lane/${SESSION_NAME}` }] },
+      payload: {
+        request: { value: `git push origin lane/${SESSION_NAME}` },
+        evidence: [{
+          label: "full command",
+          text: `git status --short && git push origin lane/${SESSION_NAME}`,
+        }],
+      },
+    }, undefined, {
+      review(event, details) { reviewEvents.push([event, details]); },
+    }), {
+      kind: "allow_units",
+      units: [`git push origin lane/${SESSION_NAME}`],
+    });
+    assert.deepEqual(reviewEvents, [[
+      "lane_permission.authorized",
+      { requestId: "request-42" },
+    ]]);
+    assert.deepEqual(await registered.authorize({
+      requestId: "request-denied",
+      accessIntent: { askingUnits: [{ command: "git status --short" }] },
+      payload: {
+        request: { value: "git status --short" },
+        evidence: [{
+          label: "unrelated command",
+          text: "git status --short",
+        }, {
+          label: "full command",
+          text: "git status --short && gh pr merge 42",
+        }],
+      },
+    }, undefined, {
+      review(event, details) { reviewEvents.push([event, details]); },
+    }), { kind: "deny", reason: "lanes never merge; Tom merges" });
+    assert.deepEqual(await registered.authorize({
+      requestId: "forwarded-request",
+      forwarding: {},
+      accessIntent: { askingUnits: [{ command: `git push origin lane/${SESSION_NAME}` }] },
+      payload: {
+        request: { value: `git push origin lane/${SESSION_NAME}` },
+        evidence: [],
+      },
+    }, undefined, {
+      review(event, details) { reviewEvents.push([event, details]); },
+    }), { kind: "defer" });
+    const fieldRequests = [
+      ["command-request", { command: `git push origin lane/${SESSION_NAME}`, value: "gh pr merge 42" }, "gh pr merge 42"],
+      ["value-request", { value: `git push origin lane/${SESSION_NAME}` }, "gh pr merge 42"],
+      ["payload-request", {}, `git push origin lane/${SESSION_NAME}`],
+    ];
+    for (const [requestId, request, payloadValue] of fieldRequests) {
+      assert.deepEqual(await registered.authorize({
+        requestId,
+        ...request,
+        payload: {
+          request: { value: payloadValue },
+          evidence: [],
+        },
+      }, undefined, {
+        review(event, details) {
+          if (requestId === "command-request") reviewEvents.push([event, details]);
+        },
+      }), { kind: "allow" });
+    }
+    assert.deepEqual(await registered.authorize({
+      requestId: "different-full-command",
+      command: `git push origin lane/${SESSION_NAME}`,
+      payload: {
+        request: { value: `git push origin lane/${SESSION_NAME}` },
+        evidence: [{
+          label: "full command",
+          text: `git status --short && git push origin lane/${SESSION_NAME}`,
+        }],
+      },
+    }, undefined, { review() {} }), { kind: "defer" });
+    assert.deepEqual(reviewEvents, [
+      ["lane_permission.authorized", { requestId: "request-42" }],
+      ["lane_permission.authorized", { requestId: "command-request" }],
+    ]);
+    assert.deepEqual(lookups, [LANE_CONTEXT.sessionId]);
+  } finally {
+    for (const [name, value] of Object.entries(savedLaneEnvironment)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
+test("lane extension loads the selected installed permission service locator", {
+  skip: !process.env.PI_TEST_HOST_ROOT || !process.env.PI_TEST_PERMISSION_ROOT
+    ? "selected installed Pi and permission packages required"
+    : false,
+}, async (t) => {
+  const { worktree } = setupLinkedWorktree(t);
+  const agentDir = mkdtempSync(join(tmpdir(), "pi-agent-installed-permissions-"));
+  const permissionPackage = join(agentDir, "npm", "node_modules", "@gotgenes", "pi-permission-system");
+  mkdirSync(join(agentDir, "npm", "node_modules", "@gotgenes"), { recursive: true });
+  symlinkSync(process.env.PI_TEST_PERMISSION_ROOT, permissionPackage);
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+  let installedService;
+  t.after(() => {
+    installedService?.unpublishPermissionsService(LANE_CONTEXT.sessionId);
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+    rmSync(agentDir, { recursive: true, force: true });
+  });
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  const requireFromHost = createRequire(join(process.env.PI_TEST_HOST_ROOT, "package.json"));
+  const { createJiti } = requireFromHost("jiti");
+  const jiti = createJiti(import.meta.url, { fsCache: false, moduleCache: false });
+  installedService = await jiti.import(join(permissionPackage, "src", "service.ts"));
+  const installedExtension = await jiti.import(fileURLToPath(
+    new URL("../ai/pi/extensions/lane-permissions.ts", import.meta.url),
+  ));
+  let registered;
+  installedService.publishPermissionsService(LANE_CONTEXT.sessionId, {
+    registerAuthorizer(name, authorize) {
+      registered = { name, authorize };
+      return () => {};
+    },
+  });
+
+  const toolHooks = new Map();
+  const eventHooks = new Map();
+  installedExtension.default({
+    on(name, handler) { toolHooks.set(name, handler); },
+    events: { on(name, handler) { eventHooks.set(name, handler); } },
+  });
+  const sessionContext = {
+    cwd: worktree,
+    sessionManager: {
+      getSessionId: () => LANE_CONTEXT.sessionId,
+      getSessionName: () => SESSION_NAME,
+    },
+  };
+  const savedLaneEnvironment = Object.fromEntries(
+    Object.keys(LANE_ENV).map((name) => [name, process.env[name]]),
+  );
+  Object.assign(process.env, LANE_ENV);
+  try {
+    toolHooks.get("session_start")({}, sessionContext);
+    eventHooks.get("permissions:ready")({ sessionId: LANE_CONTEXT.sessionId });
+    for (let attempts = 0; attempts < 100 && registered === undefined; attempts += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(registered?.name, "lane-owned-operations");
+    assert.deepEqual(await registered.authorize({
+      requestId: "installed-request",
+      accessIntent: { askingUnits: [{ command: `git push origin lane/${SESSION_NAME}` }] },
+      payload: {
+        request: { value: `git push origin lane/${SESSION_NAME}` },
+        evidence: [{
+          label: "full command",
+          text: `git push origin lane/${SESSION_NAME}`,
+        }],
+      },
+    }, undefined, { review() {} }), {
+      kind: "allow_units",
+      units: [`git push origin lane/${SESSION_NAME}`],
+    });
+  } finally {
+    for (const [name, value] of Object.entries(savedLaneEnvironment)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
 });
 
 test("lane authorizer allows only proven conventional pushes to the bound origin", (t) => {
