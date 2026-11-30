@@ -135,12 +135,16 @@ retired_herdr_owned_target() {
   retired_herdr_known_data_target "$target" "$data_root"
 }
 
-retired_herdr_remove_link() {
-  local mode=$1 path=$2 source_root=$3 data_root=$4 target
-  [[ -L "$path" ]] || return 0
-  target=$(retired_herdr_link_target "$path") || return 0
-  retired_herdr_owned_target "$target" "$source_root" "$data_root" || return 0
+retired_herdr_link_is_owned() {
+  local path=$1 source_root=$2 data_root=$3 target
+  [[ -L "$path" ]] || return 1
+  target=$(retired_herdr_link_target "$path") || return 1
+  retired_herdr_owned_target "$target" "$source_root" "$data_root"
+}
 
+retired_herdr_remove_owned_link() {
+  local mode=$1 path=$2
+  [[ -L "$path" ]] || return 0
   if [[ "$mode" == check ]]; then
     printf '[dry-run] Would remove retired Herdr artifact: %s\n' "$path"
   else
@@ -164,7 +168,8 @@ retired_herdr_remove_version_dir() {
 }
 
 cleanup_retired_herdr_artifacts() {
-  local mode=$1 source_root=$2 bin_root=$3 data_root=$4 path
+  local mode=$1 source_root=$2 bin_root=$3 data_root=$4 path candidate
+  local -a owned_links=()
   case "$mode" in
     apply | check) ;;
     *)
@@ -173,10 +178,18 @@ cleanup_retired_herdr_artifacts() {
       ;;
   esac
 
-  retired_herdr_remove_link "$mode" "$bin_root/herdr-lane" "$source_root" "$data_root"
-  retired_herdr_remove_link "$mode" "$bin_root/lane" "$source_root" "$data_root"
-  retired_herdr_remove_link "$mode" "$data_root/herdr-lanes" "$source_root" "$data_root"
-  retired_herdr_remove_link "$mode" "$data_root/herdr-dashboard" "$source_root" "$data_root"
+  # Classify every link before deleting any of them. Otherwise removing one
+  # launcher can make a second alias through it look foreign to the next check.
+  for candidate in "$bin_root/herdr-lane" "$bin_root/lane" \
+    "$data_root/herdr-lanes" "$data_root/herdr-dashboard"; do
+    retired_herdr_link_is_owned "$candidate" "$source_root" "$data_root" &&
+      owned_links+=("$candidate")
+  done
+  if ((${#owned_links[@]} > 0)); then
+    for path in "${owned_links[@]}"; do
+      retired_herdr_remove_owned_link "$mode" "$path"
+    done
+  fi
 
   [[ -d "$data_root" ]] || return 0
   for path in "$data_root"/.herdr-lanes-* "$data_root"/.herdr-dashboard-*; do

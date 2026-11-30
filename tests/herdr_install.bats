@@ -483,6 +483,22 @@ PY
   [[ "$output" != *'Removed retired Herdr'* ]]
 }
 
+@test "normal convergence removes launcher links classified through another retired link" {
+  ln -s "$REPO_ROOT/tools/herdr/lanes/lane.py" "$TEST_ROOT/bin/herdr-lane"
+  ln -s herdr-lane "$TEST_ROOT/bin/lane"
+
+  source_installer bash -c '
+    source "$1/tools/herdr/install.sh"
+    download_verified_artifact() { printf "fake-herdr\n" >"$3"; chmod "$4" "$3"; }
+    main
+  ' _ "$REPO_ROOT"
+
+  [ "$status" -eq 0 ]
+  [ ! -L "$TEST_ROOT/bin/herdr-lane" ]
+  [ ! -L "$TEST_ROOT/bin/lane" ]
+  [ "$(printf '%s\n' "$output" | grep -c '^Removed retired Herdr')" -eq 2 ]
+}
+
 @test "normal convergence preserves launchers through foreign runtime aliases" {
   mkdir -p "$TEST_ROOT/foreign-herdr-runtime" "$XDG_DATA_HOME/dotfiles"
   printf 'foreign command\n' >"$TEST_ROOT/foreign-herdr-runtime/lane.py"
