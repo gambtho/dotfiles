@@ -6,7 +6,13 @@ import installRexAgentState, {
   rexProgramStatusReport,
 } from "../ai/pi/extensions/rex-agent-state.ts";
 
-for (const name of ["HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_PANE_ID"]) {
+for (const name of [
+  "HERDR_ENV",
+  "HERDR_SOCKET_PATH",
+  "HERDR_PANE_ID",
+  "REX_BLOCK",
+  "REX_SERVER",
+]) {
   delete process.env[name];
 }
 const { default: installPiAgentState } = await import("../ai/pi/extensions/herdr-agent-state.ts");
