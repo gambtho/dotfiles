@@ -124,7 +124,11 @@ test("lane sessions hard-deny merge operations before session approvals", (t) =>
     "true;# <<EOF\ngh pr merge 42",
     "cat <<END-marker\ndata\nEND-marker\ngh pr merge 42",
     "cat <<EOF\n$(gh pr merge 42)\nEOF\n",
+    "cat <<EOF\n'$(gh pr merge 42)'\nEOF\n",
+    "cat <<EOF\n# $(gh pr merge 42)\nEOF\n",
     "cat <<EOF\n`gh pr merge 42`\nEOF\n",
+    `printf '%s' "$( (echo ok); gh pr merge 42 )"`,
+    `printf '%s' "$(case x in x) gh pr merge 42;; esac)"`,
     "cat <<\\EOF\ndata\nEOF\ngh pr merge 42",
     "cat <<E'OF'\ndata\nEOF\ngh pr merge 42",
     "cat <<ONE <<TWO\ngh pr merge 42\nONE\nplain\nTWO\ngh pr merge 42",
@@ -546,7 +550,10 @@ test("lane authorizer does not trust inherited Git repository variables", (t) =>
   process.env.GIT_WORK_TREE = root;
   try {
     assert.deepEqual(laneCommand("rm outside.txt", root), { kind: "defer" });
-    assert.deepEqual(laneCommand(`git push origin ${branch}`, worktree), { kind: "defer" });
+    assert.deepEqual(laneCommand(`git push origin ${branch}`, worktree), {
+      kind: "deny",
+      reason: "lanes never merge; Tom merges",
+    });
   } finally {
     if (previousDir === undefined) delete process.env.GIT_DIR;
     else process.env.GIT_DIR = previousDir;

@@ -655,8 +655,23 @@ function withoutHeredocBodies(command: string): string {
         if ((stripTabs ? candidate.replace(/^\t+/, "") : candidate) === delimiter) break;
         body.push(bodyLine);
       }
-      if (expands && body.some((bodyLine) => bodyLine.includes("$(") || bodyLine.includes("`"))) {
-        output.push(...body);
+      if (expands) {
+        const source = body.join("");
+        for (let bodyIndex = 0; bodyIndex < source.length; bodyIndex += 1) {
+          if (source[bodyIndex] === "$" && source[bodyIndex + 1] === "(") {
+            const end = commandSubstitutionEnd(source, bodyIndex + 2);
+            if (end !== undefined) {
+              output.push(`${source.slice(bodyIndex + 2, end)}\n`);
+              bodyIndex = end;
+            }
+          } else if (source[bodyIndex] === "`") {
+            const end = backtickEnd(source, bodyIndex + 1);
+            if (end !== undefined) {
+              output.push(`${source.slice(bodyIndex + 1, end)}\n`);
+              bodyIndex = end;
+            }
+          }
+        }
       }
     }
   }
@@ -693,7 +708,15 @@ function commandSubstitutionEnd(command: string, start: number): number | undefi
       index += 1;
       continue;
     }
+    if (char === "(") {
+      depth += 1;
+      continue;
+    }
     if (char === ")") {
+      const prefix = command.slice(start, index);
+      const openCases = prefix.match(/\bcase\b/g)?.length ?? 0;
+      const closedCases = prefix.match(/\besac\b/g)?.length ?? 0;
+      if (openCases > closedCases) continue;
       depth -= 1;
       if (depth === 0) return index;
     }
@@ -1377,11 +1400,13 @@ function laneForbiddenMutationReason(
   )) return undefined;
   if (!isLaneDenialSession(cwd, context)) return undefined;
   const repo = linkedRepoInfo(cwd, true);
+  const inheritedUnsafeGitEnvironment =
+    inheritedGitEnvironment(context.env ?? process.env) || inheritedGitEnvironment(process.env);
   for (let index = 0; index < executions.length; index += 1) {
     const execution = executions[index]!;
     const priorMayChangeState = executions.slice(0, index).some(({ tokens }) => mayChangePushState(tokens));
     if (
-      (execution.unsafeGitEnvironment &&
+      ((inheritedUnsafeGitEnvironment || execution.unsafeGitEnvironment) &&
         gitPushInvocation(execution.tokens, execution.cwd, repo) !== undefined) ||
       forbiddenGhMutation(execution.tokens) ||
       pushesAwayFromLaneBranch(execution.tokens, execution.cwd, context, repo, priorMayChangeState)
