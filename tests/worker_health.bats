@@ -11,7 +11,7 @@ setup() {
     "$AGENT/extensions" "$AGENT/agents" \
     "$AGENT/extensions/pi-permission-system" "$XDG_STATE_HOME"
   cp "$REPO_ROOT/tools/lane-worker/worker-health.py" "$FIXTURE/tools/lane-worker/"
-  for name in herdr-agent-state.ts herdr-prompt-state.ts lane-native-editor.ts lane-permissions.ts worktree-guard.ts; do
+  for name in herdr-agent-state.ts herdr-prompt-state.ts rex-agent-state.ts lane-native-editor.ts lane-permissions.ts worktree-guard.ts; do
     : >"$FIXTURE/ai/pi/extensions/$name"
     ln -s "$FIXTURE/ai/pi/extensions/$name" "$AGENT/extensions/$name"
   done
@@ -80,6 +80,24 @@ json_status() {
   json_status
   ! grep -Fq 'secret-value' "$WORKER_HEALTH_STATE_DIR/worker-health.json"
   ! grep -Fq 'secret-value' <<<"$output"
+}
+
+@test "missing Rex extension participates in worker resource repair" {
+  rm "$AGENT/extensions/rex-agent-state.ts"
+  mkdir -p "$FIXTURE/ai/pi"
+  cat >"$FIXTURE/ai/pi/install.sh" <<SH
+#!/usr/bin/env bash
+: >"$TEST_ROOT/repaired-rex"
+ln -s "$FIXTURE/ai/pi/extensions/rex-agent-state.ts" "$AGENT/extensions/rex-agent-state.ts"
+exit 0
+SH
+  chmod +x "$FIXTURE/ai/pi/install.sh"
+
+  run env PATH="$STUB_BIN:/usr/bin:/bin" /usr/bin/python3 "$SCRIPT"
+
+  [ "$status" -eq 0 ]
+  [ -e "$TEST_ROOT/repaired-rex" ]
+  [[ "$output" == *"repaired pi-repair"* ]]
 }
 
 @test "Pi version mismatch is reported but is not self-repaired" {

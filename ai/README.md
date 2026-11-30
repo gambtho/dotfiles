@@ -147,7 +147,8 @@ Generic runtime behavior comes from floating npm and Git declarations, reconcile
 | Structured development methods | `obra/superpowers` | Full package, including the session bootstrap and all 15 skills in the tested candidate |
 | Security and performance checklists | filtered `addyosmani/agent-skills` | Only `security-and-hardening` and `performance-optimization`; its `using-agent-skills` router and commands are not loaded because they conflict with Superpowers routing |
 | Long-running iterations | `pi-ralph-wiggum` | Used by the custom `overnight-improve` workflow |
-| Model/context/cost UI | `pi-powerline-footer`, `usage-extension`, `session-recap` | Display and away recaps; Herdr's state/prompt bridges own lifecycle status rather than tab-title heuristics |
+| Model/context/cost UI | `pi-powerline-footer`, `usage-extension`, `session-recap` | Display and away recaps; the state/prompt bridges own lifecycle status rather than tab-title heuristics |
+| Rex activity state | `ai/pi/extensions/rex-agent-state.ts` | Emits working, blocked/question, blocked/permission, and done through OSC 7501 only in a Rex TTY; Herdr and redirected/headless sessions keep their existing behavior |
 | Lane Pi frame and bash environment | `ai/pi/extensions/lane-native-editor.ts` | Restores the native lane editor and removes Pi agent/session-directory variables from lane bash children without changing ordinary sessions |
 | Worktree create/switch/remove UI | `@narumitw/pi-worktree` | Parent-only; uses normal Git worktrees and preserves the active conversation on switch |
 | File selection and quotes | `@narumitw/pi-file-context` | Parent-only; F8 opens the file-context picker without taking native copy shortcuts |
@@ -433,7 +434,9 @@ ai/
     extensions/
       herdr-agent-state.ts
       herdr-prompt-state.ts
+      rex-agent-state.ts
       lane-native-editor.ts
+      lane-permissions.ts
       worktree-guard.ts
     install.sh
     migrate-security-stack.sh
@@ -442,7 +445,7 @@ ai/
     install.sh
 ```
 
-Immutable guidance, keybindings, named agents, and the four authored extensions are individual links. The installer owns these **six mutable runtime files** as regular machine-local files:
+Immutable guidance, keybindings, named agents, and the six authored extensions are individual links. The installer owns these **six mutable runtime files** as regular machine-local files:
 
 | Tracked baseline | Runtime destination | Routine install behavior |
 |---|---|---|
@@ -516,7 +519,7 @@ multi-file transaction; preserve backups and rerun after resolving contention.
 
 Permission publication uses best-effort compare-before-publish: it checks the runtime file identity before backup and again after backup immediately before the atomic rename. Because the permission-system UI writer shares no lock with the installer, an unavoidable race remains between the final check and rename; the extra check narrows but cannot eliminate it.
 
-The migration converts the old whole-extension link to a real directory, preserves unrelated extension entries, and publishes the four authored links. It removes only exact managed Amp settings links and only the `.permissions` key from valid Amp state. The exact legacy Brave `brave-search` directory is moved intact below `disabled-skills`; sibling skills, mismatches, and collisions are preserved.
+The migration converts the old whole-extension link to a real directory, preserves unrelated extension entries, and publishes the six authored links. It removes only exact managed Amp settings links and only the `.permissions` key from valid Amp state. The exact legacy Brave `brave-search` directory is moved intact below `disabled-skills`; sibling skills, mismatches, and collisions are preserved.
 
 For native iPhone access to the actual default Herdr/Pi terminal, use the separate
 opt-in [Heeler setup](../tools/herdr/heeler/README.md):

@@ -11,3 +11,9 @@ setup() {
 
   [ "$status" -eq 0 ]
 }
+
+@test "Rex agent-state transitions pass" {
+  run node --test "$REPO_ROOT/tests/rex_pi_agent_state.test.mjs"
+
+  [ "$status" -eq 0 ]
+}
