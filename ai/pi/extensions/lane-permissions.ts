@@ -1395,6 +1395,7 @@ function ghApiFacts(args: readonly string[]): {
   for (let index = 0; index < values.length; index += 1) {
     const token = values[index]!;
     const compactMethod = token.match(/^-[^-]*X(?:=)?(.+)$/)?.[1] ?? token.match(/\{-X(?:=)?([^,}]+),?\}/)?.[1];
+    if (token.includes("{") && token.includes("-") && /[XfF]/.test(token)) method = "POST";
     if (token === "--method" || token === "-X") {
       method = values[++index];
     } else if (token.startsWith("--method=")) {
@@ -1662,11 +1663,13 @@ function authorizeGhWorkflow(
     const valueOptions = new Set([
       "--add-assignee", "--add-label", "--add-project", "--add-reviewer", "--body", "-b",
       "--body-file", "-F", "--base", "-B", "--milestone", "-m", "--remove-assignee",
-      "--remove-label", "--remove-milestone", "--remove-project", "--remove-reviewer",
+      "--remove-label", "--remove-project", "--remove-reviewer",
       "--repo", "-R", "--title", "-t",
     ]);
+    const flags = new Set(["--remove-milestone"]);
     for (let index = 0; index < args.length; index += 1) {
       const option = args[index]!;
+      if (flags.has(option)) continue;
       const assignment = [...valueOptions].find((candidate) => option.startsWith(`${candidate}=`));
       if (assignment) continue;
       if (!valueOptions.has(option) || !args[index + 1]) return { kind: "defer" };

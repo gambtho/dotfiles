@@ -162,6 +162,7 @@ test("lane sessions hard-deny merge operations before session approvals", (t) =>
     "gh api repos/owner/repo/pulls/42/merge --method PUT",
     "gh api --method=PUT /repos/owner/repo/pulls/42/merge",
     "gh api -iXPUT repos/owner/repo/pulls/42/merge",
+    "gh api repos/owner/repo/pulls/42/merge {-X,PUT}",
     "bash -c 'gh api -iXPUT repos/owner/repo/pulls/42/merge'",
     "bash -c 'gh api repos/owner/repo/pulls/42/merge {-XPUT,}'",
     `gh api graphql -f query='mutation Merge { mergePullRequest(input: {pullRequestId: "P"}) { pullRequest { id } } }'`,
@@ -484,6 +485,7 @@ test("lane authorizer allows routine lane workflows without widening mutation sc
     "gh pr create --repo example/project --head lane/test-42 --base main --title Example --label {a,--repo=other/project}",
     "gh pr edit --repo example/project --title {x,42}",
     "gh pr edit 42 --repo example/project --title Example",
+    "gh pr edit --repo example/project --remove-milestone 42",
     "gh pr edit --repo other/project --title Example",
     "gh pr edit --repo example/project --body-file /tmp/outside",
     "git merge --no-ff origin/main",
@@ -702,7 +704,7 @@ test("lane authorizer allows canonical existing deletion only in registered root
   assert.deepEqual(laneCommand(`rm ${outside}`, primary), { kind: "defer" });
   assert.deepEqual(laneCommand(`rm ${join(scratch, "artifact.txt")}`, worktree), { kind: "defer" });
   const previousHome = process.env.HOME;
-  const testHome = mkdtempSync(join(tmpdir(), "pi-lane-home-"));
+  const testHome = realpathSync(mkdtempSync(join(tmpdir(), "pi-lane-home-")));
   process.env.HOME = testHome;
   t.after(() => {
     if (previousHome === undefined) delete process.env.HOME;
