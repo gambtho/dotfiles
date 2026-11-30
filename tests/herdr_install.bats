@@ -430,6 +430,151 @@ PY
   [ "$status" -eq 0 ]
 }
 
+@test "normal convergence removes retired Herdr launcher and dashboard artifacts" {
+  mkdir -p "$TEST_ROOT/bin" "$XDG_DATA_HOME/dotfiles/.herdr-lanes-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" \
+    "$XDG_DATA_HOME/dotfiles/.herdr-dashboard-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  printf 'old lane runtime\n' >"$XDG_DATA_HOME/dotfiles/.herdr-lanes-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/lane.py"
+  printf 'old dashboard\n' >"$XDG_DATA_HOME/dotfiles/.herdr-dashboard-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/dashboard.py"
+  ln -s "$REPO_ROOT/tools/herdr/lanes/lane.py" "$TEST_ROOT/bin/herdr-lane"
+  ln -s "$XDG_DATA_HOME/dotfiles/herdr-lanes/lane.py" "$TEST_ROOT/bin/lane"
+  ln -s "$XDG_DATA_HOME/dotfiles/.herdr-lanes-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" \
+    "$XDG_DATA_HOME/dotfiles/herdr-lanes"
+  ln -s "$XDG_DATA_HOME/dotfiles/.herdr-dashboard-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" \
+    "$XDG_DATA_HOME/dotfiles/herdr-dashboard"
+
+  source_installer bash -c '
+    source "$1/tools/herdr/install.sh"
+    download_verified_artifact() { printf "fake-herdr\n" >"$3"; chmod "$4" "$3"; }
+    main
+    main
+  ' _ "$REPO_ROOT"
+
+  [ "$status" -eq 0 ]
+  [ ! -L "$TEST_ROOT/bin/herdr-lane" ]
+  [ ! -L "$TEST_ROOT/bin/lane" ]
+  [ ! -e "$XDG_DATA_HOME/dotfiles/herdr-lanes" ]
+  [ ! -e "$XDG_DATA_HOME/dotfiles/herdr-dashboard" ]
+  [ ! -e "$XDG_DATA_HOME/dotfiles/.herdr-lanes-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ]
+  [ ! -e "$XDG_DATA_HOME/dotfiles/.herdr-dashboard-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" ]
+  [ "$(printf '%s\n' "$output" | grep -c '^Removed retired Herdr')" -eq 6 ]
+}
+
+@test "normal convergence preserves user-owned Herdr launcher and dashboard paths" {
+  mkdir -p "$XDG_DATA_HOME/dotfiles/herdr-dashboard" "$TEST_ROOT/foreign"
+  printf 'user command\n' >"$TEST_ROOT/bin/herdr-lane"
+  printf 'keep\n' >"$XDG_DATA_HOME/dotfiles/herdr-dashboard/sentinel"
+  ln -s "$TEST_ROOT/foreign" "$TEST_ROOT/bin/lane"
+  ln -s "$TEST_ROOT/foreign" "$XDG_DATA_HOME/dotfiles/herdr-lanes"
+  mkdir -p "$XDG_DATA_HOME/dotfiles/.herdr-lanes-not-a-digest"
+  printf 'keep\n' >"$XDG_DATA_HOME/dotfiles/.herdr-lanes-not-a-digest/sentinel"
+
+  source_installer bash -c '
+    source "$1/tools/herdr/install.sh"
+    download_verified_artifact() { printf "fake-herdr\n" >"$3"; chmod "$4" "$3"; }
+    main
+  ' _ "$REPO_ROOT"
+
+  [ "$status" -eq 0 ]
+  [ "$(<"$TEST_ROOT/bin/herdr-lane")" = 'user command' ]
+  [ -L "$TEST_ROOT/bin/lane" ]
+  [ -L "$XDG_DATA_HOME/dotfiles/herdr-lanes" ]
+  [ -f "$XDG_DATA_HOME/dotfiles/herdr-dashboard/sentinel" ]
+  [ -f "$XDG_DATA_HOME/dotfiles/.herdr-lanes-not-a-digest/sentinel" ]
+  [[ "$output" != *'Removed retired Herdr'* ]]
+}
+
+@test "normal convergence removes launcher links classified through another retired link" {
+  ln -s "$REPO_ROOT/tools/herdr/lanes/lane.py" "$TEST_ROOT/bin/herdr-lane"
+  ln -s herdr-lane "$TEST_ROOT/bin/lane"
+
+  source_installer bash -c '
+    source "$1/tools/herdr/install.sh"
+    download_verified_artifact() { printf "fake-herdr\n" >"$3"; chmod "$4" "$3"; }
+    main
+  ' _ "$REPO_ROOT"
+
+  [ "$status" -eq 0 ]
+  [ ! -L "$TEST_ROOT/bin/herdr-lane" ]
+  [ ! -L "$TEST_ROOT/bin/lane" ]
+  [ "$(printf '%s\n' "$output" | grep -c '^Removed retired Herdr')" -eq 2 ]
+}
+
+@test "normal convergence preserves launchers through foreign runtime aliases" {
+  mkdir -p "$TEST_ROOT/foreign-herdr-runtime" "$XDG_DATA_HOME/dotfiles"
+  printf 'foreign command\n' >"$TEST_ROOT/foreign-herdr-runtime/lane.py"
+  ln -s "$TEST_ROOT/foreign-herdr-runtime" "$XDG_DATA_HOME/dotfiles/herdr-lanes"
+  ln -s "$XDG_DATA_HOME/dotfiles/herdr-lanes/lane.py" "$TEST_ROOT/bin/herdr-lane"
+  ln -s "$REPO_ROOT/bin/dot-update" "$TEST_ROOT/bin/lane"
+
+  source_installer bash -c '
+    source "$1/tools/herdr/install.sh"
+    download_verified_artifact() { printf "fake-herdr\n" >"$3"; chmod "$4" "$3"; }
+    main
+  ' _ "$REPO_ROOT"
+
+  [ "$status" -eq 0 ]
+  [ -L "$TEST_ROOT/bin/herdr-lane" ]
+  [ -L "$TEST_ROOT/bin/lane" ]
+  [ -L "$XDG_DATA_HOME/dotfiles/herdr-lanes" ]
+  [[ "$output" != *'Removed retired Herdr'* ]]
+}
+
+@test "normal convergence preserves launchers through dangling foreign runtime aliases" {
+  mkdir -p "$XDG_DATA_HOME/dotfiles"
+  ln -s "$TEST_ROOT/missing-foreign-runtime" "$XDG_DATA_HOME/dotfiles/herdr-lanes"
+  ln -s "$XDG_DATA_HOME/dotfiles/herdr-lanes/lane.py" "$TEST_ROOT/bin/lane"
+
+  source_installer bash -c '
+    source "$1/tools/herdr/install.sh"
+    download_verified_artifact() { printf "fake-herdr\n" >"$3"; chmod "$4" "$3"; }
+    main
+  ' _ "$REPO_ROOT"
+
+  [ "$status" -eq 0 ]
+  [ -L "$TEST_ROOT/bin/lane" ]
+  [ -L "$XDG_DATA_HOME/dotfiles/herdr-lanes" ]
+  [[ "$output" != *'Removed retired Herdr'* ]]
+}
+
+@test "normal convergence resolves symlink parents before dot-dot traversal" {
+  mkdir -p "$TEST_ROOT/source" "$TEST_ROOT/scratch/foreign" "$TEST_ROOT/scratch/tools/herdr/lanes"
+  printf 'foreign command\n' >"$TEST_ROOT/scratch/tools/herdr/lanes/lane.py"
+  ln -s "$TEST_ROOT/scratch/foreign" "$TEST_ROOT/source/alias"
+  ln -s "$TEST_ROOT/source/alias/../tools/herdr/lanes/lane.py" "$TEST_ROOT/bin/lane"
+
+  source_installer bash -c '
+    source "$1/tools/herdr/install.sh"
+    DOTFILES_ROOT="$TEST_ROOT/source"
+    download_verified_artifact() { printf "fake-herdr\n" >"$3"; chmod "$4" "$3"; }
+    main
+  ' _ "$REPO_ROOT"
+
+  [ "$status" -eq 0 ]
+  [ -L "$TEST_ROOT/bin/lane" ]
+  [[ "$output" != *'Removed retired Herdr'* ]]
+}
+
+@test "normal convergence removes managed data beneath a symlinked data directory" {
+  local real_data="$TEST_ROOT/real-data/dotfiles"
+  mkdir -p "$real_data/.herdr-lanes-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "$XDG_DATA_HOME"
+  printf 'old lane runtime\n' >"$real_data/.herdr-lanes-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/lane.py"
+  ln -s "$real_data/.herdr-lanes-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" \
+    "$real_data/herdr-lanes"
+  ln -s "$real_data" "$XDG_DATA_HOME/dotfiles"
+
+  source_installer bash -c '
+    source "$1/tools/herdr/install.sh"
+    download_verified_artifact() { printf "fake-herdr\n" >"$3"; chmod "$4" "$3"; }
+    main
+  ' _ "$REPO_ROOT"
+
+  [ "$status" -eq 0 ]
+  [ -L "$XDG_DATA_HOME/dotfiles" ]
+  [ ! -e "$real_data/herdr-lanes" ]
+  [ ! -L "$real_data/herdr-lanes" ]
+  [ ! -e "$real_data/.herdr-lanes-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ]
+}
+
 @test "normal convergence never invokes Herdr plugin commands" {
   source_installer bash -c '
     source "$1/tools/herdr/install.sh"
