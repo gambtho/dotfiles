@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync, mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
@@ -161,6 +161,9 @@ test("lane sessions hard-deny merge operations before session approvals", (t) =>
     "{ gh pr merge 42; }",
     "gh api repos/owner/repo/pulls/42/merge --method PUT",
     "gh api --method=PUT /repos/owner/repo/pulls/42/merge",
+    "gh api -iXPUT repos/owner/repo/pulls/42/merge",
+    "bash -c 'gh api -iXPUT repos/owner/repo/pulls/42/merge'",
+    "bash -c 'gh api repos/owner/repo/pulls/42/merge {-XPUT,}'",
     `gh api graphql -f query='mutation Merge { mergePullRequest(input: {pullRequestId: "P"}) { pullRequest { id } } }'`,
     `gh api graphql -f query='mutation Auto { enablePullRequestAutoMerge(input: {pullRequestId: "P"}) { pullRequest { id } } }'`,
     `gh api graphql -F id=P -f query='mutation Merge($id: ID!) { mergePullRequest(input: {pullRequestId: $id}) { clientMutationId } }'`,
@@ -455,6 +458,89 @@ test("lane authorizer allows only proven conventional pushes to the bound origin
   assert.deepEqual(laneCommand(`git remote get-url ${bare}`, worktree), { kind: "defer" });
 });
 
+test("lane authorizer allows routine lane workflows without widening mutation scope", (t) => {
+  const { worktree } = setupLinkedWorktree(t);
+  const branch = `lane/${SESSION_NAME}`;
+  const githubOrigin = "https://github.com/example/project.git";
+  git(worktree, "remote", "set-url", "origin", githubOrigin);
+  BOUND_ORIGINS.set(worktree, githubOrigin);
+
+  for (const command of [
+    `gh pr create --repo example/project --head ${branch} --base main --title Example`,
+    `gh pr create -R example/project --head ${branch} --base main --title Example --body $'line one\\nline two'`,
+    `gh pr edit --repo example/project --title Example`,
+    `git merge --ff-only origin/main`,
+    `git -C ${worktree} merge --ff-only origin/main`,
+    `git switch -C feature/example origin/main`,
+    `sh -c 'git status --short'`,
+    `sh -c 'gh run view 42 --log-failed'`,
+    `bash -c 'gh pr view 42 --json number'`,
+  ]) assert.deepEqual(laneCommand(command, worktree), { kind: "allow" }, command);
+
+  for (const command of [
+    "gh pr create --repo example/project --head other --base main --title Example",
+    "gh pr create --head lane/test-42 --base main --title Example",
+    "gh pr create --head lane/test-42 --repo other/project --base main --title Example",
+    "gh pr create --repo example/project --head lane/test-42 --base main --title Example --label {a,--repo=other/project}",
+    "gh pr edit --repo example/project --title {x,42}",
+    "gh pr edit 42 --repo example/project --title Example",
+    "gh pr edit --repo other/project --title Example",
+    "gh pr edit --repo example/project --body-file /tmp/outside",
+    "git merge --no-ff origin/main",
+    "git merge --ff-only origin/other",
+    "git switch -C main origin/main",
+    "git switch -C feature/example other",
+    `sh -c 'git push origin ${branch}'`,
+    `sh -c 'gh pr edit 42 --title Example'`,
+    `sh -c 'gh api repos/example/project -XPUT'`,
+    `CI=-XPUT sh -c 'gh api repos/example/project $CI'`,
+    `git -C ~/project rm tracked.txt`,
+    `'CI=1' gh pr edit --repo example/project --title Example`,
+    `git\u00a0push origin ${branch}`,
+  ]) assert.deepEqual(laneCommand(command, worktree), { kind: "defer" }, command);
+
+  const nestedCwd = join(worktree, "nested");
+  mkdirSync(nestedCwd);
+  writeFileSync(join(nestedCwd, "body.md"), "safe\n");
+  BOUND_ORIGINS.set(nestedCwd, githubOrigin);
+  assert.deepEqual(laneCommand("gh pr edit --repo example/project --body-file body.md", nestedCwd), { kind: "allow" });
+  symlinkSync("/tmp/outside", join(nestedCwd, "outside.md"));
+  assert.deepEqual(laneCommand("gh pr edit --repo example/project --body-file outside.md", nestedCwd), { kind: "defer" });
+
+  writeFileSync(join(worktree, "bash"), "#!/bin/sh\nexit 0\n");
+  assert.deepEqual(laneCommand("./bash -c 'gh pr view 42'", worktree), { kind: "defer" });
+});
+
+test("lane authorizer allows the installed read-only PR snapshot script", (t) => {
+  const { worktree } = setupLinkedWorktree(t);
+  const agentDir = mkdtempSync(join(tmpdir(), "pi-agent-"));
+  const script = join(agentDir, "git", "github.com", "gambtho", "gambtho-skills", "skills", "pr-closeout", "scripts", "pr_snapshot.sh");
+  mkdirSync(join(agentDir, "git", "github.com", "gambtho", "gambtho-skills", "skills", "pr-closeout", "scripts"), { recursive: true });
+  writeFileSync(script, "#!/usr/bin/env bash\n");
+  const otherScript = join(agentDir, "git", "evil", "skills", "pr-closeout", "scripts", "pr_snapshot.sh");
+  mkdirSync(join(agentDir, "git", "evil", "skills", "pr-closeout", "scripts"), { recursive: true });
+  writeFileSync(otherScript, "#!/usr/bin/env bash\n");
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  t.after(() => {
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previous;
+    rmSync(agentDir, { recursive: true, force: true });
+  });
+
+  assert.deepEqual(laneCommand(`bash ${script} --summary`, worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand(`bash ${script} --repo . --compact`, worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand(`bash ${script} --github-repo other/project`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`bash ${script} --repo /tmp`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`bash '${script}' --summary`, worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand(`bash '~/planted/pr_snapshot.sh'`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`bash '~'/planted/pr_snapshot.sh`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`bash "~"/planted/pr_snapshot.sh`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`bash $'\\x7e/planted/pr_snapshot.sh'`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`bash ${otherScript}`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`bash ${join(worktree, "pr_snapshot.sh")}`, worktree), { kind: "defer" });
+});
+
 test("lane authorizer handles literal environment prefixes and conservative Bash units", (t) => {
   const { worktree } = setupLinkedWorktree(t);
   const branch = `lane/${SESSION_NAME}`;
@@ -615,6 +701,38 @@ test("lane authorizer allows canonical existing deletion only in registered root
   assert.deepEqual(laneCommand("rm ~fred/artifact", worktree), { kind: "defer" });
   assert.deepEqual(laneCommand(`rm ${outside}`, primary), { kind: "defer" });
   assert.deepEqual(laneCommand(`rm ${join(scratch, "artifact.txt")}`, worktree), { kind: "defer" });
+  const previousHome = process.env.HOME;
+  const testHome = mkdtempSync(join(tmpdir(), "pi-lane-home-"));
+  process.env.HOME = testHome;
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    rmSync(testHome, { recursive: true, force: true });
+  });
+  const scratchParent = join(homedir(), "lanes-test");
+  const conventionalRoot = join(scratchParent, SESSION_NAME);
+  mkdirSync(conventionalRoot, { recursive: true });
+  const conventionalScratch = join(conventionalRoot, "artifact.txt");
+  writeFileSync(conventionalScratch, "lane scratch\n");
+  t.after(() => rmSync(conventionalRoot, { recursive: true, force: true }));
+  assert.deepEqual(laneCommand(`rm ${conventionalScratch}`, worktree), { kind: "allow" });
+  mkdirSync(join(conventionalRoot, ".git"));
+  writeFileSync(join(conventionalRoot, ".git", "config"), "protected\n");
+  assert.deepEqual(laneCommand(`rm ${join(conventionalRoot, ".git", "config")}`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`rm -rf ${join(conventionalRoot, ".git")}`, worktree), { kind: "defer" });
+  mkdirSync(join(conventionalRoot, ".GIT"));
+  assert.deepEqual(laneCommand(`rm -rf ${join(conventionalRoot, ".GIT")}`, worktree), { kind: "defer" });
+  const numericScratchRoot = join(scratchParent, "42-other-project");
+  mkdirSync(numericScratchRoot, { recursive: true });
+  const numericScratch = join(numericScratchRoot, "artifact.txt");
+  writeFileSync(numericScratch, "other lane\n");
+  t.after(() => rmSync(numericScratchRoot, { recursive: true, force: true }));
+  assert.deepEqual(laneCommand(`rm ${numericScratch}`, worktree), { kind: "defer" });
+  const prefixScratchRoot = join(scratchParent, `${SESSION_NAME}-other-project`);
+  mkdirSync(prefixScratchRoot, { recursive: true });
+  const prefixScratch = join(prefixScratchRoot, "artifact.txt");
+  writeFileSync(prefixScratch, "other lane\n");
+  assert.deepEqual(laneCommand(`rm ${prefixScratch}`, worktree), { kind: "defer" });
   assert.throws(() => registerLaneScratchRoot({
     sessionId: "session-42",
     sessionName: SESSION_NAME,
@@ -693,7 +811,11 @@ test("lane authorizer permits only plain switching, not destructive Git state", 
   assert.deepEqual(laneCommand("git switch other", worktree), { kind: "allow" });
   assert.deepEqual(laneCommand(`git -C ${worktree} switch other`, worktree), { kind: "allow" });
   assert.deepEqual(laneCommand("git switch -c new-branch", worktree), { kind: "defer" });
-  assert.deepEqual(laneCommand("git switch -C other", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("git switch -C other origin/main", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("git switch -C new-branch origin/main", worktree), { kind: "allow" });
+  git(worktree, "branch", "origin/main");
+  assert.deepEqual(laneCommand("git merge --ff-only origin/main", worktree), { kind: "defer" });
+  git(worktree, "branch", "-D", "origin/main");
   assert.deepEqual(laneCommand("git checkout -f other", worktree), { kind: "defer" });
   assert.deepEqual(laneCommand("git checkout -- tracked.txt", worktree), { kind: "defer" });
   assert.deepEqual(laneCommand("git switch --force other", worktree), { kind: "defer" });
