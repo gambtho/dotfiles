@@ -639,7 +639,7 @@ function withoutHeredocBodies(command: string): string {
       );
       if (!delimiterMatch) break;
       const parsedDelimiter = shellTokens(`parse ${delimiterMatch[2]}`)[0]?.[1];
-      if (!parsedDelimiter) break;
+      if (parsedDelimiter === undefined) break;
       heredocs.push({
         stripTabs: delimiterMatch[1] === "-",
         delimiter: parsedDelimiter,
@@ -661,6 +661,52 @@ function withoutHeredocBodies(command: string): string {
     }
   }
   return output.join("");
+}
+
+function commandSubstitutionEnd(command: string, start: number): number | undefined {
+  let depth = 1;
+  let quote: ShellQuote;
+  for (let index = start; index < command.length; index += 1) {
+    const char = command[index]!;
+    if (quote === "single") {
+      if (char === "'") quote = undefined;
+      continue;
+    }
+    if (quote === "double") {
+      if (char === '"') quote = undefined;
+      continue;
+    }
+    if (char === "'") {
+      quote = "single";
+      continue;
+    }
+    if (char === '"') {
+      quote = "double";
+      continue;
+    }
+    if (char === "\\") {
+      index += 1;
+      continue;
+    }
+    if (char === "$" && command[index + 1] === "(") {
+      depth += 1;
+      index += 1;
+      continue;
+    }
+    if (char === ")") {
+      depth -= 1;
+      if (depth === 0) return index;
+    }
+  }
+  return undefined;
+}
+
+function backtickEnd(command: string, start: number): number | undefined {
+  for (let index = start; index < command.length; index += 1) {
+    if (command[index] === "\\") index += 1;
+    else if (command[index] === "`") return index;
+  }
+  return undefined;
 }
 
 function shellTokens(command: string): string[][] {
@@ -709,7 +755,21 @@ function shellTokens(command: string): string[][] {
     }
     if (quote === "double") {
       if (char === '"') quote = undefined;
-      else if (char === "`") started = true;
+      else if (char === "$" && next === "(") {
+        const end = commandSubstitutionEnd(command, index + 2);
+        if (end !== undefined) {
+          segments.push(...shellTokens(command.slice(index + 2, end)));
+          index = end;
+          started = true;
+        }
+      } else if (char === "`") {
+        const end = backtickEnd(command, index + 1);
+        if (end !== undefined) {
+          segments.push(...shellTokens(command.slice(index + 1, end)));
+          index = end;
+          started = true;
+        }
+      }
       else if (char === "\\" && (next === "\n" || next === '"' || next === "\\" || next === "$" || next === "`")) {
         if (next === "\n") index += 1;
         else {
@@ -736,7 +796,12 @@ function shellTokens(command: string): string[][] {
       continue;
     }
     if (char === "`") {
-      started = true;
+      const end = backtickEnd(command, index + 1);
+      if (end !== undefined) {
+        segments.push(...shellTokens(command.slice(index + 1, end)));
+        index = end;
+        started = true;
+      }
       continue;
     }
     if (char === "\\") {
@@ -1062,8 +1127,9 @@ function pushesAwayFromLaneBranch(
       : undefined
   );
   if (laneBranch && repo?.defaultBranch === laneBranch) return true;
+  if (priorMayChangeState || unsafeImplicit) return true;
   if (refspecs.length === 0) {
-    if (priorMayChangeState || unsafeImplicit || !laneBranch || !repo || repo.branch !== laneBranch) return true;
+    if (!laneBranch || !repo || repo.branch !== laneBranch) return true;
     const branchPushRemote = configRead(repo.root, `branch.${laneBranch}.pushRemote`);
     const defaultPushRemote = configRead(repo.root, "remote.pushDefault");
     const branchRemote = configRead(repo.root, `branch.${laneBranch}.remote`);
