@@ -628,7 +628,7 @@ function withoutHeredocBodies(command: string): string {
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index]!;
     output.push(line);
-    const heredocs: Array<{ stripTabs: boolean; delimiter: string }> = [];
+    const heredocs: Array<{ stripTabs: boolean; delimiter: string; expands: boolean }> = [];
     let cursor = 0;
     while (cursor < line.length) {
       const relativeOffset = unquotedHeredocOffset(line.slice(cursor));
@@ -643,14 +643,20 @@ function withoutHeredocBodies(command: string): string {
       heredocs.push({
         stripTabs: delimiterMatch[1] === "-",
         delimiter: parsedDelimiter,
+        expands: !/[\\'"]/.test(delimiterMatch[2]),
       });
       cursor = offset + delimiterMatch[0].length;
     }
-    for (const { stripTabs, delimiter } of heredocs) {
+    for (const { stripTabs, delimiter, expands } of heredocs) {
+      const body: string[] = [];
       while (++index < lines.length) {
         const bodyLine = lines[index]!;
         const candidate = bodyLine.replace(/\r?\n$|\r$/, "");
         if ((stripTabs ? candidate.replace(/^\t+/, "") : candidate) === delimiter) break;
+        body.push(bodyLine);
+      }
+      if (expands && body.some((bodyLine) => bodyLine.includes("$(") || bodyLine.includes("`"))) {
+        output.push(...body);
       }
     }
   }
@@ -703,6 +709,7 @@ function shellTokens(command: string): string[][] {
     }
     if (quote === "double") {
       if (char === '"') quote = undefined;
+      else if (char === "`") started = true;
       else if (char === "\\" && (next === "\n" || next === '"' || next === "\\" || next === "$" || next === "`")) {
         if (next === "\n") index += 1;
         else {
@@ -726,6 +733,10 @@ function shellTokens(command: string): string[][] {
       started = true;
       quote = "double";
       if (char === "$") index += 1;
+      continue;
+    }
+    if (char === "`") {
+      started = true;
       continue;
     }
     if (char === "\\") {
@@ -990,6 +1001,8 @@ function pushesAwayFromLaneBranch(
   let selectedRepository: string | undefined;
   let dryRun = false;
   let bulkPush = false;
+  let publishTags = repo?.followTags ?? false;
+  let recurseSubmodules = repo?.recurseSubmodules ?? false;
   for (let index = 0; index < args.length; index += 1) {
     const token = args[index]!;
     if (token === "--dry-run" || token === "-n") {
@@ -1000,9 +1013,28 @@ function pushesAwayFromLaneBranch(
       dryRun = false;
       continue;
     }
-    if (token === "--all" || token === "--branches" || token === "--mirror" ||
-      token === "--tags" || token === "--follow-tags") {
+    if (token === "--all" || token === "--branches" || token === "--mirror" || token === "--tags") {
       bulkPush = true;
+      continue;
+    }
+    if (token === "--follow-tags") {
+      publishTags = true;
+      continue;
+    }
+    if (token === "--no-follow-tags") {
+      publishTags = false;
+      continue;
+    }
+    if (token === "--no-recurse-submodules") {
+      recurseSubmodules = false;
+      continue;
+    }
+    if (token === "--recurse-submodules") {
+      recurseSubmodules = true;
+      continue;
+    }
+    if (token.startsWith("--recurse-submodules=")) {
+      recurseSubmodules = token.slice("--recurse-submodules=".length) !== "no";
       continue;
     }
     if (["--repo", "--receive-pack", "--push-option", "-o"].includes(token)) {
@@ -1022,7 +1054,7 @@ function pushesAwayFromLaneBranch(
     operands.push(token);
   }
   if (dryRun) return false;
-  if (bulkPush || repo?.followTags) return true;
+  if (bulkPush || publishTags || recurseSubmodules) return true;
   const refspecs = operands.slice(operands.length > 0 ? 1 : 0);
   const laneBranch = context.laneBranch ?? (
     context.sessionName && LANE_SESSION_NAME.test(context.sessionName)
@@ -1283,7 +1315,8 @@ function laneForbiddenMutationReason(
     const execution = executions[index]!;
     const priorMayChangeState = executions.slice(0, index).some(({ tokens }) => mayChangePushState(tokens));
     if (
-      execution.unsafeGitEnvironment && commandProgram(execution.tokens[0] ?? "", "git") ||
+      (execution.unsafeGitEnvironment &&
+        gitPushInvocation(execution.tokens, execution.cwd, repo) !== undefined) ||
       forbiddenGhMutation(execution.tokens) ||
       pushesAwayFromLaneBranch(execution.tokens, execution.cwd, context, repo, priorMayChangeState)
     ) {

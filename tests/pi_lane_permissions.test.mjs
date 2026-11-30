@@ -123,6 +123,8 @@ test("lane sessions hard-deny merge operations before session approvals", (t) =>
     "true # <<EOF\ngh pr merge 42",
     "true;# <<EOF\ngh pr merge 42",
     "cat <<END-marker\ndata\nEND-marker\ngh pr merge 42",
+    "cat <<EOF\n$(gh pr merge 42)\nEOF\n",
+    "cat <<EOF\n`gh pr merge 42`\nEOF\n",
     "cat <<\\EOF\ndata\nEOF\ngh pr merge 42",
     "cat <<E'OF'\ndata\nEOF\ngh pr merge 42",
     "cat <<ONE <<TWO\ngh pr merge 42\nONE\nplain\nTWO\ngh pr merge 42",
@@ -248,6 +250,7 @@ test("lane sessions hard-deny merge operations before session approvals", (t) =>
     "true # gh pr merge 42",
     "cat <<'EOF'\ngh pr merge 42\nEOF\n",
     "cat <<ONE <<TWO\ngh pr merge 42\nONE\nplain\nTWO\n",
+    "cat <<'EOF'\n$(gh pr merge 42)\nEOF\n",
     "gh api repos/owner/repo/pulls/42",
     "gh api repos/owner/repo/pulls/42/merge -X GET",
     "gh api repos/owner/repo/pulls/42?source=/merge --method GET",
@@ -260,6 +263,7 @@ test("lane sessions hard-deny merge operations before session approvals", (t) =>
     "git push --dry-run --all origin",
     "git push main",
     "git status --short && git push",
+    "GIT_CONFIG_COUNT=1 git status --short",
     "git -C . status --short && git push",
     "git push origin lane/test-42",
     "git push --repo=backup origin lane/test-42",
@@ -382,6 +386,11 @@ test("lane authorizer allows only proven conventional pushes to the bound origin
   assert.deepEqual(laneCommand(`git push origin ${branch}`, worktree), { kind: "defer" });
   git(worktree, "remote", "set-url", "origin", bare);
   git(worktree, "config", "push.followTags", "true");
+  assert.equal(blockLaneForbiddenBash("git push --no-follow-tags", worktree, LANE_CONTEXT), undefined);
+  assert.deepEqual(laneCommand("git push --follow-tags", worktree), {
+    kind: "deny",
+    reason: "lanes never merge; Tom merges",
+  });
   assert.deepEqual(laneCommand("git push", worktree), {
     kind: "deny",
     reason: "lanes never merge; Tom merges",
@@ -394,9 +403,16 @@ test("lane authorizer allows only proven conventional pushes to the bound origin
   });
   git(worktree, "config", "push.default", "simple");
   git(worktree, "config", "push.recurseSubmodules", "on-demand");
-  assert.deepEqual(laneCommand("git push", worktree), { kind: "defer" });
+  assert.equal(blockLaneForbiddenBash("git push --no-recurse-submodules", worktree, LANE_CONTEXT), undefined);
+  assert.deepEqual(laneCommand("git push", worktree), {
+    kind: "deny",
+    reason: "lanes never merge; Tom merges",
+  });
   git(worktree, "config", "push.recurseSubmodules", "only");
-  assert.deepEqual(laneCommand("git push", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("git push", worktree), {
+    kind: "deny",
+    reason: "lanes never merge; Tom merges",
+  });
   git(worktree, "config", "push.recurseSubmodules", "no");
   git(worktree, "config", "remote.origin.mirror", "true");
   assert.deepEqual(laneCommand("git push", worktree), {
