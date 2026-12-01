@@ -120,6 +120,11 @@ test("Rex lane sessions hard-deny merge operations before session approvals", (t
     ...context,
     sessionName: "ordinary-pi",
   }), { kind: "defer" });
+  assert.deepEqual(authorizeLaneBashCommand("gh pr merge 42", worktree, {
+    ...context,
+    sessionName: "Refactor auth",
+    laneBranch: `lane/${SESSION_NAME}`,
+  }), { kind: "deny", reason: "lanes never merge; Tom merges" });
 });
 
 test("lane sessions hard-deny merge operations before session approvals", (t) => {
@@ -1552,6 +1557,23 @@ test("Rex scratch grants use the block as the lane session identity", (t) => {
     env: { REX_BLOCK: "other-block" },
   }), { kind: "defer" });
   unregister();
+
+  const dualScratch = join(root, "dual-backend-scratch");
+  mkdirSync(dualScratch);
+  const dualArtifact = join(dualScratch, "artifact.txt");
+  writeFileSync(dualArtifact, "herdr\n");
+  const unregisterHerdr = registerLaneScratchRoot({
+    sessionId: "session-42",
+    sessionName: SESSION_NAME,
+    workspaceId: LANE_ENV.HERDR_WORKSPACE_ID,
+    paneId: LANE_ENV.HERDR_PANE_ID,
+    repoRoot: worktree,
+  }, dualScratch);
+  assert.deepEqual(authorizeLaneBashCommand(`rm ${dualArtifact}`, worktree, {
+    ...LANE_CONTEXT,
+    env: { ...LANE_ENV, ...REX_LANE_ENV },
+  }), { kind: "allow" });
+  unregisterHerdr();
 });
 
 test("lane authorizer permits only plain switching, not destructive Git state", (t) => {

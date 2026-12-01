@@ -177,8 +177,8 @@ function simpleWords(command, allowHome = false) {
   const trimmed = command.trim(); if (!trimmed || /[\r\n\v\f\u0085\u00a0\u1680\u180e\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff;&|<>`$\\'"(){}\[\]*?!]/.test(trimmed)) return undefined;
   const words = trimmed.split(/[ \t]+/); if (!allowHome && words.some((word) => word.startsWith("~"))) return undefined; return words.every((word) => SIMPLE_TOKEN.test(word)) ? words : undefined; }
 function isLaneDenialSession(cwd, context) {
-  if (typeof cwd !== "string" || cwd.length === 0) return false; const env = context.env ?? process.env; if (!isLaneSession(context.sessionName, env)) return false;
-  if (context.laneBranch) return true; try {
+  if (typeof cwd !== "string" || cwd.length === 0) return false; const env = context.env ?? process.env; if (!laneSessionBackendKey(env)) return false;
+  if (context.laneBranch) return true; if (!isLaneSession(context.sessionName, env)) return false; try {
     const expected = context.sessionName && LANE_SESSION_NAME.test(context.sessionName) ? `lane/${context.sessionName}` : undefined; if (!expected) return false; const repo = linkedRepoInfo(cwd, true);
     return Boolean(repo && insideOrEqual(repo.root, realpathSync(cwd)) && repo.branch === expected);
   } catch {
