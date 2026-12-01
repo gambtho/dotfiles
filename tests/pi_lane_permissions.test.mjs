@@ -1518,6 +1518,9 @@ test("lane authorizer allows routine operations in its three owned temp roots", 
   for (const root of [sessionRoot, numberedRoot, homeRoot]) mkdirSync(root, { recursive: true });
   mkdirSync(join(sessionRoot, "bin"));
   writeFileSync(join(sessionRoot, "bin", "python"), "#!/bin/sh\n", { mode: 0o755 });
+  const externalPackage = join(testHome, "external-package");
+  mkdirSync(externalPackage);
+  symlinkSync(externalPackage, join(worktree, "linked-package"));
   t.after(() => {
     rmSync(sessionRoot, { recursive: true, force: true });
     rmSync(numberedRoot, { recursive: true, force: true });
@@ -1535,6 +1538,8 @@ test("lane authorizer allows routine operations in its three owned temp roots", 
     `python -m venv ${homeRoot}`,
     `${sessionRoot}/bin/python -m pip install .`,
     `uv pip install --python ${sessionRoot}/bin/python -e '.[relay,teams]' playwright`,
+    `${sessionRoot}/bin/python -m pip install -t${numberedRoot} playwright`,
+    `${sessionRoot}/bin/python -m pip install --target ${numberedRoot} playwright`,
   ]) assert.deepEqual(laneCommand(command, worktree), { kind: "allow" }, command);
 
   for (const command of [
@@ -1545,6 +1550,11 @@ test("lane authorizer allows routine operations in its three owned temp roots", 
     `${sessionRoot}/bin/python -m pip install /tmp/outside-${process.pid}`,
     `${sessionRoot}/bin/python -m pip install --report /tmp/outside-${process.pid}.json .`,
     `uv venv --cache-dir /tmp/outside-${process.pid} ${sessionRoot}`,
+    `./uv venv ${sessionRoot}`,
+    `./python -m venv ${sessionRoot}`,
+    `${sessionRoot}/bin/python -m pip install ./linked-package`,
+    `${sessionRoot}/bin/python -m pip install -t/tmp/outside-${process.pid} playwright`,
+    `${sessionRoot}/bin/python -m pip install --unknown-option playwright`,
     `${sessionRoot}/bin/python -m pip uninstall package`,
     `${join(tmpdir(), "python") } -m pip install .`,
   ]) assert.deepEqual(laneCommand(command, worktree), { kind: "defer" }, command);
@@ -1558,6 +1568,7 @@ test("lane authorizer allows routine operations in its three owned temp roots", 
     `uv venv ${sessionRoot}`,
     `uv pip install -e '.[relay,teams]'`,
   ], worktree, {
+    env: { ...LANE_ENV, VIRTUAL_ENV: sessionRoot },
     fullCommand: `rm -rf ${sessionRoot} ${separator} uv venv ${sessionRoot} ${separator} uv pip install -e '.[relay,teams]'`,
   }), {
     kind: "allow_units",
@@ -1567,6 +1578,9 @@ test("lane authorizer allows routine operations in its three owned temp roots", 
       `uv pip install -e '.[relay,teams]'`,
     ],
   });
+  assert.deepEqual(laneUnits(["uv pip install -e ."], worktree, {
+    fullCommand: `uv venv ${sessionRoot} && uv pip install -e .`,
+  }), { kind: "defer" });
   assert.deepEqual(laneUnits([
     `rm -rf /tmp/outside-${process.pid}`,
     `uv venv ${sessionRoot}`,
