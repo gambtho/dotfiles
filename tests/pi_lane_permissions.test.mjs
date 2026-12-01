@@ -470,6 +470,12 @@ test("lane authorizer distinguishes safe prior commands from push state changes"
     undefined,
   );
   assert.equal(blockLaneForbiddenBash(`${push} 2>&1`, worktree, LANE_CONTEXT), undefined);
+  assert.deepEqual(blockLaneForbiddenBash(`git push origin ${branch} &> .git/config`, worktree, LANE_CONTEXT), {
+    block: true, reason: "lanes may push only lane/<project>-<n>; push that branch instead",
+  });
+  assert.deepEqual(blockLaneForbiddenBash(`git $NOPE push origin main`, worktree, LANE_CONTEXT), {
+    block: true, reason: "opaque shell syntax could hide a merge or push",
+  });
 
   const chainReason = "run `git push` as its own command; an earlier command in this line could change what is pushed";
   for (const prefix of [
@@ -478,17 +484,21 @@ test("lane authorizer distinguishes safe prior commands from push state changes"
     "git config push.default current",
     "git remote set-url origin /tmp/elsewhere",
     "python3 check-public.py --repo .",
+    "./git status --short",
     "HOME=/tmp/changed",
     "printf -v PATH /tmp/attacker-bin:/usr/bin:/bin",
     "printf '%n' PATH",
     "printf '%*n' 0 PATH",
     "printf '%5n' PATH",
+    "printf '%.n' PATH",
+    "printf '%*.n' 0 PATH",
     "printf -[v] PATH /tmp/attacker-bin:/usr/bin:/bin",
     "printf $OPT PATH /tmp/attacker-bin:/usr/bin:/bin",
     `test -v 'BASH_VERSINFO[$(git push origin HEAD:refs/heads/main)]'`,
     "printf ready >& .git/config",
     "printf ready <> .git/config",
     "sh -c 'printf ready' > .git/config",
+    "git push origin lane/test-42 <<<$(git remote set-url --push origin /tmp/elsewhere)",
     'echo ${PWD:PATH=0}',
     'echo ${PWD:HOME=0}',
     "git log -1 --format='ref: refs/heads/main' --output=.git/config",
