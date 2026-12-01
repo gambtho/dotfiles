@@ -229,13 +229,21 @@ function isTerminalCellSizeResponse(data: string): boolean {
   return data.startsWith("\u001b[6;") && /^6;\d+;\d+t$/.test(data.slice(2));
 }
 
+export function laneSessionBackendKey(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string | undefined {
+  if (env.HERDR_ENV === "1" && env.HERDR_WORKSPACE_ID && env.HERDR_PANE_ID) {
+    return JSON.stringify(["herdr", env.HERDR_WORKSPACE_ID, env.HERDR_PANE_ID]);
+  }
+  if (env.REX_BLOCK) return JSON.stringify(["rex", env.REX_BLOCK]);
+  return undefined;
+}
+
 export function isLaneSession(
   name: string | undefined,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): boolean {
-  return env.HERDR_ENV === "1" &&
-    Boolean(env.HERDR_PANE_ID) &&
-    Boolean(env.HERDR_WORKSPACE_ID) &&
+  return Boolean(laneSessionBackendKey(env)) &&
     typeof name === "string" &&
     /^[a-z0-9][a-z0-9-]*-\d+$/.test(name);
 }
@@ -260,9 +268,7 @@ export function installLaneNativeEditor<Tool>(
     const sessionDirAlias = sessionDirLaneAlias(sessionDir);
     const laneBashRoot = Boolean(sessionFile && (
       (branchAlias && laneSession && branchAlias === sessionName) ||
-      (sessionDirAlias && process.env.HERDR_ENV === "1" &&
-        Boolean(process.env.HERDR_PANE_ID) &&
-        Boolean(process.env.HERDR_WORKSPACE_ID))
+      (sessionDirAlias && isLaneSession(sessionDirAlias))
     ));
     const ids = laneSessionIds();
     const transitions = laneSessionTransitions();
