@@ -456,8 +456,6 @@ test("lane authorizer distinguishes safe prior commands from push state changes"
     "[ -f tracked.txt ]",
     "printf '%s' ready",
     "echo ready",
-    "echo $HOME",
-    "echo ${HOME}",
     "true",
   ];
   for (const prefix of safePrefixes) {
@@ -485,6 +483,8 @@ test("lane authorizer distinguishes safe prior commands from push state changes"
     "printf '%n' PATH",
     "printf '%*n' 0 PATH",
     "printf '%5n' PATH",
+    "printf -[v] PATH /tmp/attacker-bin:/usr/bin:/bin",
+    "printf $OPT PATH /tmp/attacker-bin:/usr/bin:/bin",
     `test -v 'BASH_VERSINFO[$(git push origin HEAD:refs/heads/main)]'`,
     "printf ready >& .git/config",
     "printf ready <> .git/config",
@@ -510,6 +510,12 @@ test("lane authorizer distinguishes safe prior commands from push state changes"
     block: true,
     reason: "lanes may push only lane/<project>-<n>; push that branch instead",
   }, command);
+  assert.deepEqual(blockLaneForbiddenBash(
+    `HOME=/tmp/changed && ${push} > .git/config`, worktree, LANE_CONTEXT,
+  ), {
+    block: true,
+    reason: "lanes may push only lane/<project>-<n>; push that branch instead",
+  });
 });
 
 test("lane session captures an absent push branch only once", (t) => {
