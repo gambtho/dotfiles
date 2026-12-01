@@ -7,6 +7,7 @@ import test from "node:test";
 
 import {
   installLaneNativeEditor,
+  isLaneSession,
   sessionDirMatchesAlias,
   withoutPiDirectoryEnvironment,
 } from "../ai/pi/extensions/lane-native-editor-core.ts";
@@ -184,6 +185,17 @@ function sessionHarness(name, editor, initialEditorText = "", identity = {}) {
     },
   };
 }
+
+test("lane backend detection covers Herdr and Rex without treating ordinary Pi as a lane", () => {
+  assert.equal(isLaneSession("dotfiles-6", {
+    HERDR_ENV: "1",
+    HERDR_PANE_ID: "lane:p1",
+    HERDR_WORKSPACE_ID: "lane",
+  }), true, "Herdr lane detection is unchanged");
+  assert.equal(isLaneSession("dotfiles-6", { REX_BLOCK: "block-1" }), true, "Rex lane is detected");
+  assert.equal(isLaneSession("Refactor auth", { REX_BLOCK: "block-1" }), false, "Rex non-lane Pi is not detected");
+  assert.equal(isLaneSession("dotfiles-6", {}), false, "plain terminal Pi is not detected");
+});
 
 test("lane session markers stay outside the real agent root", () => {
   const root = mkdtempSync(join(tmpdir(), "pi-lane-session-root-"));
@@ -474,6 +486,26 @@ test("lane-started Pi strips agent directories from bash children only in lanes"
     if (savedBashEnv === undefined) delete process.env.BASH_ENV;
     else process.env.BASH_ENV = savedBashEnv;
     rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+test("Rex lane-started Pi uses the native editor", async () => {
+  const saved = Object.fromEntries(["HERDR_ENV", "HERDR_PANE_ID", "HERDR_WORKSPACE_ID", "REX_BLOCK"].map((name) => [name, process.env[name]]));
+  delete process.env.HERDR_ENV;
+  delete process.env.HERDR_PANE_ID;
+  delete process.env.HERDR_WORKSPACE_ID;
+  process.env.REX_BLOCK = "block-1";
+  const cwd = laneCheckout();
+  try {
+    const lane = sessionHarness("dotfiles-6", Symbol("custom editor"), "", { cwd });
+    await lane.start();
+    assert.equal(lane.ui.editor, undefined, "a Rex lane must use Pi's native editor");
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
   }
 });
 

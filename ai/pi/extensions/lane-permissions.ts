@@ -2,7 +2,8 @@ import { spawnSync } from "node:child_process";
 import { closeSync, fstatSync, lstatSync, openSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join, relative, resolve } from "node:path";
-import { pathToFileURL } from "node:url"; const AUTHORIZER_NAME = "lane-owned-operations"; const SIMPLE_TOKEN = /^[A-Za-z0-9_./:+,=@~^-]+$/; const LANE_SESSION_NAME = /^[a-z0-9][a-z0-9-]*-\d+$/;
+import { pathToFileURL } from "node:url"; import { isLaneSession, laneSessionBackendKey } from "./lane-native-editor-core.ts";
+const AUTHORIZER_NAME = "lane-owned-operations"; const SIMPLE_TOKEN = /^[A-Za-z0-9_./:+,=@~^-]+$/; const LANE_SESSION_NAME = /^[a-z0-9][a-z0-9-]*-\d+$/;
 const DEFAULT_BRANCHES = new Set(["main", "master", "trunk"]); const LANE_MERGE_DENIAL_REASON = "lanes never merge; Tom merges";
 const LANE_PUSH_DENIAL_REASON = "lanes may push only lane/<project>-<n>; push that branch instead"; const CHAINED_PUSH_DENIAL_REASON = "run `git push` as its own command; an earlier command in this line could change what is pushed"; const OPAQUE_SHELL_DENIAL_REASON = "opaque shell syntax could hide a merge or push";
 const OPAQUE_SHELL_TOKEN = "\0opaque-shell"; const OPAQUE_HEREDOC_TOKEN = "\0opaque-heredoc"; const OUTPUT_REDIRECT_TOKEN = "\0output-redirect"; const SCRATCH_ROOTS_KEY = Symbol.for("@gotgenes/dotfiles:lane-permission-scratch-roots");
@@ -23,8 +24,6 @@ function inside(root, target) {
   const path = relative(root, target); return path !== "" && path !== ".." && !path.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) && !isAbsolute(path); }
 function insideOrEqual(root, target) {
   return relative(root, target) === "" || inside(root, target); }
-function isNamedLaneSession(name, env) {
-  return env.HERDR_ENV === "1" && Boolean(env.HERDR_PANE_ID) && Boolean(env.HERDR_WORKSPACE_ID) && typeof name === "string" && LANE_SESSION_NAME.test(name); }
 function inheritedGitEnvironment(env) {
   return Object.entries(env).some(([name]) => name.startsWith("GIT_") && name !== "GIT_PAGER"); }
 function gitProcess(cwd, ...args) {
@@ -178,7 +177,7 @@ function simpleWords(command, allowHome = false) {
   const trimmed = command.trim(); if (!trimmed || /[\r\n\v\f\u0085\u00a0\u1680\u180e\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff;&|<>`$\\'"(){}\[\]*?!]/.test(trimmed)) return undefined;
   const words = trimmed.split(/[ \t]+/); if (!allowHome && words.some((word) => word.startsWith("~"))) return undefined; return words.every((word) => SIMPLE_TOKEN.test(word)) ? words : undefined; }
 function isLaneDenialSession(cwd, context) {
-  if (typeof cwd !== "string" || cwd.length === 0) return false; const env = context.env ?? process.env; if (env.HERDR_ENV !== "1" || !env.HERDR_PANE_ID || !env.HERDR_WORKSPACE_ID) return false;
+  if (typeof cwd !== "string" || cwd.length === 0) return false; const env = context.env ?? process.env; if (!isLaneSession(context.sessionName, env)) return false;
   if (context.laneBranch) return true; try {
     const expected = context.sessionName && LANE_SESSION_NAME.test(context.sessionName) ? `lane/${context.sessionName}` : undefined; if (!expected) return false; const repo = linkedRepoInfo(cwd, true);
     return Boolean(repo && insideOrEqual(repo.root, realpathSync(cwd)) && repo.branch === expected);
@@ -577,7 +576,7 @@ export function blockLaneForbiddenBash(command, cwd, context = {}) {
   const reason = laneForbiddenMutationReason(command, cwd, context); return reason ? { block: true, reason: reason } : undefined; }
 function laneRepo(cwd, context) {
   if (typeof cwd !== "string" || cwd.length === 0) return undefined; const env = context.env ?? process.env;
-  if (context.forwarded || !isNamedLaneSession(context.sessionName, env) || inheritedGitEnvironment(env) || inheritedGitEnvironment(process.env)) return undefined; try {
+  if (context.forwarded || !isLaneSession(context.sessionName, env) || inheritedGitEnvironment(env) || inheritedGitEnvironment(process.env)) return undefined; try {
     const repo = linkedRepoInfo(cwd); if (!repo || DEFAULT_BRANCHES.has(repo.branch) || repo.defaultBranch === repo.branch || repo.branch !== `lane/${context.sessionName}` || !insideOrEqual(repo.root, realpathSync(cwd)))
       return undefined;
     return repo;
@@ -636,8 +635,8 @@ function authorizePush(words, repo, boundOriginUrl, pushBranchValue) {
   let refspec; const setsUpstream = args.length === 3 && (args[0] === "-u" || args[0] === "--set-upstream") && args[1] === "origin"; if (args.length === 2 && args[0] === "origin") refspec = args[1]; if (setsUpstream) refspec = args[2];
   if (refspec === safeRefspec) return { kind: "allow" }; if (setsUpstream && pushBranch && laneDestination(refspec?.includes(":") ? refspec.slice(refspec.indexOf(":") + 1) : refspec, undefined, pushBranch)) return { kind: "defer" }; if (pushBranch && refspec === pushBranch && barePushBranchIsSafe(repo, pushBranch) && remotePushRefspec.length === 0 && (gitReadFirst(configRead(repo.root, "push.default")) !== "upstream" || laneDestination(gitReadFirst(configRead(repo.root, `branch.${pushBranch}.merge`)), branch, pushBranch))) return { kind: "allow" }; if (pushBranch && [`${branch}:${pushBranch}`, `${branch}:refs/heads/${pushBranch}`, `HEAD:${pushBranch}`, `HEAD:refs/heads/${pushBranch}`, `${pushBranch}:refs/heads/${pushBranch}`].includes(refspec)) return { kind: "allow" }; return refspec === branch && remotePushRefspec.length === 0 ? { kind: "allow" } : { kind: "defer" }; }
 function scratchIdentityKey(context, repo) {
-  const env = context.env ?? process.env; if (!context.sessionId || !context.sessionName || !env.HERDR_WORKSPACE_ID || !env.HERDR_PANE_ID) return undefined;
-  return JSON.stringify([context.sessionId, context.sessionName, env.HERDR_WORKSPACE_ID, env.HERDR_PANE_ID, repo.root]); }
+  const backendKey = laneSessionBackendKey(context.env ?? process.env); if (!context.sessionId || !context.sessionName || !backendKey) return undefined;
+  return JSON.stringify([context.sessionId, context.sessionName, backendKey, repo.root]); }
 function containsGitMetadata(root) {
   try {
     for (const entry of readdirSync(root, { withFileTypes: true })) {
@@ -826,12 +825,13 @@ function authorizeObservedRoutine(command, forms) { const filter = command.match
     const verdict = matcher(command, cwd, repo, context, forms); if (verdict) return verdict; }
   return { kind: "defer" }; }
 export function registerLaneScratchRoot(identity, root) {
-  if (!LANE_SESSION_NAME.test(identity.sessionName) || !identity.sessionId || !identity.workspaceId || !identity.paneId) throw new Error("scratch roots require an exact named lane session");
+  const backendKey = laneSessionBackendKey({ HERDR_ENV: identity.workspaceId && identity.paneId ? "1" : undefined, HERDR_WORKSPACE_ID: identity.workspaceId, HERDR_PANE_ID: identity.paneId, REX_BLOCK: identity.rexBlock });
+  if (!LANE_SESSION_NAME.test(identity.sessionName) || !identity.sessionId || !backendKey) throw new Error("scratch roots require an exact named lane session");
   const canonicalRepoRoot = realpathSync(identity.repoRoot); const repo = linkedRepoInfo(canonicalRepoRoot);
   if (!repo || repo.root !== canonicalRepoRoot || repo.branch !== `lane/${identity.sessionName}`) throw new Error("scratch registration must bind a linked lane worktree"); const canonical = realpathSync(root);
   const stat = statSync(root); if (!stat.isDirectory()) throw new Error("scratch root must be an existing directory"); if (canonical === realpathSync("/")) throw new Error("filesystem root cannot be a scratch root");
   if (typeof process.getuid === "function" && stat.uid !== process.getuid()) throw new Error("scratch root must be owned by the lane user");
-  const identityKey = JSON.stringify([identity.sessionId, identity.sessionName, identity.workspaceId, identity.paneId, canonicalRepoRoot]); const store = scratchRoots(); const roots = store.get(identityKey) ?? new Map();
+  const identityKey = JSON.stringify([identity.sessionId, identity.sessionName, backendKey, canonicalRepoRoot]); const store = scratchRoots(); const roots = store.get(identityKey) ?? new Map();
   const existing = roots.get(canonical); let acquired; if (existing && existing.device === stat.dev && existing.inode === stat.ino) {
     existing.references += 1; acquired = existing;
   } else {
@@ -865,9 +865,9 @@ export default function installLanePermissions(pi) {
     const sessionId = ctx.sessionManager.getSessionId(); const existing = sessions.get(sessionId); let boundOriginUrl = existing?.boundOriginUrl; if (!existing) {
       const repo = linkedRepoInfo(ctx.cwd); const fetchUrls = repo ? gitLines(repo.root, "remote", "get-url", "--all", "origin") : undefined; boundOriginUrl = fetchUrls?.length === 1 ? fetchUrls[0] : undefined; }
     const linked = linkedRepoInfo(ctx.cwd); const sessionName = ctx.sessionManager.getSessionName?.(); const env = {
-      HERDR_ENV: process.env.HERDR_ENV, HERDR_PANE_ID: process.env.HERDR_PANE_ID, HERDR_WORKSPACE_ID: process.env.HERDR_WORKSPACE_ID,
+      HERDR_ENV: process.env.HERDR_ENV, HERDR_PANE_ID: process.env.HERDR_PANE_ID, HERDR_WORKSPACE_ID: process.env.HERDR_WORKSPACE_ID, REX_BLOCK: process.env.REX_BLOCK,
       ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith("GIT_"))),
-    }; const laneBranch = existing?.laneBranch ?? (isNamedLaneSession(sessionName, env) && linked?.branch === `lane/${sessionName}` ? linked.branch : undefined); const pushBranch = existing ? existing.pushBranch : validPushBranch(process.env.LANE_PUSH_BRANCH, linked); sessions.set(sessionId, {
+    }; const laneBranch = existing?.laneBranch ?? (isLaneSession(sessionName, env) && linked?.branch === `lane/${sessionName}` ? linked.branch : undefined); const pushBranch = existing ? existing.pushBranch : validPushBranch(process.env.LANE_PUSH_BRANCH, linked); sessions.set(sessionId, {
       cwd: ctx.cwd, sessionName: sessionName, boundOriginUrl: boundOriginUrl, laneBranch: laneBranch, pushBranch: pushBranch, env: env,
     });
   }; pi.on("session_start", rememberSession); pi.on("before_agent_start", rememberSession); pi.on("tool_call", (event, ctx) => {

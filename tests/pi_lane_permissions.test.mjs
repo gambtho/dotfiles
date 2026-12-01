@@ -25,7 +25,9 @@ const LANE_ENV = {
   HERDR_PANE_ID: "pane",
   HERDR_WORKSPACE_ID: "workspace",
 };
+const REX_LANE_ENV = { REX_BLOCK: "block-42" };
 const LANE_CONTEXT = { sessionId: "session-42", sessionName: SESSION_NAME, env: LANE_ENV };
+const REX_LANE_CONTEXT = { sessionId: "session-42", sessionName: SESSION_NAME, env: REX_LANE_ENV };
 const BOUND_ORIGINS = new Map();
 
 test("lane authorizer resolves the installed permission service", () => {
@@ -100,6 +102,24 @@ test("lane authorizer requires a real named lane session in its linked worktree"
   assert.deepEqual(laneCommand("git push", primary), { kind: "defer" });
   assert.deepEqual(laneCommand("git push"), { kind: "defer" });
   assert.deepEqual(laneCommand("git push", worktree), { kind: "allow" });
+});
+
+test("Rex lane sessions hard-deny merge operations before session approvals", (t) => {
+  const { worktree, primary } = setupLinkedWorktree(t);
+  const context = {
+    ...REX_LANE_CONTEXT,
+    boundOriginUrl: BOUND_ORIGINS.get(worktree),
+  };
+
+  assert.deepEqual(authorizeLaneBashCommand("gh pr merge 42", worktree, context), {
+    kind: "deny",
+    reason: "lanes never merge; Tom merges",
+  });
+  assert.deepEqual(authorizeLaneBashCommand("gh pr merge 42", primary, context), { kind: "defer" });
+  assert.deepEqual(authorizeLaneBashCommand("gh pr merge 42", worktree, {
+    ...context,
+    sessionName: "ordinary-pi",
+  }), { kind: "defer" });
 });
 
 test("lane sessions hard-deny merge operations before session approvals", (t) => {
@@ -1509,6 +1529,29 @@ test("lane authorizer permits wrappers and own-PR operations without widening wr
     fullCommand: `command git switch other && env gh pr comment --repo example/project --body Ready`,
   }), { kind: "defer" });
   assert.deepEqual(laneCommand(`git push origin ${branch}`, worktree), { kind: "allow" });
+});
+
+test("Rex scratch grants use the block as the lane session identity", (t) => {
+  const { root, worktree } = setupLinkedWorktree(t);
+  const scratch = join(root, "rex-scratch");
+  mkdirSync(scratch);
+  const artifact = join(scratch, "artifact.txt");
+  writeFileSync(artifact, "rex\n");
+  const unregister = registerLaneScratchRoot({
+    sessionId: "session-42",
+    sessionName: SESSION_NAME,
+    rexBlock: REX_LANE_ENV.REX_BLOCK,
+    repoRoot: worktree,
+  }, scratch);
+
+  assert.deepEqual(authorizeLaneBashCommand(`rm ${artifact}`, worktree, {
+    ...REX_LANE_CONTEXT,
+  }), { kind: "allow" });
+  assert.deepEqual(authorizeLaneBashCommand(`rm ${artifact}`, worktree, {
+    ...REX_LANE_CONTEXT,
+    env: { REX_BLOCK: "other-block" },
+  }), { kind: "defer" });
+  unregister();
 });
 
 test("lane authorizer permits only plain switching, not destructive Git state", (t) => {
