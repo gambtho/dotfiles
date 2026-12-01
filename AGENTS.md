@@ -22,8 +22,9 @@ ai/
       file-context.json       # Mutable file picker/shortcut baseline
       web-search.json         # Keyless web routing baseline
     extensions/
-      herdr-agent-state.ts    # Herdr agent lifecycle state bridge
-      herdr-prompt-state.ts   # Herdr prompt state bridge
+      herdr-agent-state.ts    # Shared Pi activity state and Herdr bridge
+      herdr-prompt-state.ts   # Permission/question prompt state bridge
+      rex-agent-state.ts      # Rex OSC 7501 activity emitter
       lane-native-editor.ts   # Restores Pi's native frame for lane sessions
       worktree-guard.ts       # Blocks direct writes in primary checkouts
     install.sh                # Managed Pi configuration and native extension update

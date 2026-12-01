@@ -37,6 +37,7 @@ PLATFORM = os.environ.get("WORKER_HEALTH_OS") or platform.system()
 EXTENSIONS = (
     "herdr-agent-state.ts",
     "herdr-prompt-state.ts",
+    "rex-agent-state.ts",
     "lane-native-editor.ts",
     "lane-permissions.ts",
     "worktree-guard.ts",

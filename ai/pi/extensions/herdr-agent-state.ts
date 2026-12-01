@@ -1,6 +1,6 @@
-// installed by herdr
-// managed by herdr; reinstalling or updating the integration overwrites this file.
-// add custom hooks/plugins beside this file instead of editing it.
+// Repository-owned replacement for Herdr's Pi agent-state bridge.
+// ai/pi/install.sh installs this as an individual extension link.
+// Other terminal emitters consume the shared dotfiles:pi-agent-state event.
 // HERDR_INTEGRATION_ID=pi
 // HERDR_INTEGRATION_VERSION=9
 // @ts-nocheck
@@ -15,12 +15,12 @@ const socketEndpoint =
 const paneId = process.env.HERDR_PANE_ID;
 const source = "herdr:pi";
 
-function enabled() {
+function herdrEnabled() {
   return HERDR_ENV === "1" && !!socketPath && !!paneId;
 }
 
 function sendRequestAttempt(request: unknown, timeoutMs: number): Promise<boolean> {
-  if (!enabled()) {
+  if (!herdrEnabled()) {
     return Promise.resolve(true);
   }
 
@@ -54,10 +54,12 @@ async function sendRequest(request: unknown): Promise<void> {
   await sendRequestAttempt(request, 1500);
 }
 
-type AgentState = "working" | "blocked" | "idle";
+type HerdrAgentState = "working" | "blocked" | "idle";
+type AgentState = HerdrAgentState | "done";
+type BlockedKind = "permission" | "question";
 
 type QueuedState = {
-  state: AgentState;
+  state: HerdrAgentState;
   message?: string;
   seq: number;
 };
@@ -131,7 +133,7 @@ function reportSession(sessionStartSource?: string): Promise<void> {
   });
 }
 
-function sendState(state: AgentState, message?: string, seq = nextReportSeq()): Promise<void> {
+function sendState(state: HerdrAgentState, message?: string, seq = nextReportSeq()): Promise<void> {
   return sendRequest({
     id: `${source}:${Date.now()}:${Math.random().toString(36).slice(2)}`,
     method: "pane.report_agent",
@@ -149,7 +151,7 @@ function sendState(state: AgentState, message?: string, seq = nextReportSeq()): 
 let sendInFlight = false;
 let queuedState: QueuedState | undefined;
 
-function queueState(state: AgentState, message?: string): void {
+function queueState(state: HerdrAgentState, message?: string): void {
   queuedState = { state, message, seq: nextReportSeq() };
   if (!sendInFlight) {
     void drainStateQueue();
@@ -177,52 +179,63 @@ async function drainStateQueue(): Promise<void> {
 }
 
 export default function (pi) {
-  if (!enabled()) {
-    return;
-  }
-
   let agentActive = false;
-  let blockedCount = 0;
-  let blockedMessage: string | undefined;
+  let turnSettled = false;
+  const blocked = {
+    permission: { count: 0, message: undefined as string | undefined },
+    question: { count: 0, message: undefined as string | undefined },
+  };
   let lastState: AgentState | undefined;
+  let lastKind: BlockedKind | undefined;
   let lastMessage: string | undefined;
   let rootSession = false;
 
-  function desiredState() {
-    if (blockedCount > 0) {
-      return { state: "blocked" as const, message: blockedMessage };
+  function desiredState(): { state: AgentState; kind?: BlockedKind; message?: string } {
+    if (blocked.permission.count > 0) {
+      return { state: "blocked", kind: "permission", message: blocked.permission.message };
+    }
+    if (blocked.question.count > 0) {
+      return { state: "blocked", kind: "question", message: blocked.question.message };
     }
     if (agentActive) {
-      return { state: "working" as const, message: undefined };
+      return { state: "working" };
     }
-    return { state: "idle" as const, message: undefined };
+    return { state: turnSettled ? "done" : "idle" };
   }
 
   function publishState(force = false) {
     const next = desiredState();
-    if (!force && next.state === lastState && next.message === lastMessage) {
+    if (
+      !force &&
+      next.state === lastState &&
+      next.kind === lastKind &&
+      next.message === lastMessage
+    ) {
       return;
     }
     lastState = next.state;
+    lastKind = next.kind;
     lastMessage = next.message;
-    queueState(next.state, next.message);
+    queueState(next.state === "done" ? "idle" : next.state, next.message);
+    pi.events.emit?.("dotfiles:pi-agent-state", next);
   }
 
   pi.events.on("herdr:blocked", (data) => {
     if (!rootSession) {
       return;
     }
+    const kind: BlockedKind = data?.kind === "permission" ? "permission" : "question";
     if (!data?.active) {
-      blockedCount = Math.max(0, blockedCount - 1);
-      if (blockedCount === 0) {
-        blockedMessage = undefined;
+      blocked[kind].count = Math.max(0, blocked[kind].count - 1);
+      if (blocked[kind].count === 0) {
+        blocked[kind].message = undefined;
       }
       publishState();
       return;
     }
 
-    blockedCount += 1;
-    blockedMessage = data.label;
+    blocked[kind].count += 1;
+    blocked[kind].message = typeof data.label === "string" ? data.label : undefined;
     publishState();
   });
 
@@ -234,9 +247,14 @@ export default function (pi) {
     }
     rootSession = true;
     updateSessionRef(ctx);
-    await reportSession(event?.reason);
+    for (const kind of ["permission", "question"] as const) {
+      blocked[kind].count = 0;
+      blocked[kind].message = undefined;
+    }
     // A reload can replace this extension mid-run without emitting another agent_start.
     agentActive = ctx?.isIdle?.() === false;
+    turnSettled = false;
+    await reportSession(event?.reason);
     publishState(true);
   });
 
@@ -247,6 +265,7 @@ export default function (pi) {
     updateSessionRef(ctx);
     void reportSession();
     agentActive = true;
+    turnSettled = false;
     publishState();
   });
 
@@ -256,6 +275,11 @@ export default function (pi) {
     }
 
     agentActive = false;
+    turnSettled = true;
+    for (const kind of ["permission", "question"] as const) {
+      blocked[kind].count = 0;
+      blocked[kind].message = undefined;
+    }
     publishState();
   });
 }
