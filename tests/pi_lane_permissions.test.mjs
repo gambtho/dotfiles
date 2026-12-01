@@ -831,7 +831,7 @@ test("lane authorizer allows only proven conventional pushes to the bound origin
 });
 
 test("lane authorizer allows one declared push branch without widening destinations", (t) => {
-  const { worktree } = setupLinkedWorktree(t);
+  const { root, primary, worktree } = setupLinkedWorktree(t);
   const branch = `lane/${SESSION_NAME}`;
   const declared = "agent/pr4";
   const context = { pushBranch: declared };
@@ -839,6 +839,9 @@ test("lane authorizer allows one declared push branch without widening destinati
   assert.deepEqual(laneCommand(`git push origin ${branch}`, worktree, context), { kind: "allow" });
   assert.deepEqual(laneCommand(`git push origin ${branch}:${declared}`, worktree, context), { kind: "allow" });
   assert.deepEqual(laneCommand(`git push origin HEAD:refs/heads/${declared}`, worktree, context), { kind: "allow" });
+  assert.deepEqual(laneCommand(`git push -u origin HEAD:${declared}`, worktree, context), {
+    kind: "defer",
+  });
   assert.deepEqual(laneCommand(`git push origin ${declared}`, worktree, context), { kind: "allow" });
   for (const command of [
     `git push origin ${declared}:main`,
@@ -868,6 +871,18 @@ test("lane authorizer allows one declared push branch without widening destinati
     kind: "deny",
     reason: "lanes may push only lane/<project>-<n>; push that branch instead",
   });
+  const otherWorktree = join(root, "other-worktree");
+  git(primary, "worktree", "add", "-b", "lane/other-99", otherWorktree, "main");
+  assert.deepEqual(laneCommand(`git -C ${otherWorktree} push origin HEAD:${declared}`, worktree, context), {
+    kind: "deny",
+    reason: "lanes may push only lane/<project>-<n>; push that branch instead",
+  });
+  git(worktree, "remote", "set-head", "origin", "--delete");
+  assert.deepEqual(laneCommand(`git push origin HEAD:${declared}`, worktree, context), {
+    kind: "deny",
+    reason: "lanes may push only lane/<project>-<n>; push that branch instead",
+  });
+  git(worktree, "remote", "set-head", "origin", "main");
   const tagOnly = "agent/tag-only";
   git(worktree, "tag", tagOnly);
   assert.deepEqual(laneCommand(`git push origin refs/tags/${tagOnly}:${declared}`, worktree, context), {
