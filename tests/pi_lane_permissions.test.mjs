@@ -456,6 +456,8 @@ test("lane authorizer distinguishes safe prior commands from push state changes"
     "[ -f tracked.txt ]",
     "printf '%s' ready",
     "echo ready",
+    "echo $HOME",
+    "echo ${HOME}",
     "true",
   ];
   for (const prefix of safePrefixes) {
@@ -487,6 +489,8 @@ test("lane authorizer distinguishes safe prior commands from push state changes"
     "printf ready >& .git/config",
     "printf ready <> .git/config",
     "sh -c 'printf ready' > .git/config",
+    'echo ${PWD:PATH=0}',
+    'echo ${PWD:HOME=0}',
     "git log -1 --format='ref: refs/heads/main' --output=.git/config",
     `git --namespace commit config remote.origin.push HEAD:refs/heads/main`,
     "git status --short > .git/config",
@@ -499,6 +503,9 @@ test("lane authorizer distinguishes safe prior commands from push state changes"
   for (const command of [
     `git add tracked.txt && git push origin main`,
     `sha256sum tracked.txt && git push origin other`,
+    `${push} > .git/config`,
+    `${push} >& .git/config`,
+    `${push} <> .git/config`,
   ]) assert.deepEqual(blockLaneForbiddenBash(command, worktree, LANE_CONTEXT), {
     block: true,
     reason: "lanes may push only lane/<project>-<n>; push that branch instead",

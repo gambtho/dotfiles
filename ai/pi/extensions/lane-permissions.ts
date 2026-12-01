@@ -349,16 +349,16 @@ function trustedShellProgram(token, cwd) {
     const canonical = canonicalPath(candidate); if (canonical) return trusted.has(canonical); }
   return false; }
 function hasUnquotedShellExpansion(command, substitutionOnly = false) {
-  let quote; for (let i = 0; i < command.length; i += 1) {
+  let quote; const unsafeParameterExpansion = (start) => { const end = command.indexOf("}", start + 2); return end < 0 || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(command.slice(start + 2, end)); }; for (let i = 0; i < command.length; i += 1) {
     const ch = command[i]; const next = command[i + 1]; if (quote === "single") {
       if (ch === "'") quote = undefined; continue; }
     if (quote === "ansi-single") {
       if (ch === "\\") i += 1; else if (ch === "'") quote = undefined; continue; }
     if (quote === "double") {
-      if (ch === '"') quote = undefined; else if (ch === "`" || (ch === "$" && (!substitutionOnly || next === "("))) return true; else if (ch === "\\" && (next === '"' || next === "\\" || next === "$" || next === "`" || next === "\n")) i += 1; continue; }
+      if (ch === '"') quote = undefined; else if (ch === "`" || (ch === "$" && (!substitutionOnly || next === "(" || (next === "{" && unsafeParameterExpansion(i))))) return true; else if (ch === "\\" && (next === '"' || next === "\\" || next === "$" || next === "`" || next === "\n")) i += 1; continue; }
     if (ch === "'") quote = "single"; else if (ch === '"') quote = "double"; else if (ch === "$" && next === "'") {
       quote = "ansi-single"; i += 1;
-    } else if (ch === "\\") i += 1; else if (ch === "`" || (ch === "$" && (!substitutionOnly || next === "(")) || (!substitutionOnly && "*?[]{}~".includes(ch))) return true; }
+    } else if (ch === "\\") i += 1; else if (ch === "`" || (ch === "$" && (!substitutionOnly || next === "(" || (next === "{" && unsafeParameterExpansion(i)))) || (!substitutionOnly && "*?[]{}~".includes(ch))) return true; }
   return quote !== undefined; }
 function shellAssignment(token) {
   return /^[A-Za-z_][A-Za-z0-9_]*=/.test(token); }
@@ -567,7 +567,7 @@ function laneForbiddenMutationReason(command, cwd, context) {
   const inheritedUnsafeEnv = inheritedGitEnvironment(context.env ?? process.env) || inheritedGitEnvironment(process.env); let priorMayChangeState = false; for (const execution of executions) {
     if (execution.kind === "opaque") {
       if (execution.publicationRelevant) return OPAQUE_SHELL_DENIAL_REASON; priorMayChangeState = true; continue; }
-    if (forbiddenGhMutation(execution.tokens)) return LANE_MERGE_DENIAL_REASON; const unsafePush = (inheritedUnsafeEnv || execution.unsafeGitEnvironment) && gitPushInvocation(execution.tokens, execution.cwd, repo) !== undefined;
+    if (forbiddenGhMutation(execution.tokens)) return LANE_MERGE_DENIAL_REASON; const unsafePush = (execution.outputRedirection || inheritedUnsafeEnv || execution.unsafeGitEnvironment) && gitPushInvocation(execution.tokens, execution.cwd, repo) !== undefined;
     if (unsafePush || pushesAwayFromLaneBranch(execution.tokens, execution.cwd, context, repo, priorMayChangeState)) {
       const push = gitPushInvocation(execution.tokens, execution.cwd, repo); return priorMayChangeState && push !== undefined && !pushesAwayFromLaneBranch(execution.tokens, execution.cwd, context, repo, false) ? CHAINED_PUSH_DENIAL_REASON : LANE_PUSH_DENIAL_REASON; }
     priorMayChangeState ||= execution.outputRedirection || mayChangePushState(execution.tokens) || hasUnquotedShellExpansion(command, true); }
