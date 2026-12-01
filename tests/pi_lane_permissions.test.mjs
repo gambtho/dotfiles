@@ -477,6 +477,12 @@ test("lane authorizer distinguishes safe prior commands from push state changes"
   assert.deepEqual(blockLaneForbiddenBash(`git $NOPE push origin main`, worktree, LANE_CONTEXT), {
     block: true, reason: "opaque shell syntax could hide a merge or push",
   });
+  assert.deepEqual(blockLaneForbiddenBash(`time git push origin main`, worktree, LANE_CONTEXT), {
+    block: true, reason: "opaque shell syntax could hide a merge or push",
+  });
+  assert.deepEqual(blockLaneForbiddenBash(`while true; do git push origin ${branch}; git config remote.origin.push ${branch}:refs/heads/main; done`, worktree, LANE_CONTEXT), {
+    block: true, reason: "opaque shell syntax could hide a merge or push",
+  });
   assert.deepEqual(blockLaneForbiddenBash(`git push <<EOF
 $(git remote set-url --push origin /tmp/elsewhere)
 EOF`, worktree, LANE_CONTEXT), {
@@ -495,8 +501,11 @@ EOF`, worktree, LANE_CONTEXT), {
     "GIT_EXTERNAL_DIFF=./helper git diff",
     "PATH=.:/usr/bin sha256sum tracked.txt",
     "env PATH=. shasum tracked.txt",
+    "BASH_ENV=./helper.sh bash -c true",
+    "bash --rcfile ./helper.sh -ic true",
+    "env -C /tmp/prepared git status",
     "git -C /tmp/prepared status",
-    "bash --rcfile true -c 'git config remote.origin.push refs/heads/lane/test-42:refs/heads/main'`",
+    "bash --rcfile true -c 'git config remote.origin.push refs/heads/lane/test-42:refs/heads/main'",
     "printf -v PATH /tmp/attacker-bin:/usr/bin:/bin",
     "printf '%n' PATH",
     "printf '%*n' 0 PATH",
