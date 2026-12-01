@@ -450,42 +450,42 @@ function gitPushInvocation(tokens, cwd, fallbackRepo) {
         args: tokens.slice(index + 1), repo: repo, unsafeImplicit: unsafeImplicit, unsafeRepository: unsafeRepository, }
     : undefined; }
 function hasPattern(value) {
-  return value.includes("*") || value.includes("?") || value.includes("["); }
-function laneDestination(destination, laneBranch) {
-  return destination === laneBranch || destination === `refs/heads/${laneBranch}`; }
-function remotePushPolicy(repo, remote, laneBranch, sourceRefspec) {
+  return value.includes("*") || value.includes("?") || value.includes("["); }function validPushBranch(value, repo) { return repo && typeof value === "string" && value && !DEFAULT_BRANCHES.has(value) && value !== "HEAD" && value !== repo.defaultBranch && !/^(?:refs|heads|tags|remotes)\//.test(value) && !/[\s\x00-\x1f\x7f*?\[\]{}!~^:+\\]/.test(value) && !value.startsWith("-") && !value.startsWith("/") && !value.endsWith("/") && !value.includes("..") && !value.includes("//") && !value.endsWith(".") && !value.includes("@{") && value !== "@" && value.split("/").every((part) => !part.startsWith(".") && !part.endsWith(".lock")) ? value : undefined; }
+function laneDestination(destination, laneBranch, pushBranch) {
+  return [laneBranch, pushBranch].filter(Boolean).some((branch) => destination === branch || destination === `refs/heads/${branch}`); }function sourceResolvesToBranch(repo, source) { return Boolean(repo && source && git(repo.root, "rev-parse", "--symbolic-full-name", "--verify", source)?.startsWith("refs/heads/")); }function barePushBranchIsSafe(repo, branch) { return sourceResolvesToBranch(repo, branch) && git(repo.root, "rev-parse", "--symbolic-full-name", "--verify", branch) === `refs/heads/${branch}`; }
+function remotePushPolicy(repo, remote, laneBranch, sourceRefspec, pushBranch) {
   const configuredRefspecs = configAll(repo.root, `remote.${remote}.push`); if (configuredRefspecs.state === "failed") return {
       configured: false, escapes: true, failed: true,
     };
   if (configuredRefspecs.state !== "value" || configuredRefspecs.lines.length === 0) return { configured: false, escapes: false, failed: false }; const requested = sourceRefspec?.replace(/^refs\/heads\//, "");
   const escapes = configuredRefspecs.lines.some((configured) => {
-    const normalized = configured.replace(/^\+/, ""); const source = normalized.includes(":") ? normalized.slice(0, normalized.indexOf(":")) : normalized; const sourceName = source.replace(/^refs\/heads\//, "");
+    const forced = configured.startsWith("+"); const normalized = configured.replace(/^\+/, ""); const source = normalized.includes(":") ? normalized.slice(0, normalized.indexOf(":")) : normalized; const sourceName = source.replace(/^refs\/heads\//, "");
     const destination = normalized.includes(":") ? normalized.slice(normalized.indexOf(":") + 1) : normalized; if (requested && !(sourceName === requested || hasPattern(source))) return false;
-    return hasPattern(destination) || !laneDestination(destination, laneBranch);
+    return forced || source === "" || (!normalized.includes(":") && !barePushBranchIsSafe(repo, sourceName)) || (normalized.includes(":") && !destination.startsWith("refs/heads/") && !sourceResolvesToBranch(repo, source)) || hasPattern(destination) || !laneDestination(destination, laneBranch, pushBranch);
   }); return { configured: true, escapes: escapes, failed: false }; }
 function pushesAwayFromLaneBranch(tokens, cwd, context, fallbackRepo, priorMayChangeState) {
   const invocation = gitPushInvocation(tokens, cwd, fallbackRepo); if (!invocation) return false; const { args: args, repo: repo, unsafeImplicit: unsafeImplicit, unsafeRepository: unsafeRepository } = invocation;
-  if (unsafeRepository) return true; const operands = []; let selectedRepository; let dryRun = false; let bulkPush = false; let publishTags = repo?.followTags ?? false;
+  if (unsafeRepository) return true; const operands = []; let selectedRepository; let dryRun = false; let bulkPush = false; let unsafePush = false; let publishTags = repo?.followTags ?? false;
   let recurseSubmodules = repo?.recurseSubmodules ?? false; for (let i = 0; i < args.length; i += 1) {
     const token = args[i]; if (token === "--") {
       operands.push(...args.slice(i + 1)); break; }
-    if (token === "--dry-run" || token === "-n") dryRun = true; else if (token === "--no-dry-run") dryRun = false; else if (["--all", "--branches", "--mirror", "--tags"].includes(token)) bulkPush = true;
+    if (token === "--dry-run" || token === "-n") dryRun = true; else if (token.length > 4 && "--no-dry-run".startsWith(token)) dryRun = false; else if (token === "--delete" || token.startsWith("--force") || (token.length > 3 && "--delete".startsWith(token)) || ["--force", "--all", "--branches", "--mirror", "--tags", "--follow-tags", "--recurse-submodules"].some((option) => token.length > 3 && option.startsWith(token)) || /^-[^-]*[df]/.test(token)) unsafePush = true; else if (["--all", "--branches", "--mirror", "--tags"].includes(token)) bulkPush = true;
     else if (token === "--follow-tags") publishTags = true; else if (token === "--no-follow-tags") publishTags = false; else if (token === "--no-recurse-submodules") recurseSubmodules = false;
     else if (token === "--recurse-submodules") recurseSubmodules = true; else if (token.startsWith("--recurse-submodules=")) recurseSubmodules = token.slice("--recurse-submodules=".length) !== "no";
-    else if (token === "--repo") {
-      selectedRepository = args[i + 1]; i += 1;
-    } else if (token.startsWith("--repo=")) selectedRepository = token.slice("--repo=".length); else if (token === "--receive-pack" || token === "--push-option" || token === "-o") i += 1;
+    else if (token.startsWith("--") && token.length > 3 && "--repo".startsWith(token.split("=")[0])) {
+      const equal = token.indexOf("="); selectedRepository = equal >= 0 ? token.slice(equal + 1) : args[i + 1]; if (equal < 0) i += 1;
+    } else if (["--receive-pack", "--exec", "--push-option"].some((option) => token.length > 3 && option.startsWith(token.split("=")[0]))) { unsafePush = true; if (!token.includes("=")) i += 1; } else if (token === "-o") i += 1;
     else if (!token.startsWith("-")) operands.push(token); }
-  if (dryRun) return false; if (bulkPush || publishTags || recurseSubmodules) return true;
-  const laneBranch = context.laneBranch ?? (context.sessionName && LANE_SESSION_NAME.test(context.sessionName) ? `lane/${context.sessionName}` : undefined);
-  if (laneBranch && repo?.defaultBranch === laneBranch) return true; if (priorMayChangeState || unsafeImplicit) return true; const explicitRemote = operands[0] ?? selectedRepository;
-  const refspecs = operands.slice(operands.length > 0 ? 1 : 0); if (refspecs.length === 0) {
+  if (dryRun) return false; const laneBranch = context.laneBranch ?? (context.sessionName && LANE_SESSION_NAME.test(context.sessionName) ? `lane/${context.sessionName}` : undefined);
+  if (unsafePush || bulkPush || publishTags || recurseSubmodules) return true; const pushBranch = validPushBranch(context.pushBranch, repo);
+  if (laneBranch && repo?.defaultBranch === laneBranch) return true; if (priorMayChangeState || unsafeImplicit) return true; const explicitRemote = selectedRepository ?? operands[0]; if (explicitRemote && explicitRemote !== "origin") return true;
+  const refspecs = operands.slice(selectedRepository ? 0 : 1); if (refspecs.length === 0) {
     if (!laneBranch || !repo || repo.branch !== laneBranch) return true; const branchPushRemote = configRead(repo.root, `branch.${laneBranch}.pushRemote`);
     const defaultPushRemote = configRead(repo.root, "remote.pushDefault"); const branchRemote = configRead(repo.root, `branch.${laneBranch}.remote`);
     if ([branchPushRemote, defaultPushRemote, branchRemote].some((read) => read.state === "failed")) return true;
-    const effectiveRemote = explicitRemote ?? gitReadFirst(branchPushRemote) ?? gitReadFirst(defaultPushRemote) ?? gitReadFirst(branchRemote) ?? "origin"; if (/^[A-Za-z0-9_.-]+$/.test(effectiveRemote)) {
+    const effectiveRemote = explicitRemote ?? gitReadFirst(branchPushRemote) ?? gitReadFirst(defaultPushRemote) ?? gitReadFirst(branchRemote) ?? "origin"; if (effectiveRemote !== "origin") return true; if (/^[A-Za-z0-9_.-]+$/.test(effectiveRemote)) {
       const mirror = configRead(repo.root, `remote.${effectiveRemote}.mirror`, true); if (mirror.state === "failed" || gitReadFirst(mirror) === "true") return true;
-      const remotePolicy = remotePushPolicy(repo, effectiveRemote, laneBranch); if (remotePolicy.failed || remotePolicy.escapes) return true; if (remotePolicy.configured) return false; }
+      const remotePolicy = remotePushPolicy(repo, effectiveRemote, laneBranch, undefined, pushBranch); if (remotePolicy.failed || remotePolicy.escapes) return true; if (remotePolicy.configured) return false; }
     const pushDefault = configRead(repo.root, "push.default"); if (pushDefault.state === "failed") return true; const mode = gitReadFirst(pushDefault) ?? "simple";
     if (mode === "matching" || mode === "nothing") return true; if (mode === "simple" && effectiveRemote !== gitReadFirst(branchRemote)) return false; if (mode === "simple" || mode === "upstream") {
       const merge = configRead(repo.root, `branch.${laneBranch}.merge`); if (merge.state === "failed") return true; if (merge.state === "unset" && mode === "simple") {
@@ -493,14 +493,14 @@ function pushesAwayFromLaneBranch(tokens, cwd, context, fallbackRepo, priorMayCh
       return gitReadFirst(merge) !== `refs/heads/${laneBranch}`; }
     return mode !== "current"; }
   for (const token of refspecs) {
-    const refspec = token.replace(/^\+/, ""); if (!refspec.includes(":")) {
+    if (token.startsWith("+") || token.startsWith(":")) return true; const refspec = token; if (refspec.includes(":")) { const [source, destination] = [refspec.slice(0, refspec.indexOf(":")), refspec.slice(refspec.indexOf(":") + 1)]; if (repo && !destination.startsWith("refs/heads/") && !sourceResolvesToBranch(repo, source)) return true; } if (!refspec.includes(":")) { if (repo && (refspec === pushBranch || refspec === laneBranch) && !barePushBranchIsSafe(repo, refspec)) return true;
       if (repo && laneBranch && explicitRemote && /^[A-Za-z0-9_.-]+$/.test(explicitRemote)) {
-        const remotePolicy = remotePushPolicy(repo, explicitRemote, laneBranch, refspec); if (remotePolicy.failed || remotePolicy.escapes) return true; }
+        const remotePolicy = remotePushPolicy(repo, explicitRemote, laneBranch, refspec, pushBranch); if (remotePolicy.failed || remotePolicy.escapes) return true; }
       if (repo && laneBranch && gitReadFirst(configRead(repo.root, "push.default")) === "upstream") {
-        const merge = configRead(repo.root, `branch.${laneBranch}.merge`); if (merge.state !== "value" || merge.lines[0] !== `refs/heads/${laneBranch}`) return true; }
+        const source = refspec.replace(/^refs\/heads\//, ""); const merge = configRead(repo.root, `branch.${source}.merge`); if (merge.state !== "value" || !laneDestination(merge.lines[0], laneBranch, pushBranch)) return true; }
     }
     if (refspec === ":" || hasPattern(refspec)) return true; const destination = refspec.includes(":") ? refspec.slice(refspec.indexOf(":") + 1) : refspec;
-    if (!laneBranch || !laneDestination(destination, laneBranch)) return true; }
+    if (!laneBranch || !laneDestination(destination, laneBranch, pushBranch)) return true; }
   return false; }
 function braceContains(token, word) {
   return ( token.startsWith("{") && token.endsWith("}") && token .slice(1, -1) .split(",") .some((part) => part.replace(/^['"]|['"]$/g, "") === word)
@@ -621,9 +621,9 @@ function authorizeGhWorkflow(words, cwd, repo, boundOriginUrl) {
       if (!valueOptions.has(option) || !args[i + 1]) return { kind: "defer" }; i += 1; }
     return { kind: "allow" }; }
   return { kind: "defer" }; }
-function authorizePush(words, repo, boundOriginUrl) {
+function authorizePush(words, repo, boundOriginUrl, pushBranchValue) {
   if (!repo.defaultBranch || !originIsBound(repo, boundOriginUrl) || !repo.pushConfigReadable || repo.followTags || repo.recurseSubmodules || repo.mirrorOrigin) return { kind: "defer" }; const args = words.slice(2);
-  const branch = repo.branch; const safeRefspec = `${branch}:refs/heads/${branch}`; const remotePushRead = configAll(repo.root, "remote.origin.push"); if (remotePushRead.state === "failed") return { kind: "defer" };
+  const branch = repo.branch; const pushBranch = validPushBranch(pushBranchValue, repo); const safeRefspec = `${branch}:refs/heads/${branch}`; const remotePushRead = configAll(repo.root, "remote.origin.push"); if (remotePushRead.state === "failed") return { kind: "defer" };
   const remotePushRefspec = remotePushRead.state === "value" ? remotePushRead.lines : []; if (args.length === 0) {
     const branchRemoteRead = configRead(repo.root, `branch.${branch}.remote`); const branchMergeRead = configRead(repo.root, `branch.${branch}.merge`);
     const branchPushRemoteRead = configRead(repo.root, `branch.${branch}.pushRemote`); const pushRemoteRead = configRead(repo.root, "remote.pushDefault"); const pushDefaultRead = configRead(repo.root, "push.default");
@@ -636,7 +636,7 @@ function authorizePush(words, repo, boundOriginUrl) {
       };
     const upstream = git(repo.root, "rev-parse", "--verify", `refs/remotes/origin/${branch}`); return upstream ? { kind: "allow" } : { kind: "defer" }; }
   let refspec; if (args.length === 2 && args[0] === "origin") refspec = args[1]; if (args.length === 3 && (args[0] === "-u" || args[0] === "--set-upstream") && args[1] === "origin") refspec = args[2];
-  if (refspec === safeRefspec) return { kind: "allow" }; return refspec === branch && remotePushRefspec.length === 0 ? { kind: "allow" } : { kind: "defer" }; }
+  if (refspec === safeRefspec) return { kind: "allow" }; if (pushBranch && refspec === pushBranch && barePushBranchIsSafe(repo, pushBranch) && remotePushRefspec.length === 0 && (gitReadFirst(configRead(repo.root, "push.default")) !== "upstream" || laneDestination(gitReadFirst(configRead(repo.root, `branch.${pushBranch}.merge`)), branch, pushBranch))) return { kind: "allow" }; if (pushBranch && [`${branch}:${pushBranch}`, `${branch}:refs/heads/${pushBranch}`, `HEAD:${pushBranch}`, `HEAD:refs/heads/${pushBranch}`, `${pushBranch}:refs/heads/${pushBranch}`].includes(refspec)) return { kind: "allow" }; return refspec === branch && remotePushRefspec.length === 0 ? { kind: "allow" } : { kind: "defer" }; }
 function scratchIdentityKey(context, repo) {
   const env = context.env ?? process.env; if (!context.sessionId || !context.sessionName || !env.HERDR_WORKSPACE_ID || !env.HERDR_PANE_ID) return undefined;
   return JSON.stringify([context.sessionId, context.sessionName, env.HERDR_WORKSPACE_ID, env.HERDR_PANE_ID, repo.root]); }
@@ -791,7 +791,7 @@ const COMMAND_MATCHERS = [ (command, _cwd, _repo, _context, forms) => {
     return authorizeGhWorkflow(words, cwd, repo, context.boundOriginUrl);
   }, (_command, cwd, repo, context, forms) => {
     const words = forms.simple ? stripLiteralEnvironment(forms.simple) : undefined; if (!words || !gitSubcommandIs(words, "push")) return undefined; const invocation = parseGitC(words, cwd, repo);
-    if (!invocation) return { kind: "defer" }; return authorizePush(invocation.words, repo, context.boundOriginUrl);
+    if (!invocation) return { kind: "defer" }; return authorizePush(invocation.words, repo, context.boundOriginUrl, context.pushBranch);
   }, (_command, cwd, repo, context, forms) => {
     const words = forms.simple ? stripLiteralEnvironment(forms.simple) : undefined; if (!words || !gitSubcommandIs(words, "merge")) return undefined; const invocation = parseGitC(words, cwd, repo);
     if (!invocation) return { kind: "defer" }; const args = invocation.words.slice(2); return originIsBound(repo, context.boundOriginUrl) && baseRemoteRefIsUnshadowed(repo) &&
@@ -866,13 +866,13 @@ export default function installLanePermissions(pi) {
     const linked = linkedRepoInfo(ctx.cwd); const sessionName = ctx.sessionManager.getSessionName?.(); const env = {
       HERDR_ENV: process.env.HERDR_ENV, HERDR_PANE_ID: process.env.HERDR_PANE_ID, HERDR_WORKSPACE_ID: process.env.HERDR_WORKSPACE_ID,
       ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith("GIT_"))),
-    }; const laneBranch = existing?.laneBranch ?? (isNamedLaneSession(sessionName, env) && linked?.branch === `lane/${sessionName}` ? linked.branch : undefined); sessions.set(sessionId, {
-      cwd: ctx.cwd, sessionName: sessionName, boundOriginUrl: boundOriginUrl, laneBranch: laneBranch, env: env,
+    }; const laneBranch = existing?.laneBranch ?? (isNamedLaneSession(sessionName, env) && linked?.branch === `lane/${sessionName}` ? linked.branch : undefined); const pushBranch = existing ? existing.pushBranch : validPushBranch(process.env.LANE_PUSH_BRANCH, linked); sessions.set(sessionId, {
+      cwd: ctx.cwd, sessionName: sessionName, boundOriginUrl: boundOriginUrl, laneBranch: laneBranch, pushBranch: pushBranch, env: env,
     });
   }; pi.on("session_start", rememberSession); pi.on("before_agent_start", rememberSession); pi.on("tool_call", (event, ctx) => {
     if (event.toolName !== "bash") return; const input = event.input; if (typeof input?.command !== "string") return; const sessionId = ctx.sessionManager.getSessionId(); const session = sessions.get(sessionId);
     return blockLaneForbiddenBash(input.command, ctx.cwd, {
-      sessionId: sessionId, sessionName: session?.sessionName ?? ctx.sessionManager.getSessionName?.(), env: session?.env, laneBranch: session?.laneBranch,
+      sessionId: sessionId, sessionName: session?.sessionName ?? ctx.sessionManager.getSessionName?.(), env: session?.env, laneBranch: session?.laneBranch, pushBranch: session?.pushBranch,
     });
   }); pi.events.on("permissions:ready", (raw) => {
     const sessionId = raw?.sessionId; const session = sessionId ? sessions.get(sessionId) : undefined; if (!sessionId || !session || registered.has(sessionId)) return; void (async () => {
@@ -881,11 +881,11 @@ export default function installLanePermissions(pi) {
         const permissions = loaded.getPermissionsService(sessionId); if (!permissions) return; permissions.registerAuthorizer(AUTHORIZER_NAME, async (details, _query, log) => {
           const current = sessions.get(sessionId) ?? session; const fullCommand = details.payload.evidence.find((entry) => entry.label === "full command" && typeof entry.text === "string")?.text;
           const askingUnits = details.accessIntent?.askingUnits?.map((unit) => unit.command); const verdict = askingUnits && askingUnits.length > 0 ? authorizeLaneBashUnits(askingUnits, current.cwd, {
-                  forwarded: details.forwarding !== undefined, sessionId: sessionId, sessionName: current.sessionName, env: current.env, boundOriginUrl: current.boundOriginUrl, laneBranch: current.laneBranch,
+                  forwarded: details.forwarding !== undefined, sessionId: sessionId, sessionName: current.sessionName, env: current.env, boundOriginUrl: current.boundOriginUrl, laneBranch: current.laneBranch, pushBranch: current.pushBranch,
                   fullCommand: fullCommand,
                 })
               : authorizeLaneBashCommand(details.command ?? details.value ?? details.payload.request.value, current.cwd, {
-                  forwarded: details.forwarding !== undefined, sessionId: sessionId, sessionName: current.sessionName, env: current.env, boundOriginUrl: current.boundOriginUrl, laneBranch: current.laneBranch,
+                  forwarded: details.forwarding !== undefined, sessionId: sessionId, sessionName: current.sessionName, env: current.env, boundOriginUrl: current.boundOriginUrl, laneBranch: current.laneBranch, pushBranch: current.pushBranch,
                   askingUnitCount: details.accessIntent?.askingUnits?.length ?? 1, fullCommand: fullCommand,
                 });
           if (verdict.kind === "allow" || verdict.kind === "allow_units") log.review("lane_permission.authorized", {

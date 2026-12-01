@@ -220,6 +220,8 @@ test("lane sessions hard-deny merge operations before session approvals", (t) =>
     "env -C payloads gh api graphql --input safe-query.json",
     "printf '%s' '{\"query\":\"mutation { mergePullRequest(input: {pullRequestId: \\\"P\\\"}) { clientMutationId } }\"}' > safe-query.json && gh api graphql --input safe-query.json",
     "git push origin main",
+    "git push main",
+    "git push --repo=backup origin lane/test-42",
     "git -C . push origin HEAD:main",
     `git -C ${primary} push`,
     "git push origin lane/test-42:refs/heads/main",
@@ -231,6 +233,8 @@ test("lane sessions hard-deny merge operations before session approvals", (t) =>
     "git --work-tree=. push origin lane/test-42:refs/heads/lane/test-42",
     "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=push.default GIT_CONFIG_VALUE_0=matching git push",
     "git push --dry-run --no-dry-run origin main",
+    "git push --dry-run --no-dry origin main",
+    "git push --rep=fork",
     "git push origin 'refs/heads/*:refs/heads/*'",
     "sh -c 'git push origin main'",
     "git switch main && git push",
@@ -363,12 +367,10 @@ test("lane sessions hard-deny merge operations before session approvals", (t) =>
     "gh api graphql -f query='query Search($needle: String!) { search(query: $needle, type: ISSUE, first: 1) { nodes { __typename } } }' -f needle=query=@latest",
     "git push --dry-run origin main",
     "git push --dry-run --all origin",
-    "git push main",
     "git status --short && git push",
     "GIT_CONFIG_COUNT=1 git status --short",
     "git -C . status --short && git push",
     "git push origin lane/test-42",
-    "git push --repo=backup origin lane/test-42",
   ];
   for (const command of allowed) {
     assert.equal(blockLaneForbiddenBash(command, worktree, LANE_CONTEXT), undefined, command);
@@ -433,6 +435,34 @@ test("lane sessions hard-deny merge operations before session approvals", (t) =>
   }, sessionContext), { block: true, reason: "lanes never merge; Tom merges" });
 });
 
+test("lane session captures an absent push branch only once", (t) => {
+  const { worktree } = setupLinkedWorktree(t);
+  const hooks = new Map();
+  installLanePermissions({ on(name, handler) { hooks.set(name, handler); }, events: { on() {} } });
+  const sessionContext = {
+    cwd: worktree,
+    sessionManager: { getSessionId: () => "late-push-branch", getSessionName: () => SESSION_NAME },
+  };
+  const previous = process.env.LANE_PUSH_BRANCH;
+  delete process.env.LANE_PUSH_BRANCH;
+  Object.assign(process.env, LANE_ENV);
+  try {
+    hooks.get("session_start")({}, sessionContext);
+    process.env.LANE_PUSH_BRANCH = "agent/late";
+    hooks.get("before_agent_start")({}, sessionContext);
+    assert.deepEqual(hooks.get("tool_call")({
+      toolName: "bash", input: { command: "git push origin HEAD:agent/late" },
+    }, sessionContext), {
+      block: true,
+      reason: "lanes may push only lane/<project>-<n>; push that branch instead",
+    });
+  } finally {
+    for (const name of Object.keys(LANE_ENV)) delete process.env[name];
+    if (previous === undefined) delete process.env.LANE_PUSH_BRANCH;
+    else process.env.LANE_PUSH_BRANCH = previous;
+  }
+});
+
 test("lane permission service wiring registers at readiness and returns allow_units", async (t) => {
   const { worktree } = setupLinkedWorktree(t);
   const agentDir = mkdtempSync(join(tmpdir(), "pi-agent-permissions-"));
@@ -487,11 +517,12 @@ export function getPermissionsService(id) {
     },
   };
   const savedLaneEnvironment = Object.fromEntries(
-    Object.keys(LANE_ENV).map((name) => [name, process.env[name]]),
+    [...Object.keys(LANE_ENV), "LANE_PUSH_BRANCH"].map((name) => [name, process.env[name]]),
   );
-  Object.assign(process.env, LANE_ENV);
+  Object.assign(process.env, LANE_ENV, { LANE_PUSH_BRANCH: "agent/pr4" });
   try {
     toolHooks.get("session_start")({}, sessionContext);
+    delete process.env.LANE_PUSH_BRANCH;
     assert.equal(registered, undefined);
     eventHooks.get("permissions:ready")({});
     eventHooks.get("permissions:ready")({ sessionId: "unknown-session" });
@@ -586,6 +617,11 @@ export function getPermissionsService(id) {
         }],
       },
     }, undefined, { review() {} }), { kind: "defer" });
+    assert.deepEqual(await registered.authorize({
+      requestId: "declared-push",
+      command: "git push origin HEAD:agent/pr4",
+      payload: { request: { value: "git push origin HEAD:agent/pr4" }, evidence: [] },
+    }, undefined, { review() {} }), { kind: "allow" });
     assert.deepEqual(reviewEvents, [
       ["lane_permission.authorized", { requestId: "request-42" }],
       ["lane_permission.authorized", { requestId: "command-request" }],
@@ -701,7 +737,18 @@ test("lane authorizer allows only proven conventional pushes to the bound origin
     kind: "deny",
     reason: "lanes may push only lane/<project>-<n>; push that branch instead",
   });
-  assert.deepEqual(laneCommand(`git push --force origin ${branch}`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`git push --force origin ${branch}`, worktree), {
+    kind: "deny",
+    reason: "lanes may push only lane/<project>-<n>; push that branch instead",
+  });
+  assert.deepEqual(laneCommand(`git push --force-with-lease origin ${branch}`, worktree), {
+    kind: "deny",
+    reason: "lanes may push only lane/<project>-<n>; push that branch instead",
+  });
+  assert.deepEqual(laneCommand(`git push origin +${branch}:refs/heads/${branch}`, worktree), {
+    kind: "deny",
+    reason: "lanes may push only lane/<project>-<n>; push that branch instead",
+  });
   assert.deepEqual(laneCommand(`git push --no-verify origin ${branch}`, worktree), { kind: "defer" });
   assert.deepEqual(laneCommand(`git push origin ${branch} --tags`, worktree), {
     kind: "deny",
@@ -781,6 +828,91 @@ test("lane authorizer allows only proven conventional pushes to the bound origin
   git(worktree, "config", "--unset", `branch.${branch}.pushRemote`);
   git(worktree, "config", "remote.pushDefault", "origin");
   assert.deepEqual(laneCommand(`git remote get-url ${bare}`, worktree), { kind: "defer" });
+});
+
+test("lane authorizer allows one declared push branch without widening destinations", (t) => {
+  const { worktree } = setupLinkedWorktree(t);
+  const branch = `lane/${SESSION_NAME}`;
+  const declared = "agent/pr4";
+  const context = { pushBranch: declared };
+  git(worktree, "branch", declared);
+  assert.deepEqual(laneCommand(`git push origin ${branch}`, worktree, context), { kind: "allow" });
+  assert.deepEqual(laneCommand(`git push origin ${branch}:${declared}`, worktree, context), { kind: "allow" });
+  assert.deepEqual(laneCommand(`git push origin HEAD:refs/heads/${declared}`, worktree, context), { kind: "allow" });
+  assert.deepEqual(laneCommand(`git push origin ${declared}`, worktree, context), { kind: "allow" });
+  for (const command of [
+    `git push origin ${declared}:main`,
+    `git push origin --delete ${declared}`,
+    `git push --del origin ${declared}`,
+    `git push --de origin ${declared}`,
+    `git push -vd origin ${declared}`,
+    "git push --mi origin",
+    `git push --force origin ${branch}:${declared}`,
+    `git push --force-with-lease origin HEAD:${declared}`,
+    `git push origin +${branch}:${declared}`,
+    `git push origin :${declared}`,
+    `git push backup HEAD:${declared}`,
+    "git push origin other",
+  ]) assert.deepEqual(laneCommand(command, worktree, context), {
+    kind: "deny",
+    reason: "lanes may push only lane/<project>-<n>; push that branch instead",
+  }, command);
+  for (const invalid of ["", "main", "master", "trunk", "HEAD", "refs/heads/main", "refs/tags/release", "agent branch", "agent/*", "agent:branch", "+agent"]) {
+    const target = invalid === "" ? "agent-empty" : invalid;
+    assert.deepEqual(laneCommand(`git push origin HEAD:${target}`, worktree, { pushBranch: invalid }), {
+      kind: "deny",
+      reason: "lanes may push only lane/<project>-<n>; push that branch instead",
+    }, invalid);
+  }
+  assert.deepEqual(laneCommand(`git push origin ${branch}:${declared}`, worktree), {
+    kind: "deny",
+    reason: "lanes may push only lane/<project>-<n>; push that branch instead",
+  });
+  const tagOnly = "agent/tag-only";
+  git(worktree, "tag", tagOnly);
+  assert.deepEqual(laneCommand(`git push origin refs/tags/${tagOnly}:${declared}`, worktree, context), {
+    kind: "deny",
+    reason: "lanes may push only lane/<project>-<n>; push that branch instead",
+  });
+  assert.deepEqual(laneCommand(`git push origin refs/tags/${tagOnly}:${branch}`, worktree, context), {
+    kind: "deny",
+    reason: "lanes may push only lane/<project>-<n>; push that branch instead",
+  });
+  assert.deepEqual(laneCommand(`git push origin ${tagOnly}`, worktree, { pushBranch: tagOnly }), {
+    kind: "deny",
+    reason: "lanes may push only lane/<project>-<n>; push that branch instead",
+  });
+  git(worktree, "config", "remote.origin.push", tagOnly);
+  assert.deepEqual(laneCommand("git push", worktree, { pushBranch: tagOnly }), {
+    kind: "deny",
+    reason: "lanes may push only lane/<project>-<n>; push that branch instead",
+  });
+  git(worktree, "config", "--unset", "remote.origin.push");
+  git(worktree, "config", "remote.origin.push", `+${declared}:refs/heads/${declared}`);
+  assert.deepEqual(laneCommand(`git push origin ${declared}`, worktree, context), {
+    kind: "deny",
+    reason: "lanes may push only lane/<project>-<n>; push that branch instead",
+  });
+  git(worktree, "config", "--unset", "remote.origin.push");
+  git(worktree, "config", "push.default", "upstream");
+  git(worktree, "config", `branch.${declared}.merge`, "refs/heads/main");
+  assert.deepEqual(laneCommand(`git push origin ${declared}`, worktree, context), {
+    kind: "deny",
+    reason: "lanes may push only lane/<project>-<n>; push that branch instead",
+  });
+  git(worktree, "config", "--unset", "push.default");
+  git(worktree, "config", `branch.${branch}.pushRemote`, "backup");
+  git(worktree, "config", "push.default", "current");
+  assert.deepEqual(laneCommand("git push", worktree, context), {
+    kind: "deny",
+    reason: "lanes may push only lane/<project>-<n>; push that branch instead",
+  });
+  git(worktree, "config", `branch.${branch}.pushRemote`, "origin");
+  git(worktree, "config", "remote.origin.push", `:refs/heads/${declared}`);
+  assert.deepEqual(laneCommand("git push", worktree, context), {
+    kind: "deny",
+    reason: "lanes may push only lane/<project>-<n>; push that branch instead",
+  });
 });
 
 test("lane authorizer allows routine lane workflows without widening mutation scope", (t) => {
