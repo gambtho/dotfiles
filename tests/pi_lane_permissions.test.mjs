@@ -477,6 +477,12 @@ test("lane authorizer distinguishes safe prior commands from push state changes"
   assert.deepEqual(blockLaneForbiddenBash(`git $NOPE push origin main`, worktree, LANE_CONTEXT), {
     block: true, reason: "opaque shell syntax could hide a merge or push",
   });
+  assert.deepEqual(blockLaneForbiddenBash(`env -S 'git push origin main'`, worktree, LANE_CONTEXT), {
+    block: true, reason: "opaque shell syntax could hide a merge or push",
+  });
+  assert.deepEqual(blockLaneForbiddenBash(`env -v git push origin main`, worktree, LANE_CONTEXT), {
+    block: true, reason: "opaque shell syntax could hide a merge or push",
+  });
   assert.deepEqual(blockLaneForbiddenBash(`time git push origin main`, worktree, LANE_CONTEXT), {
     block: true, reason: "opaque shell syntax could hide a merge or push",
   });
@@ -1234,11 +1240,11 @@ test("lane authorizer handles literal environment prefixes and conservative Bash
     fullCommand: "cd /tmp/other && rm notes.txt",
   }), { kind: "defer" });
   git(worktree, "config", "core.fsmonitor", "true");
-  assert.deepEqual(laneUnits([
+  for (const prefix of ["git status --short", "git diff --check", "git add tracked.txt", "git commit -m ready"]) assert.deepEqual(laneUnits([
     `git push origin ${branch}`,
   ], worktree, {
-    fullCommand: `git status --short && git push origin ${branch}`,
-  }), { kind: "deny", reason: "run `git push` as its own command; an earlier command in this line could change what is pushed" });
+    fullCommand: `${prefix} && git push origin ${branch}`,
+  }), { kind: "deny", reason: "run `git push` as its own command; an earlier command in this line could change what is pushed" }, prefix);
   git(worktree, "config", "core.fsmonitor", "false");
   assert.deepEqual(laneUnits([
     `echo $(git push origin ${branch})`,
