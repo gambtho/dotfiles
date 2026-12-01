@@ -20,6 +20,9 @@ const RM_PROGRAMS = new Set(["rm", "/usr/bin/rm", "/bin/rm"]);
 const GH_PROGRAMS = new Set(["gh", "/usr/bin/gh", "/bin/gh"]);
 const LANE_SESSION_NAME = /^[a-z0-9][a-z0-9-]*-\d+$/;
 const LANE_MERGE_DENIAL_REASON = "lanes never merge; Tom merges";
+const OPAQUE_SHELL_DENIAL_REASON = "opaque shell syntax could hide a merge or push";
+const OPAQUE_SHELL_TOKEN = "\0opaque-shell";
+const OPAQUE_HEREDOC_TOKEN = "\0opaque-heredoc";
 const SCRATCH_ROOTS_KEY = Symbol.for("@gotgenes/dotfiles:lane-permission-scratch-roots");
 
 type ScratchGrant = {
@@ -678,7 +681,7 @@ function withoutHeredocBodies(command: string): string {
               output.push(`${source.slice(bodyIndex + 2, end)}\n`);
               bodyIndex = end;
             } else {
-              output.push("gh pr merge\n");
+              output.push(`${OPAQUE_HEREDOC_TOKEN}\n`);
             }
           } else if (source[bodyIndex] === "`") {
             const end = backtickEnd(source, bodyIndex + 1);
@@ -709,23 +712,16 @@ function commandSubstitutionEnd(command: string, start: number): number | undefi
       if (char === '"') quote = undefined;
       continue;
     }
-    if (/[A-Za-z_]/.test(char)) {
-      const word = command.slice(index).match(/^[A-Za-z_][A-Za-z0-9_]*/)?.[0];
-      if (word) {
-        if (commandStart && word === "case") caseDepths.push(depth);
-        if (commandStart && word === "esac" && caseDepths.length > 0) caseDepths.pop();
-        commandStart = false;
-        index += word.length - 1;
-        continue;
-      }
-    }
-    if (char === "'") {
-      quote = "single";
+    const word = /[A-Za-z_]/.test(char) ? command.slice(index).match(/^[A-Za-z_][A-Za-z0-9_]*/)?.[0] : undefined;
+    if (word) {
+      if (commandStart && word === "case") caseDepths.push(depth);
+      if (commandStart && word === "esac" && caseDepths.at(-1) === depth) caseDepths.pop();
       commandStart = false;
+      index += word.length - 1;
       continue;
     }
-    if (char === '"') {
-      quote = "double";
+    if (char === "'" || char === '"') {
+      quote = char === "'" ? "single" : "double";
       commandStart = false;
       continue;
     }
@@ -750,8 +746,7 @@ function commandSubstitutionEnd(command: string, start: number): number | undefi
         commandStart = true;
         continue;
       }
-      depth -= 1;
-      if (depth === 0) return index;
+      if (--depth === 0) return index;
       commandStart = true;
       continue;
     }
@@ -763,8 +758,8 @@ function commandSubstitutionEnd(command: string, start: number): number | undefi
 
 function backtickEnd(command: string, start: number): number | undefined {
   for (let index = start; index < command.length; index += 1) {
+    if (command[index] === "`") return index;
     if (command[index] === "\\") index += 1;
-    else if (command[index] === "`") return index;
   }
   return undefined;
 }
@@ -777,7 +772,6 @@ function shellTokens(command: string): string[][] {
   let started = false;
   let quote: ShellQuote;
   let ansiTruncated = false;
-
   const flushWord = () => {
     if (!started) return;
     tokens.push(word);
@@ -788,6 +782,10 @@ function shellTokens(command: string): string[][] {
     flushWord();
     if (tokens.length > 0) segments.push(tokens);
     tokens = [];
+  };
+  const appendNested = (start: number, end: number) => {
+    segments.push(...shellTokens(command.slice(start, end)));
+    started = true;
   };
 
   for (let index = 0; index < command.length; index += 1) {
@@ -805,15 +803,13 @@ function shellTokens(command: string): string[][] {
       if (char === "'") {
         quote = undefined;
         ansiTruncated = false;
-      } else if (ansiTruncated) {
-        // Bash discards the rest of an ANSI-C quoted shell word after NUL.
-      } else if (char === "\\") {
+      } else if (!ansiTruncated && char === "\\") {
         const decoded = ansiShellEscape(command, index + 1);
         started = true;
-        if (decoded.text.includes("\0")) ansiTruncated = true;
-        else word += decoded.text;
+        ansiTruncated = decoded.text.includes("\0");
+        if (!ansiTruncated) word += decoded.text;
         index = decoded.next - 1;
-      } else {
+      } else if (!ansiTruncated) {
         started = true;
         word += char;
       }
@@ -823,22 +819,18 @@ function shellTokens(command: string): string[][] {
       if (char === '"') quote = undefined;
       else if (char === "$" && next === "(") {
         const end = commandSubstitutionEnd(command, index + 2);
-        if (end !== undefined) {
-          segments.push(...shellTokens(command.slice(index + 2, end)));
+        if (end === undefined) segments.push([OPAQUE_SHELL_TOKEN]);
+        else {
+          appendNested(index + 2, end);
           index = end;
-          started = true;
-        } else {
-          segments.push(["gh", "pr", "merge"]);
         }
       } else if (char === "`") {
         const end = backtickEnd(command, index + 1);
         if (end !== undefined) {
-          segments.push(...shellTokens(command.slice(index + 1, end)));
+          appendNested(index + 1, end);
           index = end;
-          started = true;
         }
-      }
-      else if (char === "\\" && (next === "\n" || next === '"' || next === "\\" || next === "$" || next === "`")) {
+      } else if (char === "\\" && (next === "\n" || next === '"' || next === "\\" || next === "$" || next === "`")) {
         if (next === "\n") index += 1;
         else {
           started = true;
@@ -851,6 +843,7 @@ function shellTokens(command: string): string[][] {
       }
       continue;
     }
+
     if (char === "'" || (char === "$" && next === "'")) {
       started = true;
       quote = char === "$" ? "ansi-single" : "single";
@@ -866,9 +859,8 @@ function shellTokens(command: string): string[][] {
     if (char === "`") {
       const end = backtickEnd(command, index + 1);
       if (end !== undefined) {
-        segments.push(...shellTokens(command.slice(index + 1, end)));
+        appendNested(index + 1, end);
         index = end;
-        started = true;
       }
       continue;
     }
@@ -899,9 +891,9 @@ function shellTokens(command: string): string[][] {
         started = false;
       } else flushWord();
       index += 1;
-      while (index < command.length && ["<", ">", "&", "|"].includes(command[index]!)) index += 1;
+      while (index < command.length && "<>&|".includes(command[index]!)) index += 1;
       while (index < command.length && (command[index] === " " || command[index] === "\t")) index += 1;
-      const redirectOperandStart = index;
+      const redirectStart = index;
       let redirectQuote: ShellQuote;
       while (index < command.length) {
         const redirectChar = command[index]!;
@@ -909,16 +901,12 @@ function shellTokens(command: string): string[][] {
           if (redirectChar === "'") redirectQuote = undefined;
         } else if (redirectQuote === "double") {
           if (redirectChar === '"') redirectQuote = undefined;
-        } else if (redirectChar === "'" || redirectChar === '"') {
-          redirectQuote = redirectChar === "'" ? "single" : "double";
-        } else if (redirectChar === "\\") {
-          index += 1;
-        } else if (/\s/.test(redirectChar) || ";|&()<>".includes(redirectChar)) {
-          break;
-        }
+        } else if (redirectChar === "'" || redirectChar === '"') redirectQuote = redirectChar === "'" ? "single" : "double";
+        else if (redirectChar === "\\") index += 1;
+        else if (/\s/.test(redirectChar) || ";|&()<>".includes(redirectChar)) break;
         index += 1;
       }
-      const operand = command.slice(redirectOperandStart, index);
+      const operand = command.slice(redirectStart, index);
       if (operand) segments.push(...shellTokens(operand));
       index -= 1;
       continue;
@@ -997,6 +985,14 @@ function shellAssignment(token: string): boolean {
   return /^[A-Za-z_][A-Za-z0-9_]*=/.test(token);
 }
 
+const SHELL_WRAPPER_PROGRAMS = ["command", "exec", "nohup"] as const;
+const SHELL_CONTROL_WORDS = new Set(["!", "{", "}", "if", "then", "else", "elif", "do", "while", "until", "for", "case", "fi", "done", "esac"]);
+const NESTED_SHELL_PROGRAMS = ["sh", "bash", "zsh", "dash", "ksh"] as const;
+
+function commandMatches(token: string, names: readonly string[]): boolean {
+  return names.some((name) => commandProgram(token, name));
+}
+
 function leadingCommand(
   tokens: readonly string[],
   cwd: string,
@@ -1024,60 +1020,77 @@ function leadingCommand(
           const name = token.slice(0, token.indexOf("="));
           unsafeGitEnvironment ||= name.startsWith("GIT_") && name !== "GIT_PAGER";
           index += 1;
-          continue;
-        }
-        if (token === "-" || token === "--ignore-environment" || token === "-i") {
+        } else if (token === "-" || token === "--ignore-environment" || token === "-i" || token.startsWith("--unset=") || /^-u.+/.test(token)) {
           index += 1;
-          continue;
-        }
-        if (token.startsWith("--unset=") || /^-u.+/.test(token)) {
-          index += 1;
-          continue;
-        }
-        if (["-u", "--unset"].includes(token)) {
+        } else if (token === "-u" || token === "--unset") index += 2;
+        else if (token === "-C" || token === "--chdir") {
+          if (tokens[index + 1]) effectiveCwd = resolve(effectiveCwd, tokens[index + 1]!);
           index += 2;
-          continue;
-        }
-        if (["-C", "--chdir"].includes(token)) {
-          const directory = tokens[index + 1];
-          if (directory) effectiveCwd = resolve(effectiveCwd, directory);
-          index += 2;
-          continue;
-        }
-        if (token.startsWith("--chdir=")) {
+        } else if (token.startsWith("--chdir=")) {
           effectiveCwd = resolve(effectiveCwd, token.slice("--chdir=".length));
           index += 1;
-          continue;
-        }
-        if (token === "--") {
-          index += 1;
+        } else {
+          if (token === "--") index += 1;
           break;
         }
-        break;
       }
       continue;
     }
-    if (["command", "exec", "nohup"].some((name) => commandProgram(program, name))) {
+    if (commandMatches(program, SHELL_WRAPPER_PROGRAMS)) {
       index += 1;
       while (tokens[index]?.startsWith("-")) {
-        if (["-a", "--argv0"].includes(tokens[index]!)) index += 1;
+        if (tokens[index] === "-a" || tokens[index] === "--argv0") index += 1;
         index += 1;
       }
       continue;
     }
-    if (["!", "{", "}", "if", "then", "else", "elif", "do", "while", "until", "for", "case", "fi", "done", "esac"].includes(program)) {
+    if (SHELL_CONTROL_WORDS.has(program)) {
       index += 1;
       continue;
     }
     break;
   }
   const remaining = tokens[index] ?? "";
-  const unsafeTraversal = commandProgram(remaining, "env") ||
-    ["command", "exec", "nohup"].some((name) => commandProgram(remaining, name)) ||
-    ["!", "{", "}", "if", "then", "else", "elif", "do", "while", "until", "for", "case", "fi", "done", "esac"].includes(remaining);
   return remaining
-    ? { index, cwd: effectiveCwd, unsafeGitEnvironment, unsafeTraversal }
+    ? {
+      index,
+      cwd: effectiveCwd,
+      unsafeGitEnvironment,
+      unsafeTraversal: commandProgram(remaining, "env") || commandMatches(remaining, SHELL_WRAPPER_PROGRAMS) || SHELL_CONTROL_WORDS.has(remaining),
+    }
     : undefined;
+}
+
+type ShellExecution =
+  | { kind: "command"; tokens: string[]; cwd: string; unsafeGitEnvironment: boolean }
+  | { kind: "opaque"; publicationRelevant: boolean; cwd: string; unsafeGitEnvironment: boolean };
+
+function shellGlobMatches(pattern: string, target: string): boolean {
+  if (pattern.length === 0) return target.length === 0;
+  if (pattern[0] === "*") return shellGlobMatches(pattern.slice(1), target) ||
+    (target.length > 0 && shellGlobMatches(pattern, target.slice(1)));
+  if (pattern[0] === "?" || pattern[0] === target[0]) {
+    return target.length > 0 && shellGlobMatches(pattern.slice(1), target.slice(1));
+  }
+  return false;
+}
+
+function publicationToken(tokens: readonly string[]): boolean {
+  return tokens.some((token) => {
+    if (commandProgram(token, "gh") || commandProgram(token, "git")) return true;
+    if (!/[?*[{]/.test(token)) return false;
+    if (token.includes("[") || token.includes("{")) return true;
+    const basename = token.replace(/\\/g, "/").split("/").at(-1)!;
+    return shellGlobMatches(basename, "gh") || shellGlobMatches(basename, "git");
+  });
+}
+
+function publicationText(command: string, depth = 0): boolean {
+  if ((command.match(/\$\(/g)?.length ?? 0) > 1) return true;
+  if (/(?:^|[^A-Za-z0-9_])(?:gh|git)(?:$|[^A-Za-z0-9_])/.test(command)) return true;
+  return shellTokens(command).some((tokens) => publicationToken(tokens) ||
+    tokens.some((token) => /[\s'"$`]/.test(token) &&
+      (depth >= 16 || publicationText(token, depth + 1))));
 }
 
 function executedShellCommands(
@@ -1085,41 +1098,44 @@ function executedShellCommands(
   cwd: string,
   depth = 0,
   inheritedUnsafeGitEnvironment = false,
-): Array<{ tokens: string[]; cwd: string; unsafeGitEnvironment: boolean }> {
+): ShellExecution[] {
   if (depth > 4) return [{
-    tokens: ["gh", "pr", "merge"],
+    kind: "opaque",
+    publicationRelevant: true,
     cwd,
     unsafeGitEnvironment: inheritedUnsafeGitEnvironment,
   }];
-  const commands: Array<{ tokens: string[]; cwd: string; unsafeGitEnvironment: boolean }> = [];
+  const commands: ShellExecution[] = [];
   for (const segment of shellTokens(command)) {
+    if (segment.includes(OPAQUE_SHELL_TOKEN) || segment.includes(OPAQUE_HEREDOC_TOKEN)) {
+      commands.push({
+        kind: "opaque",
+        publicationRelevant: segment.includes(OPAQUE_HEREDOC_TOKEN) || publicationText(command),
+        cwd,
+        unsafeGitEnvironment: inheritedUnsafeGitEnvironment,
+      });
+      continue;
+    }
     const leading = leadingCommand(segment, cwd);
     if (!leading) continue;
+    const unsafeGitEnvironment = inheritedUnsafeGitEnvironment || leading.unsafeGitEnvironment;
     if (leading.unsafeTraversal) {
       commands.push({
-        tokens: ["gh", "pr", "merge"],
+        kind: "opaque",
+        publicationRelevant: true,
         cwd: leading.cwd,
-        unsafeGitEnvironment: inheritedUnsafeGitEnvironment || leading.unsafeGitEnvironment,
+        unsafeGitEnvironment,
       });
       continue;
     }
     const tokens = segment.slice(leading.index);
-    if (["sh", "bash", "zsh", "dash", "ksh"].some((name) => commandProgram(tokens[0] ?? "", name))) {
-      const cOption = tokens.findIndex((token) => token.includes("c") && token.startsWith("-"));
+    if (commandMatches(tokens[0] ?? "", NESTED_SHELL_PROGRAMS)) {
+      const cOption = tokens.findIndex((token) => token.startsWith("-") && token.includes("c"));
       const nested = cOption >= 0 ? tokens[cOption + 1] : undefined;
-      if (nested) commands.push(...executedShellCommands(
-        nested,
-        leading.cwd,
-        depth + 1,
-        inheritedUnsafeGitEnvironment || leading.unsafeGitEnvironment,
-      ));
+      if (nested) commands.push(...executedShellCommands(nested, leading.cwd, depth + 1, unsafeGitEnvironment));
       continue;
     }
-    commands.push({
-      tokens,
-      cwd: leading.cwd,
-      unsafeGitEnvironment: inheritedUnsafeGitEnvironment || leading.unsafeGitEnvironment,
-    });
+    commands.push({ kind: "command", tokens, cwd: leading.cwd, unsafeGitEnvironment });
   }
   return commands;
 }
@@ -1195,6 +1211,41 @@ function gitPushInvocation(
     : undefined;
 }
 
+function gitReadFirst(read: GitRead): string | undefined {
+  return read.state === "value" ? read.lines[0] : undefined;
+}
+
+function hasPattern(value: string): boolean {
+  return value.includes("*") || value.includes("?") || value.includes("[");
+}
+
+function laneDestination(destination: string, laneBranch: string): boolean {
+  return destination === laneBranch || destination === `refs/heads/${laneBranch}`;
+}
+
+function remotePushPolicy(
+  repo: RepoInfo,
+  remote: string,
+  laneBranch: string,
+  sourceRefspec?: string,
+): { configured: boolean; escapes: boolean; failed: boolean } {
+  const configuredRefspecs = configAll(repo.root, `remote.${remote}.push`);
+  if (configuredRefspecs.state === "failed") return { configured: false, escapes: true, failed: true };
+  if (configuredRefspecs.state !== "value" || configuredRefspecs.lines.length === 0) {
+    return { configured: false, escapes: false, failed: false };
+  }
+  const requested = sourceRefspec?.replace(/^refs\/heads\//, "");
+  const escapes = configuredRefspecs.lines.some((configured) => {
+    const normalized = configured.replace(/^\+/, "");
+    const source = normalized.includes(":") ? normalized.slice(0, normalized.indexOf(":")) : normalized;
+    const sourceName = source.replace(/^refs\/heads\//, "");
+    const destination = normalized.includes(":") ? normalized.slice(normalized.indexOf(":") + 1) : normalized;
+    if (requested && !(sourceName === requested || hasPattern(source))) return false;
+    return hasPattern(destination) || !laneDestination(destination, laneBranch);
+  });
+  return { configured: true, escapes, failed: false };
+}
+
 function pushesAwayFromLaneBranch(
   tokens: readonly string[],
   cwd: string,
@@ -1206,6 +1257,7 @@ function pushesAwayFromLaneBranch(
   if (!invocation) return false;
   const { args, repo, unsafeImplicit, unsafeRepository } = invocation;
   if (unsafeRepository) return true;
+
   const operands: string[] = [];
   let selectedRepository: string | undefined;
   let dryRun = false;
@@ -1214,154 +1266,97 @@ function pushesAwayFromLaneBranch(
   let recurseSubmodules = repo?.recurseSubmodules ?? false;
   for (let index = 0; index < args.length; index += 1) {
     const token = args[index]!;
-    if (token === "--dry-run" || token === "-n") {
-      dryRun = true;
-      continue;
-    }
-    if (token === "--no-dry-run") {
-      dryRun = false;
-      continue;
-    }
-    if (token === "--all" || token === "--branches" || token === "--mirror" || token === "--tags") {
-      bulkPush = true;
-      continue;
-    }
-    if (token === "--follow-tags") {
-      publishTags = true;
-      continue;
-    }
-    if (token === "--no-follow-tags") {
-      publishTags = false;
-      continue;
-    }
-    if (token === "--no-recurse-submodules") {
-      recurseSubmodules = false;
-      continue;
-    }
-    if (token === "--recurse-submodules") {
-      recurseSubmodules = true;
-      continue;
-    }
-    if (token.startsWith("--recurse-submodules=")) {
-      recurseSubmodules = token.slice("--recurse-submodules=".length) !== "no";
-      continue;
-    }
-    if (["--repo", "--receive-pack", "--push-option", "-o"].includes(token)) {
-      if (token === "--repo") selectedRepository = args[index + 1];
-      index += 1;
-      continue;
-    }
-    if (token.startsWith("--repo=")) {
-      selectedRepository = token.slice("--repo=".length);
-      continue;
-    }
     if (token === "--") {
       operands.push(...args.slice(index + 1));
       break;
     }
-    if (token.startsWith("-")) continue;
-    operands.push(token);
+    if (token === "--dry-run" || token === "-n") dryRun = true;
+    else if (token === "--no-dry-run") dryRun = false;
+    else if (token === "--all" || token === "--branches" || token === "--mirror" || token === "--tags") bulkPush = true;
+    else if (token === "--follow-tags") publishTags = true;
+    else if (token === "--no-follow-tags") publishTags = false;
+    else if (token === "--no-recurse-submodules") recurseSubmodules = false;
+    else if (token === "--recurse-submodules") recurseSubmodules = true;
+    else if (token.startsWith("--recurse-submodules=")) recurseSubmodules = token.slice("--recurse-submodules=".length) !== "no";
+    else if (token === "--repo") {
+      selectedRepository = args[index + 1];
+      index += 1;
+    } else if (token.startsWith("--repo=")) selectedRepository = token.slice("--repo=".length);
+    else if (token === "--receive-pack" || token === "--push-option" || token === "-o") index += 1;
+    else if (!token.startsWith("-")) operands.push(token);
   }
+
   if (dryRun) return false;
   if (bulkPush || publishTags || recurseSubmodules) return true;
-  const refspecs = operands.slice(operands.length > 0 ? 1 : 0);
-  const laneBranch = context.laneBranch ?? (
-    context.sessionName && LANE_SESSION_NAME.test(context.sessionName)
-      ? `lane/${context.sessionName}`
-      : undefined
-  );
+  const laneBranch = context.laneBranch ?? (context.sessionName && LANE_SESSION_NAME.test(context.sessionName)
+    ? `lane/${context.sessionName}`
+    : undefined);
   if (laneBranch && repo?.defaultBranch === laneBranch) return true;
   if (priorMayChangeState || unsafeImplicit) return true;
+
+  const explicitRemote = operands[0] ?? selectedRepository;
+  const refspecs = operands.slice(operands.length > 0 ? 1 : 0);
   if (refspecs.length === 0) {
     if (!laneBranch || !repo || repo.branch !== laneBranch) return true;
     const branchPushRemote = configRead(repo.root, `branch.${laneBranch}.pushRemote`);
     const defaultPushRemote = configRead(repo.root, "remote.pushDefault");
     const branchRemote = configRead(repo.root, `branch.${laneBranch}.remote`);
     if ([branchPushRemote, defaultPushRemote, branchRemote].some((read) => read.state === "failed")) return true;
-    const first = (read: GitRead) => read.state === "value" ? read.lines[0] : undefined;
-    const effectiveRemote = (operands.length > 0 ? operands[0] : selectedRepository) ??
-      first(branchPushRemote) ?? first(defaultPushRemote) ?? first(branchRemote) ?? "origin";
+    const effectiveRemote = explicitRemote ??
+      gitReadFirst(branchPushRemote) ?? gitReadFirst(defaultPushRemote) ?? gitReadFirst(branchRemote) ?? "origin";
     if (/^[A-Za-z0-9_.-]+$/.test(effectiveRemote)) {
       const mirror = configRead(repo.root, `remote.${effectiveRemote}.mirror`, true);
-      if (mirror.state === "failed" || (mirror.state === "value" && mirror.lines[0] === "true")) return true;
-      const configuredRefspecs = configAll(repo.root, `remote.${effectiveRemote}.push`);
-      if (configuredRefspecs.state === "failed") return true;
-      if (configuredRefspecs.state === "value" && configuredRefspecs.lines.length > 0) {
-        return configuredRefspecs.lines.some((refspec) => {
-          const normalized = refspec.replace(/^\+/, "");
-          const destination = normalized.includes(":")
-            ? normalized.slice(normalized.indexOf(":") + 1)
-            : normalized;
-          return destination.includes("*") || destination.includes("?") || destination.includes("[") ||
-            (destination !== laneBranch && destination !== `refs/heads/${laneBranch}`);
-        });
-      }
+      if (mirror.state === "failed" || gitReadFirst(mirror) === "true") return true;
+      const remotePolicy = remotePushPolicy(repo, effectiveRemote, laneBranch);
+      if (remotePolicy.failed || remotePolicy.escapes) return true;
+      if (remotePolicy.configured) return false;
     }
     const pushDefault = configRead(repo.root, "push.default");
     if (pushDefault.state === "failed") return true;
-    const mode = pushDefault.state === "value" ? pushDefault.lines[0] : "simple";
+    const mode = gitReadFirst(pushDefault) ?? "simple";
     if (mode === "matching" || mode === "nothing") return true;
-    if (mode === "simple" && effectiveRemote !== first(branchRemote)) return false;
+    if (mode === "simple" && effectiveRemote !== gitReadFirst(branchRemote)) return false;
     if (mode === "simple" || mode === "upstream") {
       const merge = configRead(repo.root, `branch.${laneBranch}.merge`);
       if (merge.state === "failed") return true;
       if (merge.state === "unset" && mode === "simple") {
         const autoSetup = configRead(repo.root, "push.autoSetupRemote", true);
-        if (autoSetup.state === "value" && autoSetup.lines[0] === "true") return false;
+        if (gitReadFirst(autoSetup) === "true") return false;
       }
-      return merge.state !== "value" || merge.lines[0] !== `refs/heads/${laneBranch}`;
+      return gitReadFirst(merge) !== `refs/heads/${laneBranch}`;
     }
     return mode !== "current";
   }
+
   for (const token of refspecs) {
     const refspec = token.replace(/^\+/, "");
     if (!refspec.includes(":")) {
-      if (priorMayChangeState || unsafeImplicit) return true;
-      const explicitRemote = operands.length > 0 ? operands[0] : selectedRepository;
-      if (repo && explicitRemote && /^[A-Za-z0-9_.-]+$/.test(explicitRemote)) {
-        const configuredRefspecs = configAll(repo.root, `remote.${explicitRemote}.push`);
-        if (configuredRefspecs.state === "failed") return true;
-        if (configuredRefspecs.state === "value" && configuredRefspecs.lines.some((configured) => {
-          const normalized = configured.replace(/^\+/, "");
-          const source = normalized.includes(":") ? normalized.slice(0, normalized.indexOf(":")) : normalized;
-          const requested = refspec.replace(/^refs\/heads\//, "");
-          const sourceName = source.replace(/^refs\/heads\//, "");
-          const applies = sourceName === requested || source.includes("*") || source.includes("?") || source.includes("[");
-          if (!applies) return false;
-          const destination = normalized.includes(":") ? normalized.slice(normalized.indexOf(":") + 1) : normalized;
-          return destination !== laneBranch && destination !== `refs/heads/${laneBranch}`;
-        })) return true;
+      if (repo && laneBranch && explicitRemote && /^[A-Za-z0-9_.-]+$/.test(explicitRemote)) {
+        const remotePolicy = remotePushPolicy(repo, explicitRemote, laneBranch, refspec);
+        if (remotePolicy.failed || remotePolicy.escapes) return true;
       }
-      if (repo && laneBranch) {
-        const pushDefault = configRead(repo.root, "push.default");
-        if (pushDefault.state === "value" && pushDefault.lines[0] === "upstream") {
-          const merge = configRead(repo.root, `branch.${laneBranch}.merge`);
-          if (merge.state === "failed" || merge.state !== "value" || merge.lines[0] !== `refs/heads/${laneBranch}`) return true;
-        }
+      if (repo && laneBranch && gitReadFirst(configRead(repo.root, "push.default")) === "upstream") {
+        const merge = configRead(repo.root, `branch.${laneBranch}.merge`);
+        if (merge.state !== "value" || merge.lines[0] !== `refs/heads/${laneBranch}`) return true;
       }
     }
-    if (
-      refspec === ":" ||
-      refspec.includes("*") ||
-      refspec.includes("?") ||
-      refspec.includes("[")
-    ) return true;
+    if (refspec === ":" || hasPattern(refspec)) return true;
     const destination = refspec.includes(":") ? refspec.slice(refspec.indexOf(":") + 1) : refspec;
-    if (!laneBranch || (destination !== laneBranch && destination !== `refs/heads/${laneBranch}`)) return true;
+    if (!laneBranch || !laneDestination(destination, laneBranch)) return true;
   }
   return false;
 }
 
 function braceContains(token: string, word: string): boolean {
-  if (!token.startsWith("{") || !token.endsWith("}")) return false;
-  return token.slice(1, -1).split(",").some((part) => part.replace(/^['"]|['"]$/g, "") === word);
+  return token.startsWith("{") && token.endsWith("}") &&
+    token.slice(1, -1).split(",").some((part) => part.replace(/^['"]|['"]$/g, "") === word);
 }
 
 function ghPrSubcommand(args: readonly string[]): string | undefined {
   let prIndex = -1;
   for (let index = 0; index < args.length; index += 1) {
     const token = args[index]!;
-    if (["-R", "--repo", "--hostname"].includes(token)) {
+    if (token === "-R" || token === "--repo" || token === "--hostname") {
       index += 1;
       continue;
     }
@@ -1378,21 +1373,23 @@ function ghPrSubcommand(args: readonly string[]): string | undefined {
       index += 1;
       continue;
     }
-    if (token.startsWith("--repo=") || token.startsWith("-R=") || token.startsWith("-R") && token.length > 2) {
-      continue;
-    }
-    if (token.startsWith("-")) continue;
-    return token === "merge" || braceContains(token, "merge") ? "merge" : token;
+    if (token.startsWith("--repo=") || token.startsWith("-R=") || token.startsWith("-R") && token.length > 2) continue;
+    if (!token.startsWith("-")) return token === "merge" || braceContains(token, "merge") ? "merge" : token;
   }
   return undefined;
 }
+
+const GH_API_OPTIONS_WITH_VALUE = new Set([
+  "--input", "--raw-field", "--field", "-f", "-F", "-H", "--header",
+  "--hostname", "--cache", "--jq", "-q", "--template", "-t", "--preview", "-p",
+]);
 
 function ghApiFacts(args: readonly string[]): {
   endpoint?: string;
   method?: string;
   values: readonly string[];
 } {
-  const apiIndex = args.findIndex((token) => token === "api");
+  const apiIndex = args.indexOf("api");
   if (apiIndex < 0) return { values: [] };
   const values = args.slice(apiIndex + 1);
   let endpoint: string | undefined;
@@ -1401,8 +1398,8 @@ function ghApiFacts(args: readonly string[]): {
     const token = values[index]!;
     if (token.startsWith("{") && token.endsWith("}")) {
       const alternatives = token.slice(1, -1).split(",");
-      const braceEndpoint = alternatives.find((part) => !part.startsWith("-") && part.includes("/") || part.includes("graphql"));
-      if (braceEndpoint && endpoint === undefined) endpoint = braceEndpoint.replace(/^['"]|['"]$/g, "");
+      const braceEndpoint = alternatives.find((part) => (!part.startsWith("-") && part.includes("/")) || part.includes("graphql"));
+      if (!endpoint && braceEndpoint) endpoint = braceEndpoint.replace(/^['"]|['"]$/g, "");
       if (alternatives.some((part) => /^-?[XfF]/.test(part) || part.includes("--method"))) method = "POST";
       if (braceEndpoint || method) continue;
     }
@@ -1411,27 +1408,14 @@ function ghApiFacts(args: readonly string[]): {
       method = "POST";
       continue;
     }
-    if (token === "--method" || token === "-X") {
-      method = values[++index];
-    } else if (token.startsWith("--method=")) {
-      method = token.slice("--method=".length);
-    } else if (compactMethod) {
-      method = compactMethod;
-    } else if (/^-[^-]*[fF]./.test(token) || token.includes("{-") && /[fF]/.test(token)) {
-      method = "POST";
-    } else if ([
-      "--input", "--raw-field", "--field", "-f", "-F", "-H", "--header",
-      "--hostname", "--cache", "--jq", "-q", "--template", "-t",
-      "--preview", "-p",
-    ].includes(token)) {
-      index += 1;
-    } else if (/^(?:--input|--raw-field|--field|-f|-F|-H|--header|--hostname|--cache|--jq|--template|--preview)=/.test(token)) {
+    if (token === "--method" || token === "-X") method = values[++index];
+    else if (token.startsWith("--method=")) method = token.slice("--method=".length);
+    else if (compactMethod) method = compactMethod;
+    else if (/^-[^-]*[fF]./.test(token) || token.includes("{-") && /[fF]/.test(token)) method = "POST";
+    else if (GH_API_OPTIONS_WITH_VALUE.has(token)) index += 1;
+    else if (/^(?:--input|--raw-field|--field|-f|-F|-H|--header|--hostname|--cache|--jq|--template|--preview)=/.test(token) || token.startsWith("-H") && token.length > 2) {
       continue;
-    } else if (token.startsWith("-H") && token.length > 2) {
-      continue;
-    } else if (!token.startsWith("-") && endpoint === undefined) {
-      endpoint = token;
-    }
+    } else if (!token.startsWith("-") && endpoint === undefined) endpoint = token;
   }
   return { endpoint, method, values };
 }
@@ -1439,57 +1423,35 @@ function ghApiFacts(args: readonly string[]): {
 function graphqlHasForbiddenField(source: string): boolean {
   const tokens = graphqlTokens(source);
   if (!tokens) return false;
-  for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index]!;
-    if (
-      token.kind === "name" &&
-      (token.text === "mergePullRequest" || token.text === "enablePullRequestAutoMerge") &&
-      tokens[index - 1]?.text !== "$" &&
-      tokens[index - 1]?.text !== "..." &&
-      tokens[index - 1]?.text !== "query" &&
-      tokens[index - 1]?.text !== "mutation" &&
-      tokens[index - 1]?.text !== "fragment" &&
-      tokens[index + 1]?.text !== ":"
-    ) return true;
-  }
-  return false;
-}
-
-function graphqlQueryValues(values: readonly string[]): string[] {
-  const queries: string[] = [];
-  for (let index = 0; index < values.length; index += 1) {
-    const token = values[index]!;
-    let field: string | undefined;
-    if (["-f", "--raw-field", "-F", "--field"].includes(token)) field = values[++index];
-    else if (token.startsWith("-f") || token.startsWith("-F")) field = token.slice(2).replace(/^=/, "");
-    else if (token.startsWith("--raw-field=") || token.startsWith("--field=")) {
-      field = token.slice(token.indexOf("=") + 1);
-    }
-    if (!field) continue;
-    const separator = field.indexOf("=");
-    if (separator < 1 || field.slice(0, separator) !== "query") continue;
-    const value = field.slice(separator + 1);
-    if (!value.startsWith("@")) queries.push(value);
-  }
-  return queries;
-}
-
-function graphqlHasFileInput(values: readonly string[]): boolean {
-  return values.some((token, index) =>
-    token === "--input" ||
-    token.startsWith("--input=") ||
-    (token === "-F" || token === "--field") && values[index + 1]?.startsWith("query=@") === true ||
-    token.startsWith("--field=query=@") ||
-    token.startsWith("-Fquery=@") ||
-    token.startsWith("-F=query=@")
-  );
+  return tokens.some((token, index) =>
+    token.kind === "name" &&
+    (token.text === "mergePullRequest" || token.text === "enablePullRequestAutoMerge") &&
+    tokens[index - 1]?.text !== "$" &&
+    tokens[index - 1]?.text !== "..." &&
+    tokens[index - 1]?.text !== "query" &&
+    tokens[index - 1]?.text !== "mutation" &&
+    tokens[index - 1]?.text !== "fragment" &&
+    tokens[index + 1]?.text !== ":");
 }
 
 function graphqlPayloadMayMerge(values: readonly string[]): boolean {
-  if (graphqlHasFileInput(values)) return true;
-  if (values.some((value) => value.startsWith("{") && value.endsWith("}") &&
-      /\b(?:mergePullRequest|enablePullRequestAutoMerge)\b/.test(value))) return true;
-  return graphqlQueryValues(values).some(graphqlHasForbiddenField);
+  if (values.some((value) => value.startsWith("{") && value.endsWith("}") && /\b(?:mergePullRequest|enablePullRequestAutoMerge)\b/.test(value))) return true;
+  for (let index = 0; index < values.length; index += 1) {
+    const token = values[index]!;
+    if (token === "--input" || token.startsWith("--input=")) return true;
+    let field: string | undefined;
+    if (token === "-f" || token === "--raw-field" || token === "-F" || token === "--field") field = values[++index];
+    else if (token.startsWith("-f") || token.startsWith("-F")) field = token.slice(2).replace(/^=/, "");
+    else if (token.startsWith("--raw-field=") || token.startsWith("--field=")) field = token.slice(token.indexOf("=") + 1);
+    if (!field) continue;
+    if ((token === "-F" || token === "--field" || token.startsWith("-F") || token.startsWith("--field=")) && field.startsWith("query=@")) return true;
+    const separator = field.indexOf("=");
+    if (separator >= 1 && field.slice(0, separator) === "query") {
+      const value = field.slice(separator + 1);
+      if (!value.startsWith("@") && graphqlHasForbiddenField(value)) return true;
+    }
+  }
+  return false;
 }
 
 function forbiddenGhMutation(tokens: readonly string[]): boolean {
@@ -1497,7 +1459,7 @@ function forbiddenGhMutation(tokens: readonly string[]): boolean {
   const args = tokens.slice(1);
   if (ghPrSubcommand(args) === "merge") return true;
   const { endpoint, method, values } = ghApiFacts(args);
-  if (endpoint === undefined) return false;
+  if (!endpoint) return false;
   let decodedEndpoint = endpoint;
   try {
     decodedEndpoint = decodeURIComponent(endpoint);
@@ -1505,19 +1467,15 @@ function forbiddenGhMutation(tokens: readonly string[]): boolean {
     return true;
   }
   const lowerEndpoint = decodedEndpoint.toLowerCase();
-  const mutatingMethod = method !== undefined && method.toLowerCase() !== "get";
-  if (mutatingMethod && lowerEndpoint.includes("/pulls/") && /\/merge(?:[/?#]|$)/.test(lowerEndpoint)) {
-    return true;
-  }
-  const graphql = lowerEndpoint === "graphql" || /(?:^|\/)graphql(?:[/?#]|$)/.test(lowerEndpoint);
-  if (!graphql) return false;
-  return graphqlPayloadMayMerge(values);
+  if (method !== undefined && method.toLowerCase() !== "get" && lowerEndpoint.includes("/pulls/") && /\/merge(?:[/?#]|$)/.test(lowerEndpoint)) return true;
+  return (lowerEndpoint === "graphql" || /(?:^|\/)graphql(?:[/?#]|$)/.test(lowerEndpoint)) && graphqlPayloadMayMerge(values);
 }
+
+const GIT_STATE_READ_COMMANDS = new Set(["status", "diff", "log", "show", "rev-parse", "branch"]);
 
 function mayChangePushState(tokens: readonly string[]): boolean {
   if (tokens[0] === "pwd") return false;
   if (!commandProgram(tokens[0] ?? "", "git")) return true;
-  const ignored = new Set(["status", "diff", "log", "show", "rev-parse", "branch"]);
   for (let index = 1; index < tokens.length; index += 1) {
     const token = tokens[index]!;
     if (["-C", "-c", "--git-dir", "--work-tree", "--config-env"].includes(token)) {
@@ -1525,7 +1483,7 @@ function mayChangePushState(tokens: readonly string[]): boolean {
       continue;
     }
     if (token.startsWith("-")) continue;
-    return !ignored.has(token) ||
+    return !GIT_STATE_READ_COMMANDS.has(token) ||
       (token === "branch" && tokens.slice(index + 1).some((arg) => arg !== "--show-current"));
   }
   return true;
@@ -1537,24 +1495,27 @@ function laneForbiddenMutationReason(
   context: LaneAuthorizationContext,
 ): string | undefined {
   const executions = executedShellCommands(command, cwd);
-  if (!executions.some(({ tokens }) =>
-    commandProgram(tokens[0] ?? "", "gh") || commandProgram(tokens[0] ?? "", "git")
-  )) return undefined;
-  if (!isLaneDenialSession(cwd, context)) return undefined;
+  const hasPublicationCommand = executions.some((execution) =>
+    execution.kind === "command"
+      ? commandProgram(execution.tokens[0] ?? "", "gh") || commandProgram(execution.tokens[0] ?? "", "git")
+      : execution.publicationRelevant);
+  if (!hasPublicationCommand || !isLaneDenialSession(cwd, context)) return undefined;
+
   const repo = linkedRepoInfo(cwd, true);
-  const inheritedUnsafeGitEnvironment =
-    inheritedGitEnvironment(context.env ?? process.env) || inheritedGitEnvironment(process.env);
-  for (let index = 0; index < executions.length; index += 1) {
-    const execution = executions[index]!;
-    const priorMayChangeState = executions.slice(0, index).some(({ tokens }) => mayChangePushState(tokens));
+  const inheritedUnsafeGitEnvironment = inheritedGitEnvironment(context.env ?? process.env) || inheritedGitEnvironment(process.env);
+  let priorMayChangeState = false;
+  for (const execution of executions) {
+    if (execution.kind === "opaque") {
+      if (execution.publicationRelevant) return OPAQUE_SHELL_DENIAL_REASON;
+      priorMayChangeState = true;
+      continue;
+    }
     if (
-      ((inheritedUnsafeGitEnvironment || execution.unsafeGitEnvironment) &&
-        gitPushInvocation(execution.tokens, execution.cwd, repo) !== undefined) ||
+      ((inheritedUnsafeGitEnvironment || execution.unsafeGitEnvironment) && gitPushInvocation(execution.tokens, execution.cwd, repo) !== undefined) ||
       forbiddenGhMutation(execution.tokens) ||
       pushesAwayFromLaneBranch(execution.tokens, execution.cwd, context, repo, priorMayChangeState)
-    ) {
-      return LANE_MERGE_DENIAL_REASON;
-    }
+    ) return LANE_MERGE_DENIAL_REASON;
+    priorMayChangeState ||= mayChangePushState(execution.tokens);
   }
   return undefined;
 }
