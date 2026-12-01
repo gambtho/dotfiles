@@ -493,6 +493,8 @@ test("lane authorizer distinguishes safe prior commands from push state changes"
     'echo ${PWD:HOME=0}',
     "git log -1 --format='ref: refs/heads/main' --output=.git/config",
     'git log -1 "$OUT"',
+    "git add $[PATH=0]",
+    "git commit -m $[PATH=0]",
     `git --namespace commit config remote.origin.push HEAD:refs/heads/main`,
     "git status --short > .git/config",
   ]) {
