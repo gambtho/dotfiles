@@ -703,11 +703,16 @@ const RELAXED_PIPELINE_CASES: PipelineCase[] = [
     pattern: "*curl *-fsSLO*",
   },
   {
-    label: "inline Python 3 execution asks",
+    label: "inline Python 3 execution is allowed",
     command: "python3 -c 'print(1)'",
+    expected: "allow",
+  },
+  {
+    label: "Python module installation asks",
+    command: "python3 -m pip install package-name",
     expected: "ask",
     surface: "bash",
-    pattern: "python3 -c *",
+    pattern: "python3 -m pip install*",
   },
   {
     label: "compressed tar extraction with reordered flags asks",
@@ -738,11 +743,9 @@ const RELAXED_PIPELINE_CASES: PipelineCase[] = [
     pattern: "npm install*",
   },
   {
-    label: "inline JavaScript execution asks",
+    label: "inline JavaScript execution is allowed",
     command: "node -e 'console.log(1)'",
-    expected: "ask",
-    surface: "bash",
-    pattern: "node -e *",
+    expected: "allow",
   },
   {
     label: "live cluster apply asks",

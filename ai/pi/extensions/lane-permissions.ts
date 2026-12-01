@@ -7,7 +7,7 @@ const DEFAULT_BRANCHES = new Set(["main", "master", "trunk"]); const LANE_MERGE_
 const LANE_PUSH_DENIAL_REASON = "lanes may push only lane/<project>-<n>; push that branch instead"; const CHAINED_PUSH_DENIAL_REASON = "run `git push` as its own command; an earlier command in this line could change what is pushed"; const OPAQUE_SHELL_DENIAL_REASON = "opaque shell syntax could hide a merge or push";
 const OPAQUE_SHELL_TOKEN = "\0opaque-shell"; const OPAQUE_HEREDOC_TOKEN = "\0opaque-heredoc"; const OUTPUT_REDIRECT_TOKEN = "\0output-redirect"; const SCRATCH_ROOTS_KEY = Symbol.for("@gotgenes/dotfiles:lane-permission-scratch-roots");
 const GIT_PROGRAMS = new Set(["git", "/usr/bin/git", "/bin/git"]); const GH_PROGRAMS = new Set(["gh", "/usr/bin/gh", "/bin/gh"]); const RM_PROGRAMS = new Set(["rm", "/usr/bin/rm", "/bin/rm"]);
-const ENV_PROGRAMS = new Set(["env", "/usr/bin/env", "/bin/env"]); const SHELL_WRAPPER_PROGRAMS = ["command", "exec", "nohup"];
+const ENV_PROGRAMS = new Set(["env", "/usr/bin/env", "/bin/env"]); const SHELL_WRAPPER_PROGRAMS = ["command", "builtin", "exec", "nohup"];
 const SHELL_CONTROL_WORDS = new Set(["!", "{", "}", "if", "then", "else", "elif", "do", "while", "until", "for", "case", "fi", "done", "esac"]); const NESTED_SHELL_PROGRAMS = ["sh", "bash", "zsh", "dash", "ksh"];
 function scratchRoots() {
   const store = globalThis; const existing = store[SCRATCH_ROOTS_KEY]; if (existing) return existing; const created = new Map(); store[SCRATCH_ROOTS_KEY] = created; return created; }
@@ -595,7 +595,7 @@ function optionValue(words, ...options) {
     const next = exact ? words[i + 1] : option.slice(attached.length + 1); if (!next || value !== undefined) return null; value = next; if (exact) i += 1; }
   return value; }
 function safeBodyFile(cwd, repo, value) {
-  if (value === "-") return true; const canonical = canonicalPath(resolve(cwd, value)); return Boolean(canonical && insideOrEqual(repo.root, canonical)); }
+  if (value === "-") return true; const canonical = canonicalPath(resolve(cwd, value)); return Boolean(canonical && insideOrEqual(repo.root, canonical)); } function ownPullRequestNumber(cwd, repo, boundOriginUrl) { const origin = githubRepository(boundOriginUrl); if (!origin) return undefined; const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))); const result = spawnSync("gh", ["pr", "view", "--repo", origin, "--json", "number,headRefName"], { cwd: cwd, encoding: "utf8", env: env, timeout: 5e3 }); if (result.error || result.status !== 0) return undefined; try { const data = JSON.parse(result.stdout); return Number.isSafeInteger(data.number) && data.number > 0 && data.headRefName === repo.branch ? data.number : undefined; } catch { return undefined; } }
 function authorizeGhWorkflow(words, cwd, repo, boundOriginUrl) {
   if (!GH_PROGRAMS.has(words[0]) || words[1] !== "pr" || !originIsBound(repo, boundOriginUrl)) return { kind: "defer" }; const originRepository = githubRepository(boundOriginUrl);
   if (!originRepository) return { kind: "defer" }; const action = words[2]; const args = words.slice(3); if (action === "create") {
@@ -611,18 +611,14 @@ function authorizeGhWorkflow(words, cwd, repo, boundOriginUrl) {
       const option = args[i]; if (flags.has(option)) continue; const assignment = [...valueOptions].find((candidate) => option.startsWith(`${candidate}=`)); if (assignment) continue;
       if (!valueOptions.has(option) || !args[i + 1]) return { kind: "defer" }; i += 1; }
     return { kind: "allow" }; }
-  if (action === "edit") {
+  if (["edit", "comment", "ready"].includes(action)) {
     const repoOption = optionValue(args, "--repo", "-R"); const bodyFile = optionValue(args, "--body-file", "-F");
-    if (repoOption === null || bodyFile === null || repoOption?.toLowerCase().replace(/\.git$/, "") !== originRepository || (bodyFile !== undefined && !safeBodyFile(cwd, repo, bodyFile))) return {
-        kind: "defer",
-      };
-    const valueOptions = new Set([ "--add-assignee", "--add-label", "--add-project", "--add-reviewer", "--body", "-b", "--body-file", "-F", "--base", "-B", "--milestone", "-m", "--remove-assignee", "--remove-label",
-      "--remove-project", "--remove-reviewer", "--repo", "-R", "--title", "-t",
-    ]); const flags = new Set(["--remove-milestone"]); for (let i = 0; i < args.length; i += 1) {
-      const option = args[i]; if (flags.has(option)) continue; const assignment = [...valueOptions].find((candidate) => option.startsWith(`${candidate}=`)); if (assignment) continue;
-      if (!valueOptions.has(option) || !args[i + 1]) return { kind: "defer" }; i += 1; }
+    if (repoOption === null || bodyFile === null || repoOption?.toLowerCase().replace(/\.git$/, "") !== originRepository || (bodyFile !== undefined && !safeBodyFile(cwd, repo, bodyFile))) return { kind: "defer" };
+    const values = action === "edit" ? [ "--add-assignee", "--add-label", "--add-project", "--add-reviewer", "--body", "-b", "--body-file", "-F", "--base", "-B", "--milestone", "-m", "--remove-assignee", "--remove-label", "--remove-project", "--remove-reviewer", "--repo", "-R", "--title", "-t"] : action === "comment" ? ["--body", "-b", "--body-file", "-F", "--repo", "-R"] : ["--repo", "-R"];
+    const valueOptions = new Set(values); const flags = new Set(action === "edit" ? ["--remove-milestone"] : action === "ready" ? ["--undo"] : []); for (let i = 0; i < args.length; i += 1) {
+      const option = args[i]; if (flags.has(option)) continue; const assignment = [...valueOptions].find((candidate) => option.startsWith(`${candidate}=`)); if (assignment) continue; if (!valueOptions.has(option) || !args[i + 1]) return { kind: "defer" }; i += 1; }
     return { kind: "allow" }; }
-  return { kind: "defer" }; }
+  return { kind: "defer" }; } function authorizeOwnPrApi(words, cwd, repo, boundOriginUrl) { if (!GH_PROGRAMS.has(words[0]) || words[1] !== "api") return undefined; const facts = ghApiFacts(words.slice(1)); const match = facts.endpoint?.replace(/^\//, "").match(/^repos\/([^/]+\/[^/]+)\/pulls\/(\d+)\/requested_reviewers$/); if (!match) return undefined; if (!originIsBound(repo, boundOriginUrl)) return { kind: "defer" }; const origin = githubRepository(boundOriginUrl); if (!origin || match[1].toLowerCase() !== origin || facts.method?.toLowerCase() !== "post" || ownPullRequestNumber(cwd, repo, boundOriginUrl) !== Number(match[2])) return { kind: "defer" }; return facts.values.some((value) => /^(?:-f(?:=)?|)reviewers\[\]=.+/.test(value)) ? { kind: "allow" } : { kind: "defer" }; }
 function authorizePush(words, repo, boundOriginUrl, pushBranchValue) {
   if (!repo.defaultBranch || !originIsBound(repo, boundOriginUrl) || !repo.pushConfigReadable || repo.followTags || repo.recurseSubmodules || repo.mirrorOrigin) return { kind: "defer" }; const args = words.slice(2);
   const branch = repo.branch; const pushBranch = validPushBranch(pushBranchValue, repo); const safeRefspec = `${branch}:refs/heads/${branch}`; const remotePushRead = configAll(repo.root, "remote.origin.push"); if (remotePushRead.state === "failed") return { kind: "defer" };
@@ -697,6 +693,7 @@ function stripLiteralEnvironment(words) {
   }; if (remaining[0] && ENV_PROGRAMS.has(remaining[0])) {
     remaining.shift(); if (consumeAssignments() === 0) return undefined;
   } else consumeAssignments(); return remaining.length > 0 && !assignment.test(remaining[0]) ? remaining : undefined; }
+function unwrapRoutineWrapper(words) { let remaining = [...words], wrapped = false; for (let count = 0; count < 8; count += 1) { const program = remaining[0]; if (program && ENV_PROGRAMS.has(program)) { wrapped = true; remaining.shift(); let option = false; while (remaining[0]) { const assignment = remaining[0].match(/^([A-Za-z_][A-Za-z0-9_]*)=/); if (assignment) { if (/^(?:PATH|GIT_|GH_|LD_|DYLD_|NODE_OPTIONS$|PYTHONPATH$)/.test(assignment[1])) return undefined; remaining.shift(); option = true; continue; } if (remaining[0] === "-u" || remaining[0] === "--unset") { if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(remaining[1] ?? "")) return undefined; remaining.splice(0, 2); option = true; continue; } if (remaining[0] === "--" ) { remaining.shift(); break; } if (remaining[0].startsWith("-")) return undefined; break; } if (!remaining[0] || !option) continue; continue; } if (program === "command" || program === "builtin") { wrapped = true; if (remaining[1]?.startsWith("-")) return remaining[1] === "--" ? remaining.slice(2) : undefined; remaining.shift(); continue; } break; } return wrapped && remaining.length > 0 ? remaining : undefined; } function authorizeRoutineWrapped(words, cwd, repo) { const wrapped = unwrapRoutineWrapper(words); if (!wrapped) return undefined; const program = wrapped[0], base = program.replace(/\\/g, "/").split("/").at(-1); if ((base === "python" || base === "python3") && (wrapped[1] === "-c" || (wrapped[1] === "-m" && !(wrapped[2] === "pip" && ["install", "uninstall"].includes(wrapped[3])))) || base === "node" && ["-e", "--eval"].includes(wrapped[1])) return { kind: "allow" }; if (["herdr", "echo", "printf", "true", "false", "pwd", "date", "ls", "cat", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "basename", "dirname", "readlink", "realpath", "sha256sum", "md5sum", "jq", "grep"].includes(base) || base === "rg" && !wrapped.some((word) => word.startsWith("--pre"))) return { kind: "allow" }; try { const canonical = canonicalPath(resolve(cwd, program)); if (canonical && insideOrEqual(repo.root, canonical)) return { kind: "allow" }; } catch {} return undefined; }
 function parseGitC(words, baseCwd, repo) {
   if (!GIT_PROGRAMS.has(words[0])) return undefined; if (words[1] !== "-C") return { words: words, cwd: baseCwd };
   if (!words[2] || words[2].startsWith("-") || words[2].startsWith("~") || words[2].split(/[\\/]/).includes("..") || words.length < 4) return undefined; try {
@@ -778,29 +775,31 @@ function baseRemoteRefIsUnshadowed(repo) {
     git(repo.root, "rev-parse", "--verify", `refs/heads/${ref}^{commit}`) === undefined && git(repo.root, "rev-parse", "--verify", `refs/tags/${ref}^{commit}`) === undefined
   ); }
 function parseForms(command) {
-  const simple = simpleWords(command); const simpleWithHome = simpleWords(command, true); const strictShell = shellWords(command); const shell = hasUnquotedShellExpansion(command) ? undefined : singleShellWords(command);
-  const allowWords = simple ? stripLiteralEnvironment(simple) : shell; return {
-    simple: simple, simpleWithHome: simpleWithHome, strictShell: strictShell, shell: shell, allowWords: allowWords,
+  const simple = simpleWords(command); const simpleWithHome = simpleWords(command, true); const strictShell = shellWords(command); const shell = hasUnquotedShellExpansion(command) ? undefined : singleShellWords(command); const wrapperShell = singleShellWords(command);
+  const allowWords = unwrapRoutineWrapper(wrapperShell ?? simple ?? []) ?? (simple ? stripLiteralEnvironment(simple) : shell); return {
+    simple: simple, simpleWithHome: simpleWithHome, strictShell: strictShell, shell: shell, wrapperShell: wrapperShell, allowWords: allowWords,
   }; }
-const COMMAND_MATCHERS = [ (command, _cwd, _repo, _context, forms) => {
+function authorizeObservedRoutine(command, forms) { if (/^\s*(?:(?:\/usr\/bin|\/bin)\/)?(?:env|printenv)\s+\|\s+(?:(?:\/usr\/bin|\/bin)\/)?grep\s+[^\r\n;&<>`$()]+$/.test(command)) return { kind: "allow" }; const words = forms.allowWords ?? forms.shell ?? forms.simple; if (!words) return undefined; if (GH_PROGRAMS.has(words[0]) && ["-h", "--help"].includes(words.at(-1))) return { kind: "allow" }; if (words[0].replace(/\\/g, "/").split("/").at(-1) === "rg" && !words.some((word) => /^(?:--pre(?:-glob)?(?:=|$)|-[^-]*x(?:$|[^a-z])|--exec(?:=|$))/.test(word))) return { kind: "allow" }; return words[0] === "export" && words.length > 1 && words.slice(1).every((word) => /^PI_TEST_[A-Za-z0-9_]+=[A-Za-z0-9_./:+,@~-]+$/.test(word)) ? { kind: "allow" } : undefined; } const COMMAND_MATCHERS = [ (_command, _cwd, _repo, _context, forms) => authorizeObservedRoutine(_command, forms), (command, _cwd, _repo, _context, forms) => {
     const loose = forms.allowWords; const isLooseGraphql = loose && GH_PROGRAMS.has(loose[0]) && loose[1] === "api" && loose[2] === "graphql";
     const words = forms.strictShell ? stripLiteralEnvironment(forms.strictShell) : undefined;
     if (!words || !GH_PROGRAMS.has(words[0]) || words[1] !== "api" || words[2] !== "graphql") return isLooseGraphql ? { kind: "defer" } : undefined;
     return authorizeGraphql(words);
   }, (_command, cwd, repo, context, forms) => {
-    const words = forms.allowWords; if (!words || !GH_PROGRAMS.has(words[0]) || words[1] !== "pr" || !["create", "edit"].includes(words[2] ?? "")) return undefined;
+    const words = forms.allowWords; if (!words || !GH_PROGRAMS.has(words[0]) || words[1] !== "api") return undefined; return authorizeOwnPrApi(words, cwd, repo, context.boundOriginUrl);
+  }, (_command, cwd, repo, context, forms) => {
+    const words = forms.allowWords; if (!words || !GH_PROGRAMS.has(words[0]) || words[1] !== "pr" || !["create", "edit", "comment", "ready"].includes(words[2] ?? "")) return undefined;
     return authorizeGhWorkflow(words, cwd, repo, context.boundOriginUrl);
   }, (_command, cwd, repo, context, forms) => {
-    const words = forms.simple ? stripLiteralEnvironment(forms.simple) : undefined; if (!words || !gitSubcommandIs(words, "push")) return undefined; const invocation = parseGitC(words, cwd, repo);
+    const words = forms.allowWords; if (!words || !gitSubcommandIs(words, "push")) return undefined; const invocation = parseGitC(words, cwd, repo);
     if (!invocation) return { kind: "defer" }; return authorizePush(invocation.words, repo, context.boundOriginUrl, context.pushBranch);
   }, (_command, cwd, repo, context, forms) => {
-    const words = forms.simple ? stripLiteralEnvironment(forms.simple) : undefined; if (!words || !gitSubcommandIs(words, "merge")) return undefined; const invocation = parseGitC(words, cwd, repo);
+    const words = forms.allowWords; if (!words || !gitSubcommandIs(words, "merge")) return undefined; const invocation = parseGitC(words, cwd, repo);
     if (!invocation) return { kind: "defer" }; const args = invocation.words.slice(2); return originIsBound(repo, context.boundOriginUrl) && baseRemoteRefIsUnshadowed(repo) &&
       repo.defaultBranch && args.length === 2 && args[0] === "--ff-only" && args[1] === `origin/${repo.defaultBranch}` ? {
           kind: "allow", }
       : { kind: "defer" };
   }, (_command, cwd, repo, context, forms) => {
-    const words = forms.simple ? stripLiteralEnvironment(forms.simple) : undefined; if (!words || !gitSubcommandIs(words, "switch")) return undefined; const invocation = parseGitC(words, cwd, repo);
+    const words = forms.allowWords; if (!words || !gitSubcommandIs(words, "switch")) return undefined; const invocation = parseGitC(words, cwd, repo);
     if (!invocation) return { kind: "defer" }; if (invocation.words.length === 3) {
       const target = invocation.words[2]; if (!repo.defaultBranch || !target || target.startsWith("-") || target.includes("~") || DEFAULT_BRANCHES.has(target) || target === repo.defaultBranch) return { kind: "defer" };
       return git(repo.root, "rev-parse", "--verify", `refs/heads/${target}`) !== undefined ? { kind: "allow" } : { kind: "defer" }; }
@@ -817,7 +816,8 @@ const COMMAND_MATCHERS = [ (command, _cwd, _repo, _context, forms) => {
     const words = forms.simpleWithHome ? stripLiteralEnvironment(forms.simpleWithHome) : undefined; if (!words || !RM_PROGRAMS.has(words[0])) return undefined; return authorizeRemove(words, cwd, repo, context);
   }, (_command, cwd, repo, _context, forms) => {
     const words = forms.allowWords; if (!words || words.length !== 3 || !trustedShellProgram(words[0], cwd) || words[1] !== "-c") return undefined; return authorizeReadOnlyWrapper(words, cwd, repo);
-  }, (command, cwd, repo, _context, forms) => {
+  }, (_command, cwd, repo, _context, forms) => forms.wrapperShell ? authorizeRoutineWrapped(forms.wrapperShell, cwd, repo) : undefined,
+  (command, cwd, repo, _context, forms) => {
     const words = forms.allowWords; if (!words || words.length < 2 || !trustedShellProgram(words[0], cwd)) return undefined; const candidate = words[1]?.replace(/\\/g, "/").split("/").at(-1);
     if (candidate !== "pr_snapshot.sh") return undefined; return authorizeInstalledSkillScript(words, command, cwd, repo);
   },
