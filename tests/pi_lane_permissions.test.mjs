@@ -202,6 +202,7 @@ test("lane sessions hard-deny merge operations before session approvals", (t) =>
     `gh api graphql -F id=P -f query='mutation Merge($id: ID!) { mergePullRequest(input: {pullRequestId: $id}) { clientMutationId } }'`,
     `gh api graphql -f query='mutation Merge { mergePullRequest(input: {pullRequestId: "P", clientMutationId: """audit"""}) { clientMutationId } }'`,
     `gh api graphql -f operationName=M -f $'query=query Q { viewer { login } } #\\cJmutation M { mergePullRequest(input: {pullRequestId: "P"}) { clientMutationId } }'`,
+    `gh api graphql -f query='mutation Broken { mergePullRequest(\u000b'`,
     `gh api graphql '-f=query=mutation { mergePullRequest(input: {pullRequestId: "P"}) { clientMutationId } }'`,
     "gh api graphql -F=query=@merge-query.graphql",
     "gh api graphql --input merge-payload.json",
@@ -811,6 +812,7 @@ test("lane authorizer allows routine lane workflows without widening mutation sc
     "gh pr edit --repo example/project --remove-milestone 42",
     "gh pr edit --repo other/project --title Example",
     "gh pr edit --repo example/project --body-file /tmp/outside",
+    "gh pr view 42",
     "git merge --no-ff origin/main",
     "git merge --ff-only origin/other",
     "git switch -C main origin/main",
@@ -834,6 +836,23 @@ test("lane authorizer allows routine lane workflows without widening mutation sc
 
   writeFileSync(join(worktree, "bash"), "#!/bin/sh\nexit 0\n");
   assert.deepEqual(laneCommand("./bash -c 'gh pr view 42'", worktree), { kind: "defer" });
+});
+
+test("lane authorizer resolves a git -C repository only once", (t) => {
+  const { root, worktree } = setupLinkedWorktree(t);
+  const inside = join(worktree, "inside.txt");
+  writeFileSync(inside, "inside\n");
+  const bin = join(root, "bin");
+  const counter = join(root, "git-calls");
+  const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  mkdirSync(bin);
+  writeFileSync(join(bin, "git"), `#!/bin/sh\nprintf x >> ${counter}\nexec ${realGit} "$@"\n`, { mode: 0o755 });
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${bin}:${previousPath ?? ""}`;
+  t.after(() => { if (previousPath === undefined) delete process.env.PATH; else process.env.PATH = previousPath; });
+  assert.deepEqual(laneCommand(`git -C ${worktree} rm inside.txt`, worktree), { kind: "allow" });
+  const calls = readFileSync(counter, "utf8").length;
+  assert.ok(calls <= 55, `git -C authorization ran ${calls} Git subprocesses`);
 });
 
 test("lane authorizer allows the installed read-only PR snapshot script", (t) => {
@@ -1123,6 +1142,32 @@ test("lane authorizer allows canonical existing deletion only in registered root
   assert.deepEqual(laneCommand(`rm ${join(replacement, "artifact.txt")}`, worktree), { kind: "allow" });
   replacementAgainDisposer();
 
+  const stale = join(root, "stale-scratch");
+  mkdirSync(stale);
+  writeFileSync(join(stale, "artifact.txt"), "old\n");
+  const staleFirst = registerLaneScratchRoot({
+    sessionId: "session-42", sessionName: SESSION_NAME,
+    workspaceId: LANE_ENV.HERDR_WORKSPACE_ID, paneId: LANE_ENV.HERDR_PANE_ID,
+    repoRoot: worktree,
+  }, stale);
+  rmSync(stale, { recursive: true });
+  mkdirSync(stale);
+  writeFileSync(join(stale, "artifact.txt"), "replacement\n");
+  const staleSecond = registerLaneScratchRoot({
+    sessionId: "session-42", sessionName: SESSION_NAME,
+    workspaceId: LANE_ENV.HERDR_WORKSPACE_ID, paneId: LANE_ENV.HERDR_PANE_ID,
+    repoRoot: worktree,
+  }, stale);
+  staleSecond();
+  const staleCurrent = registerLaneScratchRoot({
+    sessionId: "session-42", sessionName: SESSION_NAME,
+    workspaceId: LANE_ENV.HERDR_WORKSPACE_ID, paneId: LANE_ENV.HERDR_PANE_ID,
+    repoRoot: worktree,
+  }, stale);
+  staleFirst();
+  assert.deepEqual(laneCommand(`rm ${join(stale, "artifact.txt")}`, worktree), { kind: "allow" });
+  staleCurrent();
+
   assert.deepEqual(laneCommand("rm metadata-alias/config", worktree), { kind: "defer" });
   assert.deepEqual(laneCommand("rm -rf nested-meta", worktree), { kind: "defer" });
   assert.deepEqual(laneCommand("rm outside-link", worktree), { kind: "defer" });
@@ -1175,6 +1220,7 @@ test("lane authorizer allows only parsed read-only GraphQL API commands", (t) =>
     `gh api graphql -f query='query { search(query: """mergePullRequest""", type: ISSUE, first: 1) { issueCount } }'`,
     `gh api graphql -f query='query { repository(owner: "example", name: "project") { issues(filterBy: {}) { totalCount } } }'`,
     `gh api graphql -f query='query { search(query: "😀", type: ISSUE, first: 1) { issueCount } }'`,
+    `gh api graphql -f query='query { search(query: "\\u{1F600} mergePullRequest", type: ISSUE, first: 1) { issueCount } }'`,
   ];
   for (const command of allows) assert.deepEqual(laneCommand(command, worktree), { kind: "allow" }, command);
 
@@ -1204,6 +1250,7 @@ test("lane authorizer allows only parsed read-only GraphQL API commands", (t) =>
     `gh api graphql -f query='query Safe($x: Int @validate(value: $other)) { viewer { login } }'`,
     `gh api graphql -f $'query=query Safe { viewer { login } }'`,
   ];
+  asks.push(`gh api graphql -f query='${"query Safe { " + "child { ".repeat(256) + "id" + " }".repeat(256) + " }"}'`);
   for (const command of asks) assert.deepEqual(laneCommand(command, worktree), { kind: "defer" }, command);
 });
 

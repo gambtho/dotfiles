@@ -104,6 +104,8 @@ function graphqlTokens(source) {
         if (code >= 56320 && code <= 57343) return undefined; if (current !== "\\") {
           text += current; continue; }
         const esc = source[i++]; if (!esc) return undefined; if (esc === "u") {
+          if (source[i] === "{") { const close = source.indexOf("}", i + 1); const hex = close < 0 ? "" : source.slice(i + 1, close); if (!/^[0-9A-Fa-f]{1,6}$/.test(hex)) return undefined;
+            const unit = Number.parseInt(hex, 16); if (unit > 0x10ffff || (unit >= 0xd800 && unit <= 0xdfff)) return undefined; i = close + 1; text += String.fromCodePoint(unit); continue; }
           const hex = source.slice(i, i + 4); if (!/^[0-9A-Fa-f]{4}$/.test(hex)) return undefined; const unit = Number.parseInt(hex, 16); i += 4; if (unit >= 55296 && unit <= 56319) {
             const lowEsc = source.slice(i, i + 6).match(/^\\u([0-9A-Fa-f]{4})$/)?.[1]; const low = lowEsc ? Number.parseInt(lowEsc, 16) : -1; if (low < 56320 || low > 57343) return undefined; i += 6;
             text += String.fromCharCode(unit, low); continue; }
@@ -123,22 +125,26 @@ function graphqlTokens(source) {
     return undefined; }
   return tokens; }
 function graphqlDocumentIsReadOnly(source) {
-  const tokens = graphqlTokens(source); if (!tokens || tokens.length === 0) return false; let i = 0; let opCount = 0; let hasAnonymous = false;
+  const tokens = graphqlTokens(source); if (!tokens || tokens.length === 0) return false; let i = 0; let opCount = 0; let hasAnonymous = false; let nesting = 0;
+  const nested = (parser) => { if (++nesting > 128) return false; try { return parser(); } finally { nesting -= 1; } };
   const peek = (text) => tokens[i]?.kind !== "value" && tokens[i]?.text === text; const take = (text) => {
     const token = tokens[i]; if (!token || (text !== undefined && (token.kind === "value" || token.text !== text))) return undefined; i += 1; return token;
   }; const takeName = () => {
     const token = tokens[i]; if (token?.kind !== "name") return undefined; i += 1; return token.text;
   }; const typeReference = () => {
-    if (take("[")) {
-      if (!typeReference() || !take("]")) return false; take("!"); return true; }
+    if (take("[")) return nested(() => {
+      if (!typeReference() || !take("]")) return false; take("!"); return true;
+    });
     if (!takeName()) return false; take("!"); return true;
   }; const value = (constant) => {
     if (tokens[i]?.kind === "value") {
       i += 1; return true; }
-    if (take("$")) return !constant && Boolean(takeName()); if (take("[")) {
-      while (!take("]")) if (!value(constant)) return false; return true; }
-    if (take("{")) {
-      while (!take("}")) if (!takeName() || !take(":") || !value(constant)) return false; return true; }
+    if (take("$")) return !constant && Boolean(takeName()); if (take("[")) return nested(() => {
+      while (!take("]")) if (!value(constant)) return false; return true;
+    });
+    if (take("{")) return nested(() => {
+      while (!take("}")) if (!takeName() || !take(":") || !value(constant)) return false; return true;
+    });
     return Boolean(takeName());
   }; const argumentsList = (constant) => {
     if (!take("(")) return true; let count = 0; while (!take(")")) {
@@ -156,9 +162,9 @@ function graphqlDocumentIsReadOnly(source) {
       return Boolean(spread && spread !== "on" && directives(false)); }
     if (!takeName()) return false; if (take(":")) if (!takeName()) return false; return argumentsList(false) && directives(false) && (!peek("{") || selectionSet());
   }; const selectionSet = () => {
-    if (!take("{")) return false; let count = 0; while (!take("}")) {
+    if (!take("{")) return false; return nested(() => { let count = 0; while (!take("}")) {
       if (i >= tokens.length || !selection()) return false; count += 1; }
-    return count > 0;
+    return count > 0; });
   }; while (i < tokens.length) {
     if (peek("{")) {
       if (opCount > 0 || hasAnonymous) return false; hasAnonymous = true; opCount += 1; if (!selectionSet()) return false; continue; }
@@ -697,6 +703,9 @@ function parseGitC(words, baseCwd, repo) {
   } catch {
     return undefined; }
 }
+function gitSubcommandIs(words, subcommand) {
+  return GIT_PROGRAMS.has(words[0]) && (words[1] === subcommand || (words[1] === "-C" && words.length > 3 && words[3] === subcommand));
+}
 function safeReadOnlyChainUnit(command, cwd, repo) {
   const parsed = simpleWords(command); const words = parsed ? stripLiteralEnvironment(parsed) : undefined; if (!words) return false; if (words.length === 1 && words[0] === "pwd") return true;
   const invocation = GIT_PROGRAMS.has(words[0]) ? parseGitC(words, cwd, repo) : undefined; if (!invocation) return false; const args = invocation.words.slice(2);
@@ -781,17 +790,17 @@ const COMMAND_MATCHERS = [ (command, _cwd, _repo, _context, forms) => {
     const words = forms.allowWords; if (!words || !GH_PROGRAMS.has(words[0]) || words[1] !== "pr" || !["create", "edit"].includes(words[2] ?? "")) return undefined;
     return authorizeGhWorkflow(words, cwd, repo, context.boundOriginUrl);
   }, (_command, cwd, repo, context, forms) => {
-    const words = forms.simple ? stripLiteralEnvironment(forms.simple) : undefined; if (!words || !GIT_PROGRAMS.has(words[0])) return undefined; const invocation = parseGitC(words, cwd, repo);
-    if (!invocation || invocation.words[1] !== "push") return undefined; return authorizePush(invocation.words, repo, context.boundOriginUrl);
+    const words = forms.simple ? stripLiteralEnvironment(forms.simple) : undefined; if (!words || !gitSubcommandIs(words, "push")) return undefined; const invocation = parseGitC(words, cwd, repo);
+    if (!invocation) return { kind: "defer" }; return authorizePush(invocation.words, repo, context.boundOriginUrl);
   }, (_command, cwd, repo, context, forms) => {
-    const words = forms.simple ? stripLiteralEnvironment(forms.simple) : undefined; if (!words || !GIT_PROGRAMS.has(words[0])) return undefined; const invocation = parseGitC(words, cwd, repo);
-    if (!invocation || invocation.words[1] !== "merge") return undefined; const args = invocation.words.slice(2); return originIsBound(repo, context.boundOriginUrl) && baseRemoteRefIsUnshadowed(repo) &&
+    const words = forms.simple ? stripLiteralEnvironment(forms.simple) : undefined; if (!words || !gitSubcommandIs(words, "merge")) return undefined; const invocation = parseGitC(words, cwd, repo);
+    if (!invocation) return { kind: "defer" }; const args = invocation.words.slice(2); return originIsBound(repo, context.boundOriginUrl) && baseRemoteRefIsUnshadowed(repo) &&
       repo.defaultBranch && args.length === 2 && args[0] === "--ff-only" && args[1] === `origin/${repo.defaultBranch}` ? {
           kind: "allow", }
       : { kind: "defer" };
   }, (_command, cwd, repo, context, forms) => {
-    const words = forms.simple ? stripLiteralEnvironment(forms.simple) : undefined; if (!words || !GIT_PROGRAMS.has(words[0])) return undefined; const invocation = parseGitC(words, cwd, repo);
-    if (!invocation || invocation.words[1] !== "switch") return undefined; if (invocation.words.length === 3) {
+    const words = forms.simple ? stripLiteralEnvironment(forms.simple) : undefined; if (!words || !gitSubcommandIs(words, "switch")) return undefined; const invocation = parseGitC(words, cwd, repo);
+    if (!invocation) return { kind: "defer" }; if (invocation.words.length === 3) {
       const target = invocation.words[2]; if (!repo.defaultBranch || !target || target.startsWith("-") || target.includes("~") || DEFAULT_BRANCHES.has(target) || target === repo.defaultBranch) return { kind: "defer" };
       return git(repo.root, "rev-parse", "--verify", `refs/heads/${target}`) !== undefined ? { kind: "allow" } : { kind: "defer" }; }
     const args = invocation.words.slice(2); return originIsBound(repo, context.boundOriginUrl) && baseRemoteRefIsUnshadowed(repo) && repo.defaultBranch && args.length === 3 && args[0] === "-C" &&
@@ -800,8 +809,8 @@ const COMMAND_MATCHERS = [ (command, _cwd, _repo, _context, forms) => {
           kind: "allow", }
       : { kind: "defer" };
   }, (_command, cwd, repo, context, forms) => {
-    const words = forms.simpleWithHome ? stripLiteralEnvironment(forms.simpleWithHome) : undefined; if (!words || !GIT_PROGRAMS.has(words[0])) return undefined; const invocation = parseGitC(words, cwd, repo);
-    if (!invocation || invocation.words[1] !== "rm") return undefined; const args = invocation.words.slice(2); if (args.some((arg) => arg.startsWith(":"))) return { kind: "defer" };
+    const words = forms.simpleWithHome ? stripLiteralEnvironment(forms.simpleWithHome) : undefined; if (!words || !gitSubcommandIs(words, "rm")) return undefined; const invocation = parseGitC(words, cwd, repo);
+    if (!invocation) return { kind: "defer" }; const args = invocation.words.slice(2); if (args.some((arg) => arg.startsWith(":"))) return { kind: "defer" };
     return authorizeRemove(["rm", ...args], invocation.cwd, repo, context);
   }, (_command, cwd, repo, context, forms) => {
     const words = forms.simpleWithHome ? stripLiteralEnvironment(forms.simpleWithHome) : undefined; if (!words || !RM_PROGRAMS.has(words[0])) return undefined; return authorizeRemove(words, cwd, repo, context);
@@ -810,9 +819,6 @@ const COMMAND_MATCHERS = [ (command, _cwd, _repo, _context, forms) => {
   }, (command, cwd, repo, _context, forms) => {
     const words = forms.allowWords; if (!words || words.length < 2 || !trustedShellProgram(words[0], cwd)) return undefined; const candidate = words[1]?.replace(/\\/g, "/").split("/").at(-1);
     if (candidate !== "pr_snapshot.sh") return undefined; return authorizeInstalledSkillScript(words, command, cwd, repo);
-  }, (_command, _cwd, _repo, _context, forms) => {
-    const words = forms.allowWords; if (!words || !GH_PROGRAMS.has(words[0])) return undefined;
-    if (words[1] === "api" && words[2] === "graphql") return { kind: "defer" }; return authorizeReadOnlyGh(words);
   },
 ]; function authorizeExactCommand(command, cwd, context, repo) {
   const forms = parseForms(command); for (const matcher of COMMAND_MATCHERS) {
@@ -837,7 +843,7 @@ export function registerLaneScratchRoot(identity, root) {
   store.set(identityKey, roots); let disposed = false; return () => {
     if (disposed) return; disposed = true; acquired.references -= 1; if (acquired.references === 0) {
       closeSync(acquired.handle); if (roots.get(canonical) === acquired) roots.delete(canonical); }
-    if (roots.size === 0) store.delete(identityKey);
+    if (roots.size === 0 && store.get(identityKey) === roots) store.delete(identityKey);
   }; }
 export function authorizeLaneBashCommand(command, cwd, context = {}) {
   const forbiddenReason = laneForbiddenMutationReason(command, cwd, context); if (forbiddenReason) return { kind: "deny", reason: forbiddenReason }; const repo = laneRepo(cwd, context);
