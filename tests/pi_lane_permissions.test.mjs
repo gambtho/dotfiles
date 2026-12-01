@@ -1451,6 +1451,66 @@ test("lane authorizer allows canonical existing deletion only in registered root
   assert.deepEqual(laneCommand("rm missing", worktree), { kind: "defer" });
 });
 
+test("lane authorizer permits wrappers and own-PR operations without widening writes", (t) => {
+  const { root, worktree } = setupLinkedWorktree(t);
+  const branch = `lane/${SESSION_NAME}`;
+  const githubOrigin = "https://github.com/example/project.git";
+  git(worktree, "remote", "set-url", "origin", githubOrigin);
+  BOUND_ORIGINS.set(worktree, githubOrigin);
+  git(worktree, "branch", "other");
+  const bin = join(root, "bin");
+  const fakeGh = join(bin, "gh");
+  mkdirSync(bin);
+  writeFileSync(fakeGh, "#!/bin/sh\nprintf '%s\\n' '{\"number\":42,\"headRefName\":\"lane/test-42\"}'\n", { mode: 0o755 });
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${bin}:${previousPath ?? ""}`;
+  t.after(() => { if (previousPath === undefined) delete process.env.PATH; else process.env.PATH = previousPath; });
+
+  for (const command of [
+    `env -u OLD HOME=/tmp/lane gh pr edit --repo example/project --body Ready`,
+    `command gh pr edit --repo example/project --add-reviewer copilot`,
+    `builtin gh pr comment --repo example/project --body Ready`,
+    `env CI=1 gh pr ready --repo example/project`,
+    `gh pr ready --help`,
+    `env HOME=/tmp/lane python -m pip show developerlanes`,
+    `env echo routine`,
+    `env CI=1 git push origin ${branch}`,
+    `command git push origin ${branch}`,
+    `command pwd`,
+    `builtin printf '%s' routine`,
+    `env | grep '^HERDR_'`,
+    `printenv | grep '^PI_PROVIDER$'`,
+    `rg -n 'git branch -m renamed' tests`,
+    `export PI_TEST_HOST_ROOT=/tmp/pi`,
+    `gh api -X POST repos/example/project/pulls/42/requested_reviewers -f 'reviewers[]=copilot'`,
+  ]) assert.deepEqual(laneCommand(command, worktree), { kind: "allow" }, command);
+
+  for (const command of [
+    `env gh pr edit 42 --repo example/project --body Foreign`,
+    `command gh pr close --repo example/project`,
+    `env && grep '^HERDR_'`,
+    `env echo x > /tmp/lane-output`,
+    `env PATH=/tmp/evil git push origin ${branch}`,
+    `gh api --hostname other.example -X POST repos/example/project/pulls/42/requested_reviewers -f 'reviewers[]=copilot'`,
+    `gh api -X POST repos/example/project/pulls/42/requested_reviewers -f 'reviewers[]=copilot' --input payload.json`,
+    `env gh pr edit --repo example/project --title {x,42}`,
+    `env | grep .`,
+    `printenv | grep ''`,
+    `rg --pre ./writer -n 'git branch -m renamed' tests`,
+    `export PI_TEST_HOST_ROOT=$(id)`,
+    `builtin gh api repos/example/project/pulls/42 -X PATCH -f state=closed`,
+    `gh api -X POST repos/other/project/pulls/42/requested_reviewers -f 'reviewers[]=copilot'`,
+  ]) assert.deepEqual(laneCommand(command, worktree), { kind: "defer" }, command);
+  assert.equal(blockLaneForbiddenBash(`env gh pr merge 42`, worktree, LANE_CONTEXT).reason, "lanes never merge; Tom merges");
+  assert.equal(blockLaneForbiddenBash(`builtin git push origin main`, worktree, LANE_CONTEXT).reason, "lanes may push only lane/<project>-<n>; push that branch instead");
+  assert.deepEqual(laneUnits([
+    `env gh pr comment --repo example/project --body Ready`,
+  ], worktree, {
+    fullCommand: `command git switch other && env gh pr comment --repo example/project --body Ready`,
+  }), { kind: "defer" });
+  assert.deepEqual(laneCommand(`git push origin ${branch}`, worktree), { kind: "allow" });
+});
+
 test("lane authorizer permits only plain switching, not destructive Git state", (t) => {
   const { primary, worktree } = setupLinkedWorktree(t);
   git(primary, "branch", "other");
@@ -1560,8 +1620,6 @@ test("explicit ASK policy keeps broad allows from covering risky classes", () =>
     "az login*",
     "aws configure*",
     "docker login*",
-    "python -c *",
-    "node -e *",
     "kubectl apply*",
     "terraform apply*",
   ]) assert.equal(bash[pattern], "ask", pattern);
@@ -1583,6 +1641,21 @@ test("explicit ASK policy keeps broad allows from covering risky classes", () =>
   assert.equal(bash["*curl * -?*O *"], "ask");
   assert.equal(bash["git stash list*"], "allow");
   assert.equal(bash["*curl *--remote-name*"], "ask");
-  assert.equal(bash["python3 -c *"], "ask");
-  assert.equal(bash["python3 -m *"], "ask");
+  for (const pattern of [
+    "python -c *",
+    "python -m *",
+    "python3 -c *",
+    "python3 -m *",
+    "node -e *",
+    "node --eval *",
+  ]) assert.equal(bash[pattern], undefined, pattern);
+  for (const pattern of [
+    "python -m pip install*",
+    "python -m pip uninstall*",
+    "python3 -m pip install*",
+    "python3 -m pip uninstall*",
+  ]) assert.equal(bash[pattern], "ask", pattern);
+  assert.equal(bash["env"], "ask");
+  assert.equal(bash["printenv"], "ask");
+  assert.equal(bash["env | grep *"], undefined);
 });
