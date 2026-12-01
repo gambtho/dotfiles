@@ -485,6 +485,8 @@ test("lane authorizer distinguishes safe prior commands from push state changes"
     "printf '%5n' PATH",
     `test -v 'BASH_VERSINFO[$(git push origin HEAD:refs/heads/main)]'`,
     "printf ready >& .git/config",
+    "printf ready <> .git/config",
+    "sh -c 'printf ready' > .git/config",
     "git log -1 --format='ref: refs/heads/main' --output=.git/config",
     `git --namespace commit config remote.origin.push HEAD:refs/heads/main`,
     "git status --short > .git/config",

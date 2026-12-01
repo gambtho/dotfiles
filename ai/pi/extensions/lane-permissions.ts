@@ -321,7 +321,7 @@ function shellTokens(command) {
     if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
       flushWord(); if (ch === "\n" || ch === "\r") flushSegment(); continue; }
     if (ch === "<" || ch === ">") {
-      const outputRedirect = ch === ">"; if (/^\d+$/.test(word)) {
+      const outputRedirect = ch === ">" || next === ">"; if (/^\d+$/.test(word)) {
         word = ""; started = false;
       } else flushWord(); i += 1; while (i < command.length && "<>&|".includes(command[i])) i += 1; while (i < command.length && (command[i] === " " || command[i] === "\t")) i += 1; const start = i; let redirectQuote;
       while (i < command.length) {
@@ -420,7 +420,7 @@ function executedShellCommands(command, cwd, depth = 0, inheritedUnsafeGitEnviro
       }); continue; }
     const outputRedirection = segment.includes(OUTPUT_REDIRECT_TOKEN); const tokens = segment.slice(leading.index).filter((token) => token !== OUTPUT_REDIRECT_TOKEN); if (commandMatches(tokens[0] ?? "", NESTED_SHELL_PROGRAMS)) {
       const cOption = tokens.findIndex((token) => token.startsWith("-") && token.includes("c")); const nested = cOption >= 0 ? tokens[cOption + 1] : undefined;
-      if (nested) commands.push(...executedShellCommands(nested, leading.cwd, depth + 1, unsafeGitEnvironment)); continue; }
+      if (nested) { if (outputRedirection) commands.push({ kind: "command", tokens: [], cwd: leading.cwd, unsafeGitEnvironment: unsafeGitEnvironment, outputRedirection: true }); commands.push(...executedShellCommands(nested, leading.cwd, depth + 1, unsafeGitEnvironment)); continue; } }
     commands.push({
       kind: "command", tokens: tokens, cwd: leading.cwd, unsafeGitEnvironment: unsafeGitEnvironment, outputRedirection: outputRedirection,
     }); }
