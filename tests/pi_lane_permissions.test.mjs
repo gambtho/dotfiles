@@ -446,6 +446,7 @@ test("lane authorizer distinguishes safe prior commands from push state changes"
     "git commit -m ready",
     "git commit --amend --no-edit",
     "git diff --check",
+    "git -C . status --short",
     "git status --short",
     "git log -1",
     "git show HEAD",
@@ -476,6 +477,11 @@ test("lane authorizer distinguishes safe prior commands from push state changes"
   assert.deepEqual(blockLaneForbiddenBash(`git $NOPE push origin main`, worktree, LANE_CONTEXT), {
     block: true, reason: "opaque shell syntax could hide a merge or push",
   });
+  assert.deepEqual(blockLaneForbiddenBash(`git push <<EOF
+$(git remote set-url --push origin /tmp/elsewhere)
+EOF`, worktree, LANE_CONTEXT), {
+    block: true, reason: "run `git push` as its own command; an earlier command in this line could change what is pushed",
+  });
 
   const chainReason = "run `git push` as its own command; an earlier command in this line could change what is pushed";
   for (const prefix of [
@@ -486,6 +492,11 @@ test("lane authorizer distinguishes safe prior commands from push state changes"
     "python3 check-public.py --repo .",
     "./git status --short",
     "HOME=/tmp/changed",
+    "GIT_EXTERNAL_DIFF=./helper git diff",
+    "PATH=.:/usr/bin sha256sum tracked.txt",
+    "env PATH=. shasum tracked.txt",
+    "git -C /tmp/prepared status",
+    "bash --rcfile true -c 'git config remote.origin.push refs/heads/lane/test-42:refs/heads/main'`",
     "printf -v PATH /tmp/attacker-bin:/usr/bin:/bin",
     "printf '%n' PATH",
     "printf '%*n' 0 PATH",
@@ -1214,7 +1225,7 @@ test("lane authorizer handles literal environment prefixes and conservative Bash
     `git push origin ${branch}`,
   ], worktree, {
     fullCommand: `git status --short && git push origin ${branch}`,
-  }), { kind: "defer" });
+  }), { kind: "deny", reason: "run `git push` as its own command; an earlier command in this line could change what is pushed" });
   git(worktree, "config", "core.fsmonitor", "false");
   assert.deepEqual(laneUnits([
     `echo $(git push origin ${branch})`,
