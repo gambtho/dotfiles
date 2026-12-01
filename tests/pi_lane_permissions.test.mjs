@@ -1489,6 +1489,7 @@ test("lane authorizer permits wrappers and own-PR operations without widening wr
     `env gh pr edit 42 --repo example/project --body Foreign`,
     `command gh pr close --repo example/project`,
     `env && grep '^HERDR_'`,
+    `env echo x > /tmp/lane-output`,
     `env PATH=/tmp/evil git push origin ${branch}`,
     `gh api --hostname other.example -X POST repos/example/project/pulls/42/requested_reviewers -f 'reviewers[]=copilot'`,
     `gh api -X POST repos/example/project/pulls/42/requested_reviewers -f 'reviewers[]=copilot' --input payload.json`,
