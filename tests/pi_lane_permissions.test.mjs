@@ -1457,6 +1457,7 @@ test("lane authorizer permits wrappers and own-PR operations without widening wr
   const githubOrigin = "https://github.com/example/project.git";
   git(worktree, "remote", "set-url", "origin", githubOrigin);
   BOUND_ORIGINS.set(worktree, githubOrigin);
+  git(worktree, "branch", "other");
   const bin = join(root, "bin");
   const fakeGh = join(bin, "gh");
   mkdirSync(bin);
@@ -1478,7 +1479,7 @@ test("lane authorizer permits wrappers and own-PR operations without widening wr
     `command pwd`,
     `builtin printf '%s' routine`,
     `env | grep '^HERDR_'`,
-    `printenv | grep '^PI_'`,
+    `printenv | grep '^PI_PROVIDER$'`,
     `rg -n 'git branch -m renamed' tests`,
     `export PI_TEST_HOST_ROOT=/tmp/pi`,
     `gh api -X POST repos/example/project/pulls/42/requested_reviewers -f 'reviewers[]=copilot'`,
@@ -1489,6 +1490,11 @@ test("lane authorizer permits wrappers and own-PR operations without widening wr
     `command gh pr close --repo example/project`,
     `env && grep '^HERDR_'`,
     `env PATH=/tmp/evil git push origin ${branch}`,
+    `gh api --hostname other.example -X POST repos/example/project/pulls/42/requested_reviewers -f 'reviewers[]=copilot'`,
+    `gh api -X POST repos/example/project/pulls/42/requested_reviewers -f 'reviewers[]=copilot' --input payload.json`,
+    `env gh pr edit --repo example/project --title {x,42}`,
+    `env | grep .`,
+    `printenv | grep ''`,
     `rg --pre ./writer -n 'git branch -m renamed' tests`,
     `export PI_TEST_HOST_ROOT=$(id)`,
     `builtin gh api repos/example/project/pulls/42 -X PATCH -f state=closed`,
@@ -1496,6 +1502,11 @@ test("lane authorizer permits wrappers and own-PR operations without widening wr
   ]) assert.deepEqual(laneCommand(command, worktree), { kind: "defer" }, command);
   assert.equal(blockLaneForbiddenBash(`env gh pr merge 42`, worktree, LANE_CONTEXT).reason, "lanes never merge; Tom merges");
   assert.equal(blockLaneForbiddenBash(`builtin git push origin main`, worktree, LANE_CONTEXT).reason, "lanes may push only lane/<project>-<n>; push that branch instead");
+  assert.deepEqual(laneUnits([
+    `env gh pr comment --repo example/project --body Ready`,
+  ], worktree, {
+    fullCommand: `command git switch other && env gh pr comment --repo example/project --body Ready`,
+  }), { kind: "defer" });
   assert.deepEqual(laneCommand(`git push origin ${branch}`, worktree), { kind: "allow" });
 });
 
@@ -1645,5 +1656,5 @@ test("explicit ASK policy keeps broad allows from covering risky classes", () =>
   ]) assert.equal(bash[pattern], "ask", pattern);
   assert.equal(bash["env"], "ask");
   assert.equal(bash["printenv"], "ask");
-  assert.equal(bash["env | grep *"], "allow");
+  assert.equal(bash["env | grep *"], undefined);
 });

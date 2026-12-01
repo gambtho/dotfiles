@@ -349,7 +349,6 @@
       "command -v *": "allow",
       "builtin *": "ask",
       "env": "ask",
-      "env | grep *": "allow",
       "env *": "ask",
       "*/env *": "ask",
       "printenv": "ask",
