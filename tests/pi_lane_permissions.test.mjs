@@ -283,6 +283,8 @@ test("lane sessions hard-deny merge operations before session approvals", (t) =>
   for (const command of denied) {
     const reason = opaqueDenials.has(command)
       ? "opaque shell syntax could hide a merge or push"
+      : ["git switch main && git push", "cd . && git push"].includes(command)
+      ? "run `git push` as its own command; an earlier command in this line could change what is pushed"
       : command.includes("push")
       ? "lanes may push only lane/<project>-<n>; push that branch instead"
       : "lanes never merge; Tom merges";
@@ -433,6 +435,130 @@ test("lane sessions hard-deny merge operations before session approvals", (t) =>
     toolName: "bash",
     input: { command: "gh pr merge 42" },
   }, sessionContext), { block: true, reason: "lanes never merge; Tom merges" });
+});
+
+test("lane authorizer distinguishes safe prior commands from push state changes", (t) => {
+  const { worktree } = setupLinkedWorktree(t);
+  const branch = `lane/${SESSION_NAME}`;
+  const push = `git push origin ${branch}`;
+  const safePrefixes = [
+    "git add tracked.txt",
+    "git commit -m ready",
+    "git commit --amend --no-edit",
+    "git diff --check",
+    "git -C . status --short",
+    "git status --short",
+    "git log -1",
+    "git show HEAD",
+    "git rev-parse HEAD",
+    "sha256sum tracked.txt",
+    "shasum tracked.txt",
+    "test -f tracked.txt",
+    "[ -f tracked.txt ]",
+    "printf '%s' ready",
+    "echo ready",
+    "true",
+  ];
+  for (const prefix of safePrefixes) {
+    const command = `${prefix} && ${push}`;
+    assert.equal(blockLaneForbiddenBash(command, worktree, LANE_CONTEXT), undefined, command);
+    assert.deepEqual(laneUnits([push], worktree, { fullCommand: command }), {
+      kind: "allow_units", units: [push],
+    }, command);
+  }
+  assert.equal(
+    blockLaneForbiddenBash(`sha256sum tracked.txt; ${push}`, worktree, LANE_CONTEXT),
+    undefined,
+  );
+  assert.equal(blockLaneForbiddenBash(`${push} 2>&1`, worktree, LANE_CONTEXT), undefined);
+  assert.deepEqual(blockLaneForbiddenBash(`git push origin ${branch} &> .git/config`, worktree, LANE_CONTEXT), {
+    block: true, reason: "lanes may push only lane/<project>-<n>; push that branch instead",
+  });
+  assert.deepEqual(blockLaneForbiddenBash(`git $NOPE push origin main`, worktree, LANE_CONTEXT), {
+    block: true, reason: "opaque shell syntax could hide a merge or push",
+  });
+  assert.deepEqual(blockLaneForbiddenBash(`env -S 'git push origin main'`, worktree, LANE_CONTEXT), {
+    block: true, reason: "opaque shell syntax could hide a merge or push",
+  });
+  assert.deepEqual(blockLaneForbiddenBash(`env -v git push origin main`, worktree, LANE_CONTEXT), {
+    block: true, reason: "opaque shell syntax could hide a merge or push",
+  });
+  assert.deepEqual(blockLaneForbiddenBash(`time git push origin main`, worktree, LANE_CONTEXT), {
+    block: true, reason: "opaque shell syntax could hide a merge or push",
+  });
+  assert.deepEqual(blockLaneForbiddenBash(`while true; do git push origin ${branch}; git config remote.origin.push ${branch}:refs/heads/main; done`, worktree, LANE_CONTEXT), {
+    block: true, reason: "opaque shell syntax could hide a merge or push",
+  });
+  assert.deepEqual(blockLaneForbiddenBash(`git push <<EOF
+$(git remote set-url --push origin /tmp/elsewhere)
+EOF`, worktree, LANE_CONTEXT), {
+    block: true, reason: "run `git push` as its own command; an earlier command in this line could change what is pushed",
+  });
+
+  const chainReason = "run `git push` as its own command; an earlier command in this line could change what is pushed";
+  for (const prefix of [
+    "git switch main",
+    "git checkout main",
+    "git config push.default current",
+    "git remote set-url origin /tmp/elsewhere",
+    "python3 check-public.py --repo .",
+    "./git status --short",
+    "./env git status --short",
+    "./bash -c 'git status --short'",
+    "HOME=/tmp/changed",
+    "GIT_EXTERNAL_DIFF=./helper git diff",
+    "PATH=.:/usr/bin sha256sum tracked.txt",
+    "env PATH=. shasum tracked.txt",
+    "BASH_ENV=./helper.sh bash -c true",
+    "bash -ic true",
+    "bash --rcfile ./helper.sh -ic true",
+    "env -C /tmp/prepared git status",
+    "git -C /tmp/prepared status",
+    "bash --rcfile true -c 'git config remote.origin.push refs/heads/lane/test-42:refs/heads/main'",
+    "printf -v PATH /tmp/attacker-bin:/usr/bin:/bin",
+    "printf '%n' PATH",
+    "printf '%*n' 0 PATH",
+    "printf '%5n' PATH",
+    "printf '%.n' PATH",
+    "printf '%*.n' 0 PATH",
+    "printf -[v] PATH /tmp/attacker-bin:/usr/bin:/bin",
+    "printf $OPT PATH /tmp/attacker-bin:/usr/bin:/bin",
+    `test -v 'BASH_VERSINFO[$(git push origin HEAD:refs/heads/main)]'`,
+    "printf ready >& .git/config",
+    "printf ready <> .git/config",
+    "sh -c 'printf ready' > .git/config",
+    "git push origin lane/test-42 <<<$(git remote set-url --push origin /tmp/elsewhere)",
+    "git push origin lane/test-42 < <(git remote set-url --push origin /tmp/elsewhere)",
+    'echo ${PWD:PATH=0}',
+    'echo ${PWD:HOME=0}',
+    "git log -1 --format='ref: refs/heads/main' --output=.git/config",
+    'git log -1 "$OUT"',
+    "git add $[PATH=0]",
+    "git commit -m $[PATH=0]",
+    `git --namespace commit config remote.origin.push HEAD:refs/heads/main`,
+    "git status --short > .git/config",
+  ]) {
+    const command = `${prefix} && ${push}`;
+    assert.deepEqual(blockLaneForbiddenBash(command, worktree, LANE_CONTEXT), {
+      block: true, reason: chainReason,
+    }, command);
+  }
+  for (const command of [
+    `git add tracked.txt && git push origin main`,
+    `sha256sum tracked.txt && git push origin other`,
+    `${push} > .git/config`,
+    `${push} >& .git/config`,
+    `${push} <> .git/config`,
+  ]) assert.deepEqual(blockLaneForbiddenBash(command, worktree, LANE_CONTEXT), {
+    block: true,
+    reason: "lanes may push only lane/<project>-<n>; push that branch instead",
+  }, command);
+  assert.deepEqual(blockLaneForbiddenBash(
+    `HOME=/tmp/changed && ${push} > .git/config`, worktree, LANE_CONTEXT,
+  ), {
+    block: true,
+    reason: "lanes may push only lane/<project>-<n>; push that branch instead",
+  });
 });
 
 test("lane session captures an absent push branch only once", (t) => {
@@ -1049,7 +1175,7 @@ test("lane authorizer handles literal environment prefixes and conservative Bash
   assert.deepEqual(laneCommand(`TOKEN=$secret git push origin ${branch}`, worktree), { kind: "defer" });
   assert.deepEqual(laneCommand(`CI=$(id) git push origin ${branch}`, worktree), {
     kind: "deny",
-    reason: "lanes may push only lane/<project>-<n>; push that branch instead",
+    reason: "run `git push` as its own command; an earlier command in this line could change what is pushed",
   });
   assert.deepEqual(laneCommand(`env CI=1 sh -c 'git push origin ${branch}'`, worktree), { kind: "defer" });
   assert.equal(
@@ -1065,18 +1191,18 @@ test("lane authorizer handles literal environment prefixes and conservative Bash
     `git push origin ${branch}`,
   ], worktree, {
     fullCommand: `git remote set-url origin /tmp/elsewhere && git push origin ${branch}`,
-  }), { kind: "deny", reason: "lanes may push only lane/<project>-<n>; push that branch instead" });
+  }), { kind: "deny", reason: "run `git push` as its own command; an earlier command in this line could change what is pushed" });
   assert.deepEqual(laneUnits([
     "git remote set-url origin /tmp/elsewhere",
     `git push origin ${branch}`,
   ], worktree, {
     fullCommand: `git remote set-url origin /tmp/elsewhere && git push origin ${branch}`,
-  }), { kind: "deny", reason: "lanes may push only lane/<project>-<n>; push that branch instead" });
+  }), { kind: "deny", reason: "run `git push` as its own command; an earlier command in this line could change what is pushed" });
   assert.deepEqual(laneUnits([
     `git push origin ${branch}`,
   ], worktree, {
     fullCommand: `git status --short | cat && git push origin ${branch}`,
-  }), { kind: "deny", reason: "lanes may push only lane/<project>-<n>; push that branch instead" });
+  }), { kind: "deny", reason: "run `git push` as its own command; an earlier command in this line could change what is pushed" });
   assert.deepEqual(laneUnits([
     `git push origin ${branch}`,
   ], worktree, {
@@ -1094,19 +1220,19 @@ test("lane authorizer handles literal environment prefixes and conservative Bash
     `git push origin ${branch}`,
   ], worktree, {
     fullCommand: `git branch -m renamed && git push origin ${branch}`,
-  }), { kind: "deny", reason: "lanes may push only lane/<project>-<n>; push that branch instead" });
+  }), { kind: "deny", reason: "run `git push` as its own command; an earlier command in this line could change what is pushed" });
   assert.deepEqual(laneUnits([
     "git switch other",
     "git push",
   ], worktree, {
     fullCommand: "git switch other && git push",
-  }), { kind: "deny", reason: "lanes may push only lane/<project>-<n>; push that branch instead" });
+  }), { kind: "deny", reason: "run `git push` as its own command; an earlier command in this line could change what is pushed" });
   assert.deepEqual(laneUnits([
     "rm .git",
     "git push",
   ], worktree, {
     fullCommand: "rm .git && git push",
-  }), { kind: "deny", reason: "lanes may push only lane/<project>-<n>; push that branch instead" });
+  }), { kind: "deny", reason: "run `git push` as its own command; an earlier command in this line could change what is pushed" });
   assert.deepEqual(laneUnits([
     "cd /tmp/other",
     "rm notes.txt",
@@ -1114,15 +1240,15 @@ test("lane authorizer handles literal environment prefixes and conservative Bash
     fullCommand: "cd /tmp/other && rm notes.txt",
   }), { kind: "defer" });
   git(worktree, "config", "core.fsmonitor", "true");
-  assert.deepEqual(laneUnits([
+  for (const prefix of ["git status --short", "git diff --check", "git add tracked.txt", "git commit -m ready"]) assert.deepEqual(laneUnits([
     `git push origin ${branch}`,
   ], worktree, {
-    fullCommand: `git status --short && git push origin ${branch}`,
-  }), { kind: "defer" });
+    fullCommand: `${prefix} && git push origin ${branch}`,
+  }), { kind: "deny", reason: "run `git push` as its own command; an earlier command in this line could change what is pushed" }, prefix);
   git(worktree, "config", "core.fsmonitor", "false");
   assert.deepEqual(laneUnits([
     `echo $(git push origin ${branch})`,
-  ], worktree), { kind: "deny", reason: "lanes may push only lane/<project>-<n>; push that branch instead" });
+  ], worktree), { kind: "deny", reason: "run `git push` as its own command; an earlier command in this line could change what is pushed" });
   assert.deepEqual(laneUnits([
     `git push origin ${branch}`,
   ], worktree, { forwarded: true }), { kind: "defer" });
