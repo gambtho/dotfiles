@@ -1,37 +1,25 @@
-import { spawnSync } from "node:child_process";
-import { closeSync, fstatSync, lstatSync, openSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { delimiter, isAbsolute, join, relative, resolve } from "node:path";
-import { pathToFileURL } from "node:url"; import { isLaneSession, laneSessionBackendKey } from "./lane-native-editor-core.ts";
+import { spawnSync } from "node:child_process"; import { closeSync, fstatSync, lstatSync, openSync, readdirSync, realpathSync, statSync } from "node:fs"; import { homedir, tmpdir } from "node:os";
+import { delimiter, isAbsolute, join, relative, resolve } from "node:path"; import { pathToFileURL } from "node:url"; import { isLaneSession, laneSessionBackendKey } from "./lane-native-editor-core.ts";
 const AUTHORIZER_NAME = "lane-owned-operations"; const SIMPLE_TOKEN = /^[A-Za-z0-9_./:+,=@~^-]+$/; const LANE_SESSION_NAME = /^[a-z0-9][a-z0-9-]*-\d+$/;
-const DEFAULT_BRANCHES = new Set(["main", "master", "trunk"]); const LANE_MERGE_DENIAL_REASON = "lanes never merge; Tom merges";
-const LANE_PUSH_DENIAL_REASON = "lanes may push only lane/<project>-<n>; push that branch instead"; const CHAINED_PUSH_DENIAL_REASON = "run `git push` as its own command; an earlier command in this line could change what is pushed"; const OPAQUE_SHELL_DENIAL_REASON = "opaque shell syntax could hide a merge or push";
-const OPAQUE_SHELL_TOKEN = "\0opaque-shell"; const OPAQUE_HEREDOC_TOKEN = "\0opaque-heredoc"; const OUTPUT_REDIRECT_TOKEN = "\0output-redirect"; const SCRATCH_ROOTS_KEY = Symbol.for("@gotgenes/dotfiles:lane-permission-scratch-roots");
-const GIT_PROGRAMS = new Set(["git", "/usr/bin/git", "/bin/git"]); const GH_PROGRAMS = new Set(["gh", "/usr/bin/gh", "/bin/gh"]); const RM_PROGRAMS = new Set(["rm", "/usr/bin/rm", "/bin/rm"]);
-const ENV_PROGRAMS = new Set(["env", "/usr/bin/env", "/bin/env"]); const SHELL_WRAPPER_PROGRAMS = ["command", "builtin", "exec", "nohup"];
-const SHELL_CONTROL_WORDS = new Set(["!", "{", "}", "if", "then", "else", "elif", "do", "while", "until", "for", "case", "fi", "done", "esac"]); const NESTED_SHELL_PROGRAMS = ["sh", "bash", "zsh", "dash", "ksh"];
+const DEFAULT_BRANCHES = new Set(["main", "master", "trunk"]); const LANE_MERGE_DENIAL_REASON = "lanes never merge; Tom merges"; const LANE_PUSH_DENIAL_REASON = "lanes may push only lane/<project>-<n>; push that branch instead";
+const CHAINED_PUSH_DENIAL_REASON = "run `git push` as its own command; an earlier command in this line could change what is pushed"; const OPAQUE_SHELL_DENIAL_REASON = "opaque shell syntax could hide a merge or push"; const OPAQUE_SHELL_TOKEN = "\0opaque-shell"; const OPAQUE_HEREDOC_TOKEN = "\0opaque-heredoc";
+const OUTPUT_REDIRECT_TOKEN = "\0output-redirect"; const SCRATCH_ROOTS_KEY = Symbol.for("@gotgenes/dotfiles:lane-permission-scratch-roots"); const GIT_PROGRAMS = new Set(["git", "/usr/bin/git", "/bin/git"]); const GH_PROGRAMS = new Set(["gh", "/usr/bin/gh", "/bin/gh"]); const RM_PROGRAMS = new Set(["rm", "/usr/bin/rm", "/bin/rm"]);
+const ENV_PROGRAMS = new Set(["env", "/usr/bin/env", "/bin/env"]); const SHELL_WRAPPER_PROGRAMS = ["command", "builtin", "exec", "nohup"]; const SHELL_CONTROL_WORDS = new Set(["!", "{", "}", "if", "then", "else", "elif", "do", "while", "until", "for", "case", "fi", "done", "esac"]); const NESTED_SHELL_PROGRAMS = ["sh", "bash", "zsh", "dash", "ksh"];
 function scratchRoots() {
   const store = globalThis; const existing = store[SCRATCH_ROOTS_KEY]; if (existing) return existing; const created = new Map(); store[SCRATCH_ROOTS_KEY] = created; return created; }
 export function permissionServiceModulePath(agentDir) {
   return join(resolve(agentDir), "npm", "node_modules", "@gotgenes", "pi-permission-system", "src", "service.ts"); }
 function canonicalPath(path) {
-  try {
-    return realpathSync(path);
-  } catch {
-    return undefined; }
-}
+  try { return realpathSync(path); } catch { return undefined; } }
 function inside(root, target) {
   const path = relative(root, target); return path !== "" && path !== ".." && !path.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) && !isAbsolute(path); }
-function insideOrEqual(root, target) {
-  return relative(root, target) === "" || inside(root, target); }
-function inheritedGitEnvironment(env) {
-  return Object.entries(env).some(([name]) => name.startsWith("GIT_") && name !== "GIT_PAGER"); }
+function insideOrEqual(root, target) { return relative(root, target) === "" || inside(root, target); }
+function inheritedGitEnvironment(env) { return Object.entries(env).some(([name]) => name.startsWith("GIT_") && name !== "GIT_PAGER"); }
 function gitProcess(cwd, ...args) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))); return spawnSync("git", ["-C", cwd, ...args], {
     encoding: "utf8", env: { ...env, GIT_PAGER: "cat" }, timeout: 5e3,
   }); }
-function git(cwd, ...args) {
-  const result = gitProcess(cwd, ...args); return result.error || result.status !== 0 ? undefined : result.stdout.trim(); }
+function git(cwd, ...args) { const result = gitProcess(cwd, ...args); return result.error || result.status !== 0 ? undefined : result.stdout.trim(); }
 function gitRead(cwd, ...args) {
   const result = gitProcess(cwd, ...args); if (result.error || result.status === null || result.status > 1) return { state: "failed" }; if (result.status === 1) return {
       state: "unset",
@@ -465,18 +453,18 @@ function remotePushPolicy(repo, remote, laneBranch, sourceRefspec, pushBranch) {
   }); return { configured: true, escapes: escapes, failed: false }; }
 function pushesAwayFromLaneBranch(tokens, cwd, context, fallbackRepo, priorMayChangeState) {
   const invocation = gitPushInvocation(tokens, cwd, fallbackRepo); if (!invocation) return false; const { args: args, repo: repo, unsafeImplicit: unsafeImplicit, unsafeRepository: unsafeRepository } = invocation;
-  if (unsafeRepository || (fallbackRepo && repo && repo.root !== fallbackRepo.root)) return true; const operands = []; let selectedRepository; let dryRun = false; let bulkPush = false; let unsafePush = false; let publishTags = repo?.followTags ?? false;
+  if (unsafeRepository || (fallbackRepo && repo && repo.root !== fallbackRepo.root)) return true; const operands = []; let selectedRepository; let bulkPush = false; let unsafePush = false; let publishTags = repo?.followTags ?? false;
   let recurseSubmodules = repo?.recurseSubmodules ?? false; for (let i = 0; i < args.length; i += 1) {
     const token = args[i]; if (token === "--") {
       operands.push(...args.slice(i + 1)); break; }
-    if (token === "--dry-run" || token === "-n") dryRun = true; else if (token.length > 4 && "--no-dry-run".startsWith(token)) dryRun = false; else if (token === "--delete" || token.startsWith("--force") || (token.length > 3 && "--delete".startsWith(token)) || ["--force", "--all", "--branches", "--mirror", "--tags", "--follow-tags", "--recurse-submodules"].some((option) => token.length > 3 && option.startsWith(token)) || /^-[^-]*[df]/.test(token)) unsafePush = true; else if (["--all", "--branches", "--mirror", "--tags"].includes(token)) bulkPush = true;
+    if (token === "--dry-run" || token === "-n") continue; else if (token.length > 4 && "--no-dry-run".startsWith(token)) unsafePush = true; else if (token === "--delete" || token.startsWith("--force") || (token.length > 3 && "--delete".startsWith(token)) || ["--force", "--all", "--branches", "--mirror", "--tags", "--follow-tags", "--recurse-submodules"].some((option) => token.length > 3 && option.startsWith(token)) || /^-[^-]*[df]/.test(token)) unsafePush = true; else if (["--all", "--branches", "--mirror", "--tags"].includes(token)) bulkPush = true;
     else if (token === "--follow-tags") publishTags = true; else if (token === "--no-follow-tags") publishTags = false; else if (token === "--no-recurse-submodules") recurseSubmodules = false;
     else if (token === "--recurse-submodules") recurseSubmodules = true; else if (token.startsWith("--recurse-submodules=")) recurseSubmodules = token.slice("--recurse-submodules=".length) !== "no";
     else if (token.startsWith("--") && token.length > 3 && "--repo".startsWith(token.split("=")[0])) {
       const equal = token.indexOf("="); selectedRepository = equal >= 0 ? token.slice(equal + 1) : args[i + 1]; if (equal < 0) i += 1;
     } else if (["--receive-pack", "--exec", "--push-option"].some((option) => token.length > 3 && option.startsWith(token.split("=")[0]))) { unsafePush = true; if (!token.includes("=")) i += 1; } else if (token === "-o") i += 1;
     else if (!token.startsWith("-")) operands.push(token); }
-  if (dryRun) return false; const laneBranch = context.laneBranch ?? (context.sessionName && LANE_SESSION_NAME.test(context.sessionName) ? `lane/${context.sessionName}` : undefined);
+  const laneBranch = context.laneBranch ?? (context.sessionName && LANE_SESSION_NAME.test(context.sessionName) ? `lane/${context.sessionName}` : undefined);
   if (unsafePush || bulkPush || publishTags || recurseSubmodules) return true; const pushBranch = validPushBranch(context.pushBranch, repo);
   if (laneBranch && repo?.defaultBranch === laneBranch) return true; if (priorMayChangeState || unsafeImplicit) return true; const explicitRemote = selectedRepository ?? operands[0]; if (explicitRemote && explicitRemote !== "origin") return true;
   const refspecs = operands.slice(selectedRepository ? 0 : 1); if (refspecs.length === 0) {
@@ -614,12 +602,12 @@ function authorizeGhWorkflow(words, cwd, repo, boundOriginUrl) {
     const repoOption = optionValue(args, "--repo", "-R"); const bodyFile = optionValue(args, "--body-file", "-F");
     if (repoOption === null || bodyFile === null || repoOption?.toLowerCase().replace(/\.git$/, "") !== originRepository || (bodyFile !== undefined && !safeBodyFile(cwd, repo, bodyFile))) return { kind: "defer" };
     const values = action === "edit" ? [ "--add-assignee", "--add-label", "--add-project", "--add-reviewer", "--body", "-b", "--body-file", "-F", "--base", "-B", "--milestone", "-m", "--remove-assignee", "--remove-label", "--remove-project", "--remove-reviewer", "--repo", "-R", "--title", "-t"] : action === "comment" ? ["--body", "-b", "--body-file", "-F", "--repo", "-R"] : ["--repo", "-R"];
-    const valueOptions = new Set(values); const flags = new Set(action === "edit" ? ["--remove-milestone"] : action === "ready" ? ["--undo"] : []); for (let i = 0; i < args.length; i += 1) {
-      const option = args[i]; if (flags.has(option)) continue; const assignment = [...valueOptions].find((candidate) => option.startsWith(`${candidate}=`)); if (assignment) continue; if (!valueOptions.has(option) || !args[i + 1]) return { kind: "defer" }; i += 1; }
-    return { kind: "allow" }; }
+    const valueOptions = new Set(values); const flags = new Set(action === "edit" ? ["--remove-milestone"] : action === "ready" ? ["--undo"] : []); let selected; for (let i = 0; i < args.length; i += 1) {
+      const option = args[i]; if (flags.has(option)) continue; const assignment = [...valueOptions].find((candidate) => option.startsWith(`${candidate}=`)); if (assignment) continue; if (!option.startsWith("-")) { if (selected !== undefined || !/^\d+$/.test(option) || i !== 0) return { kind: "defer" }; selected = Number(option); continue; } if (!valueOptions.has(option) || !args[i + 1]) return { kind: "defer" }; i += 1; }
+    return selected === undefined || selected === ownPullRequestNumber(cwd, repo, boundOriginUrl) ? { kind: "allow" } : { kind: "defer" }; }
   return { kind: "defer" }; } function authorizeOwnPrApi(words, cwd, repo, boundOriginUrl) { if (!GH_PROGRAMS.has(words[0]) || words[1] !== "api") return undefined; let endpoint, method, reviewers = 0; for (let i = 2; i < words.length; i += 1) { const token = words[i]; if (token === "-X" || token === "--method") { if (method || !words[i + 1]) return { kind: "defer" }; method = words[++i]; } else if (token.startsWith("--method=")) { if (method) return { kind: "defer" }; method = token.slice("--method=".length); } else if (token === "-f" || token === "--raw-field") { const field = words[++i]; if (!/^reviewers\[\]=.+/.test(field ?? "")) return { kind: "defer" }; reviewers += 1; } else if (token.startsWith("-")) return { kind: "defer" }; else if (!endpoint) endpoint = token; else return { kind: "defer" }; } const match = endpoint?.replace(/^\//, "").match(/^repos\/([^/]+\/[^/]+)\/pulls\/(\d+)\/requested_reviewers$/); if (!match) return undefined; if (!originIsBound(repo, boundOriginUrl) || (process.env.GH_HOST && process.env.GH_HOST.toLowerCase() !== "github.com")) return { kind: "defer" }; const origin = githubRepository(boundOriginUrl); if (!origin || reviewers !== 1 || method?.toLowerCase() !== "post" || match[1].toLowerCase() !== origin || ownPullRequestNumber(cwd, repo, boundOriginUrl) !== Number(match[2])) return { kind: "defer" }; return { kind: "allow" }; }
 function authorizePush(words, repo, boundOriginUrl, pushBranchValue) {
-  if (!repo.defaultBranch || !originIsBound(repo, boundOriginUrl) || !repo.pushConfigReadable || repo.followTags || repo.recurseSubmodules || repo.mirrorOrigin) return { kind: "defer" }; const args = words.slice(2);
+  if (!repo.defaultBranch || !originIsBound(repo, boundOriginUrl) || !repo.pushConfigReadable || repo.followTags || repo.recurseSubmodules || repo.mirrorOrigin) return { kind: "defer" }; const args = words.slice(2).filter((arg) => arg !== "--dry-run" && arg !== "-n");
   const branch = repo.branch; const pushBranch = validPushBranch(pushBranchValue, repo); const safeRefspec = `${branch}:refs/heads/${branch}`; const remotePushRead = configAll(repo.root, "remote.origin.push"); if (remotePushRead.state === "failed") return { kind: "defer" };
   const remotePushRefspec = remotePushRead.state === "value" ? remotePushRead.lines : []; if (args.length === 0) {
     const branchRemoteRead = configRead(repo.root, `branch.${branch}.remote`); const branchMergeRead = configRead(repo.root, `branch.${branch}.merge`);
@@ -637,6 +625,18 @@ function authorizePush(words, repo, boundOriginUrl, pushBranchValue) {
 function scratchIdentityKey(context, repo) {
   const backendKey = laneSessionBackendKey(context.env ?? process.env); if (!context.sessionId || !context.sessionName || !backendKey) return undefined;
   return JSON.stringify([context.sessionId, context.sessionName, backendKey, repo.root]); }
+function ownLaneTempPath(value, cwd, context) {
+  if (!LANE_SESSION_NAME.test(context.sessionName ?? "") || /[\0\r\n*?\[\]{}$`!]/.test(value) || value.split(/[\\/]/).includes("..") || (value.startsWith("~") && !value.startsWith("~/"))) return false; const target = value.startsWith("~/") ? join(homedir(), value.slice(2)) : resolve(cwd, value);
+  for (const base of [resolve(tmpdir()), resolve(homedir(), "lanes-test")]) { const baseRelative = relative(base, target); if (!baseRelative || baseRelative === ".." || baseRelative.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) || isAbsolute(baseRelative)) continue; const parts = baseRelative.split(/[\\/]/); const number = context.sessionName.split("-").at(-1); if (![context.sessionName, `lanes-${number}`].some((prefix) => parts[0] === prefix || parts[0].startsWith(`${prefix}-`))) continue;
+    if (parts.some((part) => part.toLowerCase() === ".git") || (base !== resolve(tmpdir()) && (() => { try { return lstatSync(base).isSymbolicLink(); } catch { return false; } })())) return false; let cursor = target; let found; for (;;) { try { const stat = lstatSync(cursor); if (stat.isSymbolicLink()) return false; found = { cursor: cursor, canonical: realpathSync(cursor), stat: stat }; break; } catch { const parent = resolve(cursor, ".."); if (parent === cursor) return false; cursor = parent; } } let canonicalBase; try { canonicalBase = realpathSync(base); } catch { return false; } const canonicalRelative = relative(canonicalBase, found.canonical); const lexicalRelative = relative(base, found.cursor);
+    if (canonicalRelative !== lexicalRelative || canonicalRelative.split(/[\\/]/).includes("..") || isAbsolute(canonicalRelative)) return false; for (let component = found.cursor; component !== base; component = resolve(component, "..")) { const stat = lstatSync(component); if (stat.isSymbolicLink() || (typeof process.getuid === "function" && stat.uid !== process.getuid())) return false; } return true; } return false; }
+function venvCommandTarget(words) {
+  let start = 0; const base = words[0].replace(/\\/g, "/").split("/").at(-1); if (base === "uv" && words[1] === "venv" && ["uv", "/usr/bin/uv", "/bin/uv"].includes(words[0])) start = 2; else if (["python", "python3"].includes(base) && words[1] === "-m" && words[2] === "venv" && [base, `/usr/bin/${base}`, `/bin/${base}`].includes(words[0])) start = 3; else if ((base === "uv" && words[1] === "venv") || (["python", "python3"].includes(base) && words[1] === "-m" && words[2] === "venv")) return null; else return undefined; const targets = []; for (let i = start; i < words.length; i += 1) { const word = words[i]; if (word === "--") targets.push(...words.slice(i + 1)); else if (["--python", "-p", "--prompt"].includes(word)) { if (!words[i + 1]) return null; i += 1; } else if (!word.startsWith("-")) targets.push(word); else if (!["--seed", "--clear", "--allow-existing", "--system-site-packages", "--copies", "--without-pip", "--upgrade-deps"].includes(word)) return null; } return targets.length === 1 ? targets[0] : null; }
+function localInstallPathAllowed(value, cwd, repo, context) { const base = value.includes("@") && /^(?:git\+|https?:|ssh:)/.test(value) ? "" : value.replace(/\[.*$/, ""); if (!base.startsWith(".") && !base.startsWith("/") && !base.startsWith("~")) return !base.includes("/") || /^(?:git\+|https?:|ssh:)/.test(value); try { const target = resolve(cwd, base); const canonical = canonicalPath(target); return Boolean(canonical && insideOrEqual(repo.root, canonical)) || ownLaneTempPath(base, cwd, context); } catch { return false; } } function trustedRoutineProgram(token, base, cwd, context, allowOwned = false) { return token === base || token === `/usr/bin/${base}` || token === `/bin/${base}` || allowOwned && ownLaneTempPath(token, cwd, context); } function authorizeTempRoutine(command, cwd, repo, context, forms) {
+  const words = forms.strictShell ? stripLiteralEnvironment(forms.strictShell) : undefined; if (!words || words.includes(OUTPUT_REDIRECT_TOKEN)) return undefined; const base = words[0]?.replace(/\\/g, "/").split("/").at(-1); const target = venvCommandTarget(words); if (target !== undefined) return target && ownLaneTempPath(target, cwd, context) ? { kind: "allow" } : { kind: "defer" }; if (base === "mkdir") { if (!trustedRoutineProgram(words[0], "mkdir", cwd, context)) return { kind: "defer" }; let operands = words.slice(1); while (["-p", "--parents"].includes(operands[0])) operands.shift(); if (operands[0] === "--") operands.shift(); return operands.length > 0 && operands.every((word) => !word.startsWith("-") && ownLaneTempPath(word, cwd, context)) ? { kind: "allow" } : { kind: "defer" }; }
+  let install = -1; let interpreter; if ((base === "python" || base === "python3") && words[1] === "-m" && words[2] === "pip" && words[3] === "install") { install = 4; interpreter = trustedRoutineProgram(words[0], base, cwd, context, true) ? words[0] : context.env?.VIRTUAL_ENV && `${context.env.VIRTUAL_ENV}/bin/python`; } else if (["pip", "pip3"].includes(base) && words[1] === "install") { install = 2; interpreter = ownLaneTempPath(words[0], cwd, context) ? words[0] : undefined; } else if (base === "uv" && words[1] === "pip" && words[2] === "install" && trustedRoutineProgram(words[0], "uv", cwd, context)) { install = 3; for (let i = install; i < words.length; i += 1) { if (words[i] === "--python" && words[i + 1]) interpreter = words[++i]; else if (words[i].startsWith("--python=")) interpreter = words[i].slice(9); } interpreter ||= context.env?.VIRTUAL_ENV || context.env?.UV_PROJECT_ENVIRONMENT; } else return undefined;
+  const interpreterPath = base === "uv" && interpreter && !interpreter.includes("bin/") ? `${interpreter.replace(/\/$/, "")}/bin/python` : interpreter; if (!interpreterPath || !ownLaneTempPath(interpreterPath, cwd, context)) return { kind: "defer" }; const writeOptions = new Set(["--target", "-t", "--prefix", "--root", "--cache-dir", "--log", "--report", "--log-file"]); const readOptions = new Set(["-e", "--editable", "-r", "--requirement", "-c", "--constraint"]); const flags = new Set(["-q", "-qq", "-v", "-vv", "-U", "--upgrade", "--pre", "--no-deps", "--no-cache", "--no-build-isolation", "--no-compile", "--compile", "--prefer-binary", "--refresh", "--strict"]);
+  for (let i = install; i < words.length; i += 1) { const word = words[i]; if (word === "--python" || word.startsWith("--python=")) { if (word === "--python") i += 1; continue; } const attachedWrite = [...writeOptions].find((option) => option.startsWith("--") ? word.startsWith(`${option}=`) : word.length > option.length && word.startsWith(option)); const attachedRead = [...readOptions].find((option) => option.startsWith("--") ? word.startsWith(`${option}=`) : word.length > option.length && word.startsWith(option)); if (writeOptions.has(word) || attachedWrite) { const value = writeOptions.has(word) ? words[++i] : word.slice(attachedWrite.length + (word[attachedWrite.length] === "=" ? 1 : 0)); if (!value || !ownLaneTempPath(value, cwd, context)) return { kind: "defer" }; continue; } if (readOptions.has(word) || attachedRead) { const value = readOptions.has(word) ? words[++i] : word.slice(attachedRead.length + (word[attachedRead.length] === "=" ? 1 : 0)); if (!value || !localInstallPathAllowed(value, cwd, repo, context)) return { kind: "defer" }; continue; } if (flags.has(word) || /^-(?:q+|v+)$/.test(word)) continue; if (word.startsWith("-")) return { kind: "defer" }; if (!localInstallPathAllowed(word, cwd, repo, context)) return { kind: "defer" }; } return { kind: "allow" }; }
 function containsGitMetadata(root) {
   try {
     for (const entry of readdirSync(root, { withFileTypes: true })) {
@@ -648,13 +648,13 @@ function containsGitMetadata(root) {
     return undefined; }
 }
 function authorizeRemove(words, cwd, repo, context) {
-  const operands = words.slice(1); let recursive = false; while (operands[0]?.startsWith("-")) {
-    const options = operands.shift(); if (options === "--") break; if (!options || !/^-(r|R|f|rf|fr|rR|Rf|fR|Rr|rRf|rfR|Rrf|Rfr|frR|fRr)$/.test(options)) return { kind: "defer" }; recursive ||= /[rR]/.test(options); }
+  const operands = words.slice(1); let recursive = false; let force = false; while (operands[0]?.startsWith("-")) {
+    const options = operands.shift(); if (options === "--") break; if (!options || !/^-(r|R|f|rf|fr|rR|Rf|fR|Rr|rRf|rfR|Rrf|Rfr|frR|fRr)$/.test(options)) return { kind: "defer" }; recursive ||= /[rR]/.test(options); force ||= /f/.test(options); }
   if (operands.length === 0) return { kind: "defer" }; const identityKey = scratchIdentityKey(context, repo); const registered = identityKey ? scratchRoots().get(identityKey) : undefined;
   for (const operand of operands) {
     if (operand.split(/[\\/]/).includes("..") || (operand.startsWith("~") && !operand.startsWith("~/"))) return { kind: "defer" }; try {
       const target = operand === "~" ? homedir() : operand.startsWith("~/") ? join(homedir(), operand.slice(2)) : resolve(cwd, operand); const worktreePath = relative(repo.root, target);
-      if (worktreePath !== "" && inside(repo.root, target) && worktreePath.split(/[\\/]/).some((component) => component.toLowerCase() === ".git")) return { kind: "defer" }; const stat = lstatSync(target);
+      if (worktreePath !== "" && inside(repo.root, target) && worktreePath.split(/[\\/]/).some((component) => component.toLowerCase() === ".git")) return { kind: "defer" }; let stat; try { stat = lstatSync(target); } catch { if (recursive && force && ownLaneTempPath(operand, cwd, context)) continue; return { kind: "defer" }; }
       if (stat.isSymbolicLink()) return { kind: "defer" }; if (stat.isDirectory() && !recursive) return { kind: "defer" }; if (stat.isDirectory() && recursive && containsGitMetadata(target) !== false) return {
           kind: "defer",
         };
@@ -677,7 +677,7 @@ function authorizeRemove(words, cwd, repo, context) {
           } catch {
             return false; }
         });
-      if (!inWorktree && !inScratch) return { kind: "defer" };
+      if (!inWorktree && !inScratch && !ownLaneTempPath(operand, cwd, context)) return { kind: "defer" };
     } catch {
       return { kind: "defer" }; }
   }
@@ -706,17 +706,17 @@ function gitSubcommandIs(words, subcommand) {
 }
 function safeReadOnlyChainUnit(command, cwd, repo) {
   if (hasUnquotedShellExpansion(command, true)) return false; const segments = shellTokens(command); const parsed = segments.length === 1 ? segments[0] : undefined; const words = parsed ? unwrapRoutineWrapper(parsed) ?? stripLiteralEnvironment(parsed) : undefined; if (!words || words.includes(OUTPUT_REDIRECT_TOKEN)) return false; if (SAFE_PRE_PUSH_COMMANDS.has(words[0])) { const args = words.slice(1); if (args.some((arg, index) => /[$`*?{}~]|\[|\]/.test(arg) && !(words[0] === "[" && index === args.length - 1 && arg === "]"))) return false; return words[0] === "printf" ? !args.some((arg) => arg === "-v" || arg.startsWith("-v") || /%[-+ 0#']*(?:\d+|\*)?(?:\.(?:\d+|\*)?)?[hlLjztL]*n/.test(arg)) : !["test", "["].includes(words[0]) || !args.includes("-v"); }
-  const invocation = GIT_PROGRAMS.has(words[0]) ? parseGitC(words, cwd, repo) : undefined; if (!invocation || !GIT_STATE_READ_COMMANDS.has(invocation.words[1])) return false;
+  if (GH_PROGRAMS.has(words[0])) return authorizeReadOnlyGh(words).kind === "allow"; const invocation = GIT_PROGRAMS.has(words[0]) ? parseGitC(words, cwd, repo) : undefined; if (!invocation || !GIT_STATE_READ_COMMANDS.has(invocation.words[1])) return false;
   const subcommand = invocation.words[1]; const args = invocation.words.slice(2); return (subcommand === "add" || subcommand === "commit" || !args.some((arg) => /[$`*?{}~]|\[|\]/.test(arg) || arg === "--output" || arg.startsWith("--output=") || arg === "-o" || arg.startsWith("-o"))) && (!["status", "diff", "add", "commit"].includes(subcommand) || !repo.externalStatusHelper); }
-function chainIsConservative(fullCommand, askingUnits, cwd, repo) {
-  if (/[^&]&[^&]|\|\||[;\n\r<>|()]/.test(fullCommand)) return false; const commands = fullCommand.split("&&").map((unit) => unit.trim());
+function chainIsConservative(fullCommand, askingUnits, cwd, repo, authorize) {
+  const withoutSeparators = fullCommand.replace(/&&|;/g, ""); if (/[&;\n\r<>|()]/.test(withoutSeparators)) return false; const commands = fullCommand.split(/\s*(?:&&|;)\s*/).map((unit) => unit.trim());
   if (commands.length === 0 || commands.some((command) => shellTokens(command).length !== 1)) return false; if ( commands.some((command) => {
       const segments = shellTokens(command); const parsed = segments.length === 1 ? segments[0] : undefined; const words = parsed ? unwrapRoutineWrapper(parsed) ?? stripLiteralEnvironment(parsed) : undefined; if (words && ["cd", "pushd", "popd"].includes(words[0])) return true;
       if (words && RM_PROGRAMS.has(words[0]) && words.slice(1).some((word) => word === ".git")) return true; const invocation = words && GIT_PROGRAMS.has(words[0]) ? parseGitC(words, cwd, repo) : undefined;
       if (!invocation) return false; if (["switch", "checkout", "remote", "config"].includes(invocation.words[1])) return true;
       return invocation.words[1] === "branch" && (invocation.words.length !== 3 || invocation.words[2] !== "--show-current");
     })
-  ) return false; const asking = new Set(askingUnits); return askingUnits.every((unit) => commands.includes(unit)) && commands.every((command) => asking.has(command) || safeReadOnlyChainUnit(command, cwd, repo)); }
+  ) return false; const asking = new Set(askingUnits); return askingUnits.every((unit) => commands.includes(unit)) && commands.every((command) => asking.has(command) || safeReadOnlyChainUnit(command, cwd, repo) || authorize(command).kind === "allow"); }
 function authorizeGraphql(words) {
   if (!GH_PROGRAMS.has(words[0]) || words[1] !== "api" || words[2] !== "graphql") return { kind: "defer" }; let query; for (let i = 3; i < words.length; i += 1) {
     const option = words[i]; let field; let typed = false; if (["-f", "--raw-field", "-F", "--field"].includes(option)) {
@@ -813,7 +813,7 @@ function authorizeObservedRoutine(command, forms) { const filter = command.match
     return authorizeRemove(["rm", ...args], invocation.cwd, repo, context);
   }, (_command, cwd, repo, context, forms) => {
     const words = forms.simpleWithHome ? stripLiteralEnvironment(forms.simpleWithHome) : undefined; if (!words || !RM_PROGRAMS.has(words[0])) return undefined; return authorizeRemove(words, cwd, repo, context);
-  }, (_command, cwd, repo, _context, forms) => {
+  }, (command, cwd, repo, context, forms) => authorizeTempRoutine(command, cwd, repo, context, forms), (_command, cwd, repo, _context, forms) => {
     const words = forms.allowWords; if (!words || words.length !== 3 || !trustedShellProgram(words[0], cwd) || words[1] !== "-c") return undefined; return authorizeReadOnlyWrapper(words, cwd, repo);
   }, (_command, cwd, repo, _context, forms) => forms.wrapperShell ? authorizeRoutineWrapped(forms.wrapperShell, cwd, repo) : undefined,
   (command, cwd, repo, _context, forms) => {
@@ -853,9 +853,9 @@ export function authorizeLaneBashCommand(command, cwd, context = {}) {
 export function authorizeLaneBashUnits(units, cwd, context = {}) {
   const forbiddenReason = laneForbiddenMutationReason(context.fullCommand ?? units.join(" && "), cwd, context); if (forbiddenReason) return { kind: "deny", reason: forbiddenReason }; const repo = laneRepo(cwd, context);
   if (!repo || units.length === 0) return { kind: "defer" }; const canonicalCwd = canonicalPath(cwd); if (!canonicalCwd) return { kind: "defer" }; const fullCommand = context.fullCommand;
-  if (units.length === 1 && (!fullCommand || !fullCommand.includes("&&"))) {
+  if (units.length === 1 && (!fullCommand || (!fullCommand.includes("&&") && !fullCommand.includes(";")))) {
     const verdict = authorizeExactCommand(fullCommand ?? units[0], canonicalCwd, context, repo); return verdict.kind === "allow" ? { kind: "allow_units", units: [units[0]] } : { kind: "defer" }; }
-  if (fullCommand === undefined || !chainIsConservative(fullCommand, units, canonicalCwd, repo)) return { kind: "defer" }; const allowed = []; for (const unit of units) {
+  if (fullCommand === undefined || !chainIsConservative(fullCommand, units, canonicalCwd, repo, (command) => authorizeExactCommand(command, canonicalCwd, context, repo))) return { kind: "defer" }; const allowed = []; for (const unit of units) {
     if (typeof unit !== "string") continue; const verdict = authorizeExactCommand(unit, canonicalCwd, context, repo); if (verdict.kind === "allow") allowed.push(unit); }
   return allowed.length > 0 ? {
         kind: "allow_units", units: allowed, }
@@ -865,7 +865,7 @@ export default function installLanePermissions(pi) {
     const sessionId = ctx.sessionManager.getSessionId(); const existing = sessions.get(sessionId); let boundOriginUrl = existing?.boundOriginUrl; if (!existing) {
       const repo = linkedRepoInfo(ctx.cwd); const fetchUrls = repo ? gitLines(repo.root, "remote", "get-url", "--all", "origin") : undefined; boundOriginUrl = fetchUrls?.length === 1 ? fetchUrls[0] : undefined; }
     const linked = linkedRepoInfo(ctx.cwd); const sessionName = ctx.sessionManager.getSessionName?.(); const env = {
-      HERDR_ENV: process.env.HERDR_ENV, HERDR_PANE_ID: process.env.HERDR_PANE_ID, HERDR_WORKSPACE_ID: process.env.HERDR_WORKSPACE_ID, REX_BLOCK: process.env.REX_BLOCK,
+      HERDR_ENV: process.env.HERDR_ENV, HERDR_PANE_ID: process.env.HERDR_PANE_ID, HERDR_WORKSPACE_ID: process.env.HERDR_WORKSPACE_ID, REX_BLOCK: process.env.REX_BLOCK, VIRTUAL_ENV: process.env.VIRTUAL_ENV, UV_PROJECT_ENVIRONMENT: process.env.UV_PROJECT_ENVIRONMENT,
       ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith("GIT_"))),
     }; const laneBranch = existing?.laneBranch ?? (isLaneSession(sessionName, env) && linked?.branch === `lane/${sessionName}` ? linked.branch : undefined); const pushBranch = existing ? existing.pushBranch : validPushBranch(process.env.LANE_PUSH_BRANCH, linked); sessions.set(sessionId, {
       cwd: ctx.cwd, sessionName: sessionName, boundOriginUrl: boundOriginUrl, laneBranch: laneBranch, pushBranch: pushBranch, env: env,
