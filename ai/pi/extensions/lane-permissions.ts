@@ -324,7 +324,7 @@ function shellTokens(command) {
       const outputRedirect = ch === ">" || next === ">"; if (/^\d+$/.test(word)) {
         word = ""; started = false;
       } else flushWord(); i += 1; while (i < command.length && "<>&|".includes(command[i])) i += 1; while (i < command.length && (command[i] === " " || command[i] === "\t")) i += 1; const start = i; let redirectQuote;
-      if (command[start] === "$" && command[start + 1] === "(") { const end = commandSubstitutionEnd(command, start + 2); if (end !== undefined) { segments.push(...shellTokens(command.slice(start + 2, end))); i = end; continue; } }
+      if ((command[start] === "$" && command[start + 1] === "(") || ((command[start] === "<" || command[start] === ">") && command[start + 1] === "(")) { const end = commandSubstitutionEnd(command, start + 2); if (end !== undefined) { segments.push(...shellTokens(command.slice(start + 2, end))); i = end; continue; } }
       while (i < command.length) {
         const rc = command[i]; if (redirectQuote === "single") {
           if (rc === "'") redirectQuote = undefined;
@@ -364,12 +364,12 @@ function hasUnquotedShellExpansion(command, substitutionOnly = false, variableEx
 function shellAssignment(token) {
   return /^[A-Za-z_][A-Za-z0-9_]*=/.test(token); }
 function commandMatches(token, names) {
-  return names.some((name) => commandProgram(token, name)); }
+  return names.some((name) => token === name || token === `/usr/bin/${name}` || token === `/bin/${name}`); }
 function leadingCommand(tokens, cwd) {
   let index = 0; let effectiveCwd = cwd; let unsafeGitEnvironment = false; let unsafeCommandEnvironment = false; for (let wrappers = 0; wrappers < 8; wrappers += 1) {
     while (index < tokens.length && shellAssignment(tokens[index])) {
       const name = tokens[index].slice(0, tokens[index].indexOf("=")); unsafeGitEnvironment ||= name.startsWith("GIT_") && name !== "GIT_PAGER"; unsafeCommandEnvironment ||= !/^(?:CI(?:_.+)?|TERM|NO_COLOR|FORCE_COLOR|TZ|LANG|LC_.*|PAGER|GIT_PAGER)$/.test(name); index += 1; }
-    const program = tokens[index] ?? ""; if (commandProgram(program, "env")) {
+    const program = tokens[index] ?? ""; if (ENV_PROGRAMS.has(program)) {
       index += 1; while (index < tokens.length) {
         const token = tokens[index]; if (shellAssignment(token)) {
           const name = token.slice(0, token.indexOf("=")); unsafeGitEnvironment ||= name.startsWith("GIT_") && name !== "GIT_PAGER"; unsafeCommandEnvironment ||= !/^(?:CI(?:_.+)?|TERM|NO_COLOR|FORCE_COLOR|TZ|LANG|LC_.*|PAGER|GIT_PAGER)$/.test(name); index += 1;
@@ -392,7 +392,7 @@ function leadingCommand(tokens, cwd) {
     break; }
   const remaining = tokens[index] ?? ""; return {
     index: index, cwd: effectiveCwd, unsafeGitEnvironment: unsafeGitEnvironment, unsafeCommandEnvironment: unsafeCommandEnvironment,
-    unsafeTraversal: commandProgram(remaining, "env") || commandMatches(remaining, SHELL_WRAPPER_PROGRAMS) || SHELL_CONTROL_WORDS.has(remaining),
+    unsafeTraversal: ENV_PROGRAMS.has(remaining) || commandMatches(remaining, SHELL_WRAPPER_PROGRAMS) || SHELL_CONTROL_WORDS.has(remaining),
   }; }
 function shellGlobMatches(pattern, target) {
   if (pattern.length === 0) return target.length === 0; if (pattern[0] === "*") return shellGlobMatches(pattern.slice(1), target) || (target.length > 0 && shellGlobMatches(pattern, target.slice(1)));
@@ -421,7 +421,7 @@ function executedShellCommands(command, cwd, depth = 0, inheritedUnsafeGitEnviro
       }); continue; }
     const outputRedirection = segment.includes(OUTPUT_REDIRECT_TOKEN); const tokens = segment.slice(leading.index).filter((token) => token !== OUTPUT_REDIRECT_TOKEN); if (commandMatches(tokens[0] ?? "", NESTED_SHELL_PROGRAMS)) {
       const cOption = tokens.findIndex((token) => token === "-c" || (token.startsWith("-") && !token.startsWith("--") && token.slice(1).includes("c"))); const nested = cOption >= 0 ? tokens[cOption + 1] : undefined;
-      if (nested) { if (outputRedirection || leading.unsafeCommandEnvironment || cOption > 1) commands.push({ kind: "command", tokens: [], cwd: leading.cwd, unsafeGitEnvironment: unsafeGitEnvironment, outputRedirection: true }); commands.push(...executedShellCommands(nested, leading.cwd, depth + 1, unsafeGitEnvironment)); continue; } }
+      if (nested) { if (outputRedirection || leading.unsafeCommandEnvironment || cOption > 1 || /^-[^-]*[il]/.test(tokens[cOption] ?? "")) commands.push({ kind: "command", tokens: [], cwd: leading.cwd, unsafeGitEnvironment: unsafeGitEnvironment, outputRedirection: true }); commands.push(...executedShellCommands(nested, leading.cwd, depth + 1, unsafeGitEnvironment)); continue; } }
     commands.push({
       kind: "command", tokens: tokens, cwd: leading.cwd, unsafeGitEnvironment: unsafeGitEnvironment, unsafeCommandEnvironment: leading.unsafeCommandEnvironment, outputRedirection: outputRedirection,
     }); }
