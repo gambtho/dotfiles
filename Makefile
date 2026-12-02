@@ -1,4 +1,4 @@
-.PHONY: install bootstrap update relink ai ai-check skills-update skills-pin lane-worker lane-worker-check cluster-tools cluster-tools-check codex-sandbox codex-sandbox-check coordinator-lanes ai-heeler ai-heeler-check ai-heeler-setup automations automations-check automation-run pins pins-check pins-advisories pins-update pi-permission-report macos-defaults check syntax lint test python-test pi-runtime-test pi-security-gate validate
+.PHONY: install bootstrap update relink ai ai-check skills-update skills-pin lane-worker lane-worker-check runtime-advisories cluster-tools cluster-tools-check codex-sandbox codex-sandbox-check coordinator-lanes ai-heeler ai-heeler-check ai-heeler-setup automations automations-check automation-run pins pins-check pins-advisories pins-update pi-permission-report macos-defaults check syntax lint test python-test pi-runtime-test pi-security-gate validate
 
 # ── Main targets ──────────────────────────────────────────────────────────────
 
@@ -110,6 +110,9 @@ lane-worker-check: ## Dry-run: show what make lane-worker would install
 
 worker-health: ## Check this lane worker and safely repair a stopped, missing Pi install
 	python3 tools/lane-worker/worker-health.py
+
+runtime-advisories: ## Read-only scan of local Node and Python copies for published advisories
+	python3 tools/lane-worker/runtime-advisories.py
 
 worker-health-timer: ## Install and enable the 30-minute worker health timer
 	bash tools/lane-worker/worker-health-timer.sh --apply
