@@ -85,6 +85,29 @@ without running the other AI installers. A missing sign-in or Pi version mismatc
 always says `needs owner`. A running Pi turns repair into `deferred` instead of
 risking a live configuration update.
 
+To inventory installed runtime copies without changing or deleting anything, run:
+
+```bash
+make -C ~/.dotfiles runtime-advisories
+ssh worker 'make -C ~/.dotfiles runtime-advisories'
+python3 ~/.dotfiles/tools/lane-worker/runtime-advisories.py --json
+```
+
+The scan covers executable Node and Python binaries under the user's home and
+`/tmp`, including mise, virtualenv, uv, npx, Playwright and `lanes-test` trees.
+It reads each candidate with `--version`, queries OSV once per distinct runtime
+version, and reports its path, version, immediate containing-folder size,
+advisories and fixed versions. It never follows directory symlinks and needs no
+root access. Exit 0 means no findings; exit 1 means published advisories were
+found; exit 2 means part of the result is unknown, including a failed network
+request, version read, traversal cap or time limit. Unknown never prints as clean.
+
+The traversal is bounded by `RUNTIME_ADVISORY_MAX_ENTRIES` (default 1000000),
+`RUNTIME_ADVISORY_MAX_RUNTIMES` (default 5000),
+`RUNTIME_ADVISORY_MAX_QUERIES` (default 100), and
+`RUNTIME_ADVISORY_DEADLINE_SECONDS` (default 50). A coordinator running the scan
+over SSH gets both the exact skipped reason and the complete result status.
+
 Opt in to a user timer from the primary `~/.dotfiles` checkout:
 
 ```bash
