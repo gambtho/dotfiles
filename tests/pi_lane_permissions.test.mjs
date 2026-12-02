@@ -1651,6 +1651,8 @@ test("lane authorizer permits fully owned command chains and rejects risky segme
   const githubOrigin = "https://github.com/example/project.git";
   git(worktree, "remote", "set-url", "origin", githubOrigin);
   BOUND_ORIGINS.set(worktree, githubOrigin);
+  const previousGhHost = process.env.GH_HOST;
+  process.env.GH_HOST = "github.com";
   const previousHome = process.env.HOME;
   const testHome = realpathSync(mkdtempSync(join(tmpdir(), "pi-lane-chain-home-")));
   process.env.HOME = testHome;
@@ -1666,6 +1668,8 @@ test("lane authorizer permits fully owned command chains and rejects risky segme
   t.after(() => {
     if (previousHome === undefined) delete process.env.HOME;
     else process.env.HOME = previousHome;
+    if (previousGhHost === undefined) delete process.env.GH_HOST;
+    else process.env.GH_HOST = previousGhHost;
     rmSync(testHome, { recursive: true, force: true });
   });
 
@@ -1729,6 +1733,7 @@ test("lane authorizer permits fully owned command chains and rejects risky segme
   git(worktree, "fetch", "origin", "published:refs/remotes/origin/published");
   git(worktree, "config", `branch.lane/${SESSION_NAME}.merge`, "refs/heads/published");
   assert.deepEqual(laneCommand("git commit --amend --no-edit", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("git commit --amend --no-edit", worktree, { pushBranch: "published" }), { kind: "defer" });
   git(worktree, "config", `branch.lane/${SESSION_NAME}.merge`, `refs/heads/lane/${SESSION_NAME}`);
   assert.deepEqual(laneUnits(["git merge --ff-only origin/main", "cp tracked.txt incoming/victim"], worktree, {
     fullCommand: "git merge --ff-only origin/main && cp tracked.txt incoming/victim",
@@ -1785,6 +1790,9 @@ test("lane authorizer permits fully owned command chains and rejects risky segme
   assert.deepEqual(laneCommand("git commit --amend --no-edit", worktree), { kind: "defer" });
   assert.deepEqual(laneUnits(["git commit --amend --no-edit", "git merge --ff-only origin/main"], worktree, {
     fullCommand: "git commit --amend --no-edit && git merge --ff-only origin/main",
+  }), { kind: "defer" });
+  assert.deepEqual(laneUnits(["git push", "git commit --amend --no-edit"], worktree, {
+    fullCommand: "git push && git commit --amend --no-edit",
   }), { kind: "defer" });
   git(worktree, "config", "--unset", `branch.lane/${SESSION_NAME}.remote`);
   git(worktree, "config", "--unset", `branch.lane/${SESSION_NAME}.merge`);
@@ -1845,12 +1853,19 @@ test("lane authorizer permits wrappers and own-PR operations without widening wr
   assert.deepEqual(laneCommand(`gh pr create --head ${branch} --base main --title Example`, worktree, {
     env: { ...LANE_ENV, GH_REPO: "other/project" },
   }), { kind: "defer" });
+  assert.deepEqual(laneCommand("gh pr view 42", worktree, {
+    env: { ...LANE_ENV, GH_REPO: "other/project" },
+  }), { kind: "defer" });
 
   mkdirSync(join(worktree, ".venv", "bin"), { recursive: true });
   writeFileSync(join(worktree, ".venv", "bin", "pip"), "#!/bin/sh\n", { mode: 0o755 });
   assert.deepEqual(laneCommand(`.venv/bin/pip install .`, worktree), { kind: "allow" });
   assert.deepEqual(laneCommand("pip install .", worktree, {
     env: { ...LANE_ENV, VIRTUAL_ENV: join(worktree, ".venv"), PATH: `${join(worktree, ".venv", "bin")}:${process.env.PATH ?? ""}` },
+  }), { kind: "allow" });
+  const nested = join(worktree, "nested"); mkdirSync(nested, { recursive: true });
+  assert.deepEqual(laneCommand("pip install .", nested, {
+    env: { ...LANE_ENV, VIRTUAL_ENV: join(worktree, ".venv"), PATH: "../.venv/bin:/usr/bin:/bin" },
   }), { kind: "allow" });
   assert.deepEqual(laneCommand(`.venv/bin/pip install ${join(root, "foreign")}`, worktree), { kind: "defer" });
   const foreignPip = join(root, "foreign", "pip"); mkdirSync(join(root, "foreign"), { recursive: true }); writeFileSync(foreignPip, "#!/bin/sh\n", { mode: 0o755 });
@@ -2104,6 +2119,8 @@ test("explicit ASK policy keeps broad allows from covering risky classes", () =>
   assert.equal(bash["*/rm * /*/* *"], "ask");
   assert.equal(bash["*git *commit --am*"], undefined);
   assert.equal(bash["*git *commit * --am*"], undefined);
+  assert.equal(bash["git --no-pager commit --am*"], "ask");
+  assert.equal(bash["*/git --no-pager commit * --am*"], "ask");
   assert.equal(bash["*gh *api * -f*"], undefined);
   assert.equal(bash["gh pr edit*"], "ask");
   assert.equal(bash["gh issue create*"], "ask");

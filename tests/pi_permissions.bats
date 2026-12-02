@@ -159,6 +159,8 @@ setup() {
     and $bash["*git *worktree remove * -f*"] == "ask"
     and $bash["git commit * --am*"] == "ask"
     and $bash["*/git commit * --am*"] == "ask"
+    and $bash["git --no-pager commit --am*"] == "ask"
+    and $bash["*/git --no-pager commit * --am*"] == "ask"
     and ($bash | has("*git *commit * --am*") | not)
     and ($bash | has("*git *restore *") | not)
     and (

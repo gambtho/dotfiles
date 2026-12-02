@@ -403,6 +403,13 @@ const RELAXED_PIPELINE_CASES: PipelineCase[] = [
     expected: "allow",
   },
   {
+    label: "no-pager git amend asks",
+    command: "git --no-pager commit --amend --no-edit",
+    expected: "ask",
+    surface: "bash",
+    pattern: "git --no-pager commit --am*",
+  },
+  {
     label: "direct git amend asks",
     command: "git commit --amend --no-edit",
     expected: "ask",
