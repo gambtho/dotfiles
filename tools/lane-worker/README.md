@@ -49,7 +49,9 @@ bash ~/.dotfiles/tools/lane-worker/install.sh --apply
 
 With `make` installed, `make lane-worker-check` and `make lane-worker` do the same. A
 second run with the same pins downloads and changes nothing. Later,
-`git -C ~/.dotfiles pull --ff-only` and `--apply` again move to new pins.
+`git -C ~/.dotfiles pull --ff-only` and `--apply` again move to new pins. After a
+Node pin bump, run `mise install`, inspect with `make lane-worker-check`, then
+run `make lane-worker` so the Node link follows the new pin.
 
 Do not run `make install`, `make bootstrap` or `make ai` on a worker. They set up a
 whole machine.
