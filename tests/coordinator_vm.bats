@@ -479,7 +479,8 @@ case "$url" in https://blob.superlogical.com/download/rex/preview/*/rex-linux-*.
   grep -Fxq 'rex skill setup --agent claude' "$CALLS"
   grep -Fxq 'systemctl --user disable --now rex.socket' "$CALLS"
   grep -Fxq 'systemctl --user enable rex.service' "$CALLS"
-  ! grep -Fxq 'rex server status' "$CALLS"
+  run grep -Fxq 'rex server status' "$CALLS"
+  [ "$status" -ne 0 ]
   cmp "$SRC/rex.service.conf" "$XDG_CONFIG_HOME/systemd/user/rex.service.d/50-coordinator-vm.conf"
   cmp "$SRC/coordinator-herdr.service" "$XDG_CONFIG_HOME/systemd/user/coordinator-herdr.service"
   run "$HOME/.local/bin/rex" version
@@ -489,7 +490,8 @@ case "$url" in https://blob.superlogical.com/download/rex/preview/*/rex-linux-*.
   : >"$CALLS"
   run bash "$checkout/tools/coordinator-vm/provision.sh" "$TEST_ROOT/identity"
   [ "$status" -eq 0 ]
-  ! grep -q '^curl .*rex-linux-' "$CALLS"
+  run grep -q '^curl .*rex-linux-' "$CALLS"
+  [ "$status" -ne 0 ]
 
   : >"$CALLS"
   FAKE_REX_ACTIVE=1 run bash "$checkout/tools/coordinator-vm/provision.sh" "$TEST_ROOT/identity"
@@ -590,7 +592,8 @@ uv tool install --reinstall --python 3.11 developerlanes[relay] @ git+https://gi
   grep -Fxq 'Environment="DOTFILES_KEYRING_PROMPT=0"' "$dropin"
   grep -Fxq 'UMask=0077' "$dropin"
   grep -Fxq 'Restart=on-failure' "$dropin"
-  ! grep -Eq 'allow-anonymous|tailnet-allow-identified|tailscale-allow-tailnet-members|--tailscale([ =]|$)|keyring' "$dropin"
+  run grep -Eq 'allow-anonymous|tailnet-allow-identified|tailscale-allow-tailnet-members|--tailscale([ =]|$)|keyring' "$dropin"
+  [ "$status" -ne 0 ]
   grep -Fxq 'ExecStart=%h/.local/bin/herdr server' "$SRC/coordinator-herdr.service"
 }
 
@@ -704,7 +707,8 @@ if [ "$*" = "--user start rex.service" ]; then rm -f "$FAKE_REX_DOWN_FILE"; fi'
   [[ "$output" == *'coordinator · claude'* ]]
   [ -e "$FAKE_WORKSPACE_PRESENT" ]
   [ ! -e "$FAKE_REX_SESSION_PRESENT" ]
-  ! grep -Eq 'workspace close|session new|session kill' "$FAKE_CALLS"
+  run grep -Eq 'workspace close|session new|session kill' "$FAKE_CALLS"
+  [ "$status" -ne 0 ]
 }
 
 @test "coordinator move and rollback preserve one owner and the Rex session id" {
@@ -804,6 +808,20 @@ if [ "$*" = "--user start rex.service" ]; then rm -f "$FAKE_REX_DOWN_FILE"; fi'
   grep -q 'rex api call -s session:rex-1 com.superlogical.terminal.process' "$FAKE_CALLS"
 }
 
+@test "rollback refuses a live Herdr pane for another Claude session" {
+  make_move_stubs
+  run bash "$SRC/coordinator-runtime.sh" move --project demo --cwd "$TEST_ROOT" \
+    --herdr-workspace w7 --claude-session 11111111-1111-4111-8111-111111111111 --yes
+  [ "$status" -eq 0 ]
+  touch "$FAKE_HERDR_CREATED" "$FAKE_HERDR_PROCESS"
+  /bin/sleep 60 >/dev/null 2>&1 &
+  printf '%s\n' "$!" >"$FAKE_HERDR_NEW_PID_FILE"
+
+  FAKE_SESSION_KNOWN=0 FAKE_HIDE_HERDR_CMDLINE=1 run bash "$SRC/coordinator-runtime.sh" rollback --project demo --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"not the recorded session"* ]]
+}
+
 @test "rollback does not adopt a Rex label unless create was requested" {
   make_move_stubs
   FAKE_HERDR_PID_STAYS=1 run bash "$SRC/coordinator-runtime.sh" move --project demo --cwd "$TEST_ROOT" \
@@ -859,7 +877,8 @@ if [ "$*" = "--user start rex.service" ]; then rm -f "$FAKE_REX_DOWN_FILE"; fi'
   [[ "$output" == *"Rex server or session state could not be verified"* ]]
   [ -e "$FAKE_REX_SESSION_PRESENT" ]
   [ ! -e "$FAKE_HERDR_CREATED" ]
-  ! grep -q '^systemctl ' "$FAKE_CALLS"
+  run grep -q '^systemctl ' "$FAKE_CALLS"
+  [ "$status" -ne 0 ]
 }
 
 @test "an interrupted move remains recoverable through the rollback command" {

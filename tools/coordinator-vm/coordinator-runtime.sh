@@ -507,12 +507,13 @@ case "$command" in
       fi
     fi
 
-    if herdr_process_present "$pane_id"; then
-      known=true
-    elif [[ "$force_resume" == true ]]; then
+    if [[ "$force_resume" == true ]]; then
       known=false
     else
       known=$(herdr_session_present "$herdr_workspace") || die 'could not verify the Herdr Claude session'
+    fi
+    if [[ "$known" == false ]] && herdr_process_present "$pane_id"; then
+      die 'the Herdr pane already runs Claude, but it is not the recorded session'
     fi
     if [[ "$known" == false ]]; then
       [[ -n "$pane_id" ]] || die 'move record has no pane id for the existing rollback workspace'
