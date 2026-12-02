@@ -78,6 +78,8 @@ type ReporterLike = {
 
 const BASELINE_PIPELINE_CASES: PipelineCase[] = [
   { label: "ordinary reader", command: "pwd", expected: "allow" },
+  { label: "platform text does not become recursive removal", command: "docker build --platform linux/amd64 .", expected: "allow" },
+  { label: "quoted amend text does not become git amend", command: "rg -n 'git commit --amend' tests", expected: "allow" },
   // The slash-qualified glob also sees directory operands, not just executables.
   { label: "metadata directory collision still asks", command: "cd /tmp/printenv-fixture && pwd", expected: "ask", surface: "bash", pattern: "*/printenv*" },
   { label: "real session approval and reuse", command: "rm -rf /tmp/pi-permission-example", expected: "ask", approveForSession: true },
@@ -87,7 +89,7 @@ const BASELINE_PIPELINE_CASES: PipelineCase[] = [
     command: "rm -rf /tmp/pi-permission-example",
     expected: "ask",
     surface: "bash",
-    pattern: "*rm * /*/* *",
+    pattern: "rm * /*/* *",
   },
   {
     label: "privilege escalation denies",
@@ -281,7 +283,7 @@ const RELAXED_PIPELINE_CASES: PipelineCase[] = [
     command: "/usr/bin/gh api repos/o/r -f name=value",
     expected: "ask",
     surface: "bash",
-    pattern: "*gh *api * -f*",
+    pattern: "*/gh api * -f*",
   },
   {
     label: "gist creation asks",
@@ -405,14 +407,14 @@ const RELAXED_PIPELINE_CASES: PipelineCase[] = [
     command: "git commit --amend --no-edit",
     expected: "ask",
     surface: "bash",
-    pattern: "*git *commit --am*",
+    pattern: "git commit --am*",
   },
   {
     label: "slash-qualified git amend asks",
     command: "/usr/bin/git commit --amend --no-edit",
     expected: "ask",
     surface: "bash",
-    pattern: "*git *commit --am*",
+    pattern: "*/git commit --am*",
   },
   {
     label: "direct git restore asks",

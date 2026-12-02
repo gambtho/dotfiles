@@ -680,9 +680,11 @@ export function getPermissionsService(id) {
     },
   };
   const savedLaneEnvironment = Object.fromEntries(
-    [...Object.keys(LANE_ENV), "LANE_PUSH_BRANCH"].map((name) => [name, process.env[name]]),
+    [...Object.keys(LANE_ENV), "LANE_PUSH_BRANCH", "GH_REPO", "GH_HOST", "PATH"].map((name) => [name, process.env[name]]),
   );
-  Object.assign(process.env, LANE_ENV, { LANE_PUSH_BRANCH: "agent/pr4" });
+  const githubOrigin = "https://github.com/example/project.git";
+  git(worktree, "remote", "set-url", "origin", githubOrigin);
+  Object.assign(process.env, LANE_ENV, { LANE_PUSH_BRANCH: "agent/pr4", GH_REPO: "other/foreign" });
   try {
     toolHooks.get("session_start")({}, sessionContext);
     delete process.env.LANE_PUSH_BRANCH;
@@ -739,6 +741,11 @@ export function getPermissionsService(id) {
     }, undefined, {
       review(event, details) { reviewEvents.push([event, details]); },
     }), { kind: "deny", reason: "lanes never merge; Tom merges" });
+    assert.deepEqual(await registered.authorize({
+      requestId: "inherited-gh-repo",
+      command: `gh pr create --head lane/${SESSION_NAME} --base main --title Example`,
+      payload: { request: { value: `gh pr create --head lane/${SESSION_NAME} --base main --title Example` }, evidence: [] },
+    }, undefined, { review() {} }), { kind: "defer" });
     assert.deepEqual(await registered.authorize({
       requestId: "forwarded-request",
       forwarding: {},
@@ -1102,6 +1109,7 @@ test("lane authorizer allows routine lane workflows without widening mutation sc
 
   for (const command of [
     `gh pr create --repo example/project --head ${branch} --base main --title Example`,
+    `gh pr create --head ${branch} --base main --title Example`,
     `gh pr create -R example/project --head ${branch} --base main --title Example --body $'line one\\nline two'`,
     `gh pr edit --repo example/project --title Example`,
     `git merge --ff-only origin/main`,
@@ -1117,7 +1125,6 @@ test("lane authorizer allows routine lane workflows without widening mutation sc
 
   for (const command of [
     "gh pr create --repo example/project --head other --base main --title Example",
-    "gh pr create --head lane/test-42 --base main --title Example",
     "gh pr create --head lane/test-42 --repo other/project --base main --title Example",
     "gh pr create --repo example/project --head lane/test-42 --base main --title Example --label {a,--repo=other/project}",
     "gh pr edit --repo example/project --title {x,42}",
@@ -1810,8 +1817,13 @@ test("lane authorizer permits wrappers and own-PR operations without widening wr
   t.after(() => { if (previousPath === undefined) delete process.env.PATH; else process.env.PATH = previousPath; });
 
   for (const command of [
+    `git push -u origin ${branch}`,
+    `gh pr create --head ${branch} --base main --title Example`,
+    `gh pr edit 42 --repo example/project --add-reviewer 'copilot-pull-request-reviewer[bot]'`,
+    `gh api graphql -f query='query Viewer { viewer { login } }'`,
+    `gh api repos/example/project/pulls/42/comments/7/replies -f body=Ready`,
     `env -u OLD HOME=/tmp/lane gh pr edit --repo example/project --body Ready`,
-    `command gh pr edit --repo example/project --add-reviewer copilot`,
+    `command gh pr edit --repo example/project --add-reviewer 'copilot-pull-request-reviewer[bot]'`,
     `builtin gh pr comment --repo example/project --body Ready`,
     `env CI=1 gh pr ready --repo example/project`,
     `gh pr ready --help`,
@@ -1830,7 +1842,33 @@ test("lane authorizer permits wrappers and own-PR operations without widening wr
     `gh api -X POST repos/example/project/pulls/42/requested_reviewers -f 'reviewers[]=copilot'`,
   ]) assert.deepEqual(laneCommand(command, worktree), { kind: "allow" }, command);
 
+  assert.deepEqual(laneCommand(`gh pr create --head ${branch} --base main --title Example`, worktree, {
+    env: { ...LANE_ENV, GH_REPO: "other/project" },
+  }), { kind: "defer" });
+
+  mkdirSync(join(worktree, ".venv", "bin"), { recursive: true });
+  writeFileSync(join(worktree, ".venv", "bin", "pip"), "#!/bin/sh\n", { mode: 0o755 });
+  assert.deepEqual(laneCommand(`.venv/bin/pip install .`, worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand("pip install .", worktree, {
+    env: { ...LANE_ENV, VIRTUAL_ENV: join(worktree, ".venv"), PATH: `${join(worktree, ".venv", "bin")}:${process.env.PATH ?? ""}` },
+  }), { kind: "allow" });
+  assert.deepEqual(laneCommand(`.venv/bin/pip install ${join(root, "foreign")}`, worktree), { kind: "defer" });
+  const foreignPip = join(root, "foreign", "pip"); mkdirSync(join(root, "foreign"), { recursive: true }); writeFileSync(foreignPip, "#!/bin/sh\n", { mode: 0o755 });
+  const blockedPip = join(worktree, ".venv", "blocked", "pip"); mkdirSync(join(worktree, ".venv", "blocked")); writeFileSync(blockedPip, "#!/bin/sh\n", { mode: 0o644 });
+  assert.deepEqual(laneCommand("pip install .", worktree, {
+    env: { ...LANE_ENV, VIRTUAL_ENV: join(worktree, ".venv"), PATH: `${join(worktree, ".venv", "blocked")}:${join(root, "foreign")}` },
+  }), { kind: "defer" });
+  assert.deepEqual(laneCommand(`${foreignPip} install .`, worktree, {
+    env: { ...LANE_ENV, VIRTUAL_ENV: join(worktree, ".venv"), PATH: `${join(worktree, ".venv", "bin")}:${process.env.PATH ?? ""}` },
+  }), { kind: "defer" });
+
   for (const command of [
+    `gh pr create --head other --base main --title Example`,
+    `gh pr edit 43 --repo example/project --body Foreign`,
+    `gh pr edit 42 --repo example/project --add-reviewer other-user`,
+    `gh api repos/other/project/pulls/42/comments/7/replies -f body=Ready`,
+    `gh api repos/example/project/pulls/43/comments/7/replies -f body=Ready`,
+    `gh api repos/example/project/pulls/42/comments/7/replies -F body=@secret`,
     `env gh pr edit 43 --repo example/project --body Foreign`,
     `command gh pr close --repo example/project`,
     `env && grep '^HERDR_'`,
@@ -1855,12 +1893,12 @@ test("lane authorizer permits wrappers and own-PR operations without widening wr
   }), { kind: "defer" });
   assert.deepEqual(laneCommand(`git push origin ${branch}`, worktree), { kind: "allow" });
   for (const prefix of ["sha256sum tracked.txt", "gh pr view 42"]) for (const separator of ["&&", ";"]) assert.deepEqual(laneUnits([
-    "gh pr edit 42 --repo example/project --add-reviewer copilot",
+    "gh pr edit 42 --repo example/project --add-reviewer 'copilot-pull-request-reviewer[bot]'",
   ], worktree, {
-    fullCommand: `${prefix} ${separator} gh pr edit 42 --repo example/project --add-reviewer copilot`,
+    fullCommand: `${prefix} ${separator} gh pr edit 42 --repo example/project --add-reviewer 'copilot-pull-request-reviewer[bot]'`,
   }), {
     kind: "allow_units",
-    units: ["gh pr edit 42 --repo example/project --add-reviewer copilot"],
+    units: ["gh pr edit 42 --repo example/project --add-reviewer 'copilot-pull-request-reviewer[bot]'"],
   }, prefix);
 });
 
@@ -2060,6 +2098,13 @@ test("explicit ASK policy keeps broad allows from covering risky classes", () =>
     "terraform apply*",
   ]) assert.equal(bash[pattern], "ask", pattern);
   assert.equal(bash["gh pr create*"], "ask");
+  assert.equal(bash["*rm * /*/*"], undefined);
+  assert.equal(bash["*rm * /*/* *"], undefined);
+  assert.equal(bash["rm * /*/*"], "ask");
+  assert.equal(bash["*/rm * /*/* *"], "ask");
+  assert.equal(bash["*git *commit --am*"], undefined);
+  assert.equal(bash["*git *commit * --am*"], undefined);
+  assert.equal(bash["*gh *api * -f*"], undefined);
   assert.equal(bash["gh pr edit*"], "ask");
   assert.equal(bash["gh issue create*"], "ask");
   assert.equal(bash["gh issue edit*"], "ask");
