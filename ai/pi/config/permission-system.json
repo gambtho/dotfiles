@@ -699,8 +699,14 @@
       "*git *worktree remove * -f*": "ask",
       "*git *worktree remove --for*": "ask",
       "*git *worktree remove * --for*": "ask",
-      "*git *commit --am*": "ask",
-      "*git *commit * --am*": "ask",
+      "git commit --am*": "ask",
+      "*/git commit --am*": "ask",
+      "git commit * --am*": "ask",
+      "*/git commit * --am*": "ask",
+      "git --no-pager commit --am*": "ask",
+      "*/git --no-pager commit --am*": "ask",
+      "git --no-pager commit * --am*": "ask",
+      "*/git --no-pager commit * --am*": "ask",
       "*git *switch -C*": "ask",
       "*git *switch * -C*": "ask",
       "*git *switch -f*": "ask",
@@ -1053,8 +1059,10 @@
       "*/gh api *": "allow",
       "*gh *api *-X*": "ask",
       "*gh *api *--method*": "ask",
-      "*gh *api -f*": "ask",
-      "*gh *api * -f*": "ask",
+      "gh api -f*": "ask",
+      "*/gh api -f*": "ask",
+      "gh api * -f*": "ask",
+      "*/gh api * -f*": "ask",
       "*gh *api *'-f*": "ask",
       "*gh *api *\"-f*": "ask",
       "*gh *api *\\-f*": "ask",
@@ -1174,9 +1182,10 @@
       "*rm /* *-*r*": "deny",
       "*rm / *-*R*": "deny",
       "*rm /* *-*R*": "deny",
-      "*rm * /*/*": "ask",
-      "*rm * /*/* *": "ask",
-      "*rm /*/* *": "ask"
+      "rm * /*/*": "ask",
+      "rm * /*/* *": "ask",
+      "*/rm * /*/*": "ask",
+      "*/rm * /*/* *": "ask"
     }
   }
 }

@@ -480,7 +480,6 @@ test("lane authorizer distinguishes safe prior commands from push state changes"
   const safePrefixes = [
     "git add tracked.txt",
     "git commit -m ready",
-    "git commit --amend --no-edit",
     "git diff --check",
     "git -C . status --short",
     "git status --short",
@@ -681,9 +680,11 @@ export function getPermissionsService(id) {
     },
   };
   const savedLaneEnvironment = Object.fromEntries(
-    [...Object.keys(LANE_ENV), "LANE_PUSH_BRANCH"].map((name) => [name, process.env[name]]),
+    [...Object.keys(LANE_ENV), "LANE_PUSH_BRANCH", "GH_REPO", "GH_HOST", "PATH"].map((name) => [name, process.env[name]]),
   );
-  Object.assign(process.env, LANE_ENV, { LANE_PUSH_BRANCH: "agent/pr4" });
+  const githubOrigin = "https://github.com/example/project.git";
+  git(worktree, "remote", "set-url", "origin", githubOrigin);
+  Object.assign(process.env, LANE_ENV, { LANE_PUSH_BRANCH: "agent/pr4", GH_REPO: "other/foreign" });
   try {
     toolHooks.get("session_start")({}, sessionContext);
     delete process.env.LANE_PUSH_BRANCH;
@@ -740,6 +741,11 @@ export function getPermissionsService(id) {
     }, undefined, {
       review(event, details) { reviewEvents.push([event, details]); },
     }), { kind: "deny", reason: "lanes never merge; Tom merges" });
+    assert.deepEqual(await registered.authorize({
+      requestId: "inherited-gh-repo",
+      command: `gh pr create --head lane/${SESSION_NAME} --base main --title Example`,
+      payload: { request: { value: `gh pr create --head lane/${SESSION_NAME} --base main --title Example` }, evidence: [] },
+    }, undefined, { review() {} }), { kind: "defer" });
     assert.deepEqual(await registered.authorize({
       requestId: "forwarded-request",
       forwarding: {},
@@ -1103,6 +1109,7 @@ test("lane authorizer allows routine lane workflows without widening mutation sc
 
   for (const command of [
     `gh pr create --repo example/project --head ${branch} --base main --title Example`,
+    `gh pr create --head ${branch} --base main --title Example`,
     `gh pr create -R example/project --head ${branch} --base main --title Example --body $'line one\\nline two'`,
     `gh pr edit --repo example/project --title Example`,
     `git merge --ff-only origin/main`,
@@ -1113,11 +1120,11 @@ test("lane authorizer allows routine lane workflows without widening mutation sc
     `sh -c 'git status --short'`,
     `sh -c 'gh run view 42 --log-failed'`,
     `bash -c 'gh pr view 42 --json number'`,
+    "gh pr view 42",
   ]) assert.deepEqual(laneCommand(command, worktree), { kind: "allow" }, command);
 
   for (const command of [
     "gh pr create --repo example/project --head other --base main --title Example",
-    "gh pr create --head lane/test-42 --base main --title Example",
     "gh pr create --head lane/test-42 --repo other/project --base main --title Example",
     "gh pr create --repo example/project --head lane/test-42 --base main --title Example --label {a,--repo=other/project}",
     "gh pr edit --repo example/project --title {x,42}",
@@ -1125,7 +1132,6 @@ test("lane authorizer allows routine lane workflows without widening mutation sc
     "gh pr edit --repo example/project --remove-milestone 42",
     "gh pr edit --repo other/project --title Example",
     "gh pr edit --repo example/project --body-file /tmp/outside",
-    "gh pr view 42",
     "git merge --no-ff origin/main",
     "git merge --ff-only origin/other",
     "git rebase origin/other",
@@ -1634,10 +1640,173 @@ test("lane authorizer allows routine operations in its three owned temp roots", 
     `uv venv ${sessionRoot}`,
   ], worktree, {
     fullCommand: `rm -rf /tmp/outside-${process.pid} && uv venv ${sessionRoot}`,
-  }), { kind: "allow_units", units: [`uv venv ${sessionRoot}`] });
+  }), { kind: "defer" });
   assert.deepEqual(laneUnits(["uv pip install -e ."], worktree, {
     fullCommand: `uv pip install -e . && uv venv ${sessionRoot}`,
   }), { kind: "defer" });
+});
+
+test("lane authorizer permits fully owned command chains and rejects risky segments", (t) => {
+  const { root, primary, worktree, bare } = setupLinkedWorktree(t);
+  const githubOrigin = "https://github.com/example/project.git";
+  git(worktree, "remote", "set-url", "origin", githubOrigin);
+  BOUND_ORIGINS.set(worktree, githubOrigin);
+  const previousGhHost = process.env.GH_HOST;
+  process.env.GH_HOST = "github.com";
+  const previousHome = process.env.HOME;
+  const testHome = realpathSync(mkdtempSync(join(tmpdir(), "pi-lane-chain-home-")));
+  process.env.HOME = testHome;
+  const homeTemp = join(testHome, "lanes-test");
+  mkdirSync(homeTemp, { recursive: true });
+  const ownVenv = join(homeTemp, "42-venv");
+  const ownLive = join(homeTemp, "42-live");
+  mkdirSync(ownVenv);
+  mkdirSync(ownLive);
+  mkdirSync(join(worktree, "tools", "x"), { recursive: true });
+  mkdirSync(join(worktree, "tests"));
+  writeFileSync(join(worktree, "tools", "x", "a.sh"), "#!/bin/sh\n");
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    if (previousGhHost === undefined) delete process.env.GH_HOST;
+    else process.env.GH_HOST = previousGhHost;
+    rmSync(testHome, { recursive: true, force: true });
+  });
+
+  const expectedAllow = (fullCommand, askingUnits) => assert.deepEqual(laneUnits(askingUnits, worktree, {
+    fullCommand,
+    env: { ...LANE_ENV },
+  }), { kind: "allow_units", units: askingUnits }, fullCommand);
+
+  const reviewHelp = `gh pr review --help | head -120; gh pr view 813 --repo example/project --json url,headRefOid,headRefName,baseRefName,isDraft,reviewDecision,mergeStateStatus`;
+  expectedAllow(reviewHelp, ["gh pr review --help"]);
+
+  const environment = `which lane || true; lane --help >/dev/null 2>&1 && echo lane-ok || true; /usr/bin/printenv HOME; ls -la ~/.lanes 2>/dev/null | head`;
+  assert.deepEqual(laneCommand("/usr/bin/printenv HOME", worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand("printenv PATH", worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand("sort -o outside tracked.txt", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("sort -S 1 --compress-program=./helper tracked.txt", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("sort --out=outside tracked.txt", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("sort --o=outside tracked.txt", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("sort -nooutside tracked.txt", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("sort -S 1 --comp=./helper tracked.txt", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("/tmp/head tracked.txt", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("gh pr view 42 --repo other/project", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("gh pr view 42 -Rother/project", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("gh pr view https://github.com/other/project/pull/42", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("gh pr view other/project#42", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("gh pr view --json number --template https://github.com/example/project/pull/1 https://github.com/other/project/pull/42", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("gh api --method GET repos/example/project/pulls/42", worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand("gh api --method GET repos/example/project/../../other/project/issues/1", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("gh api --method GET repos/example/project/%2e%2e/%2e%2e/other/project/issues/1", worktree), { kind: "defer" });
+  expectedAllow(environment, ["/usr/bin/printenv HOME"]);
+
+  const venv = `rm -rf ${ownVenv} && uv venv ${ownVenv} && uv pip install --python ${ownVenv}/bin/python .`;
+  expectedAllow(venv, [
+    `rm -rf ${ownVenv}`,
+    `uv venv ${ownVenv}`,
+    `uv pip install --python ${ownVenv}/bin/python .`,
+  ]);
+
+  const rename = `mv tools/x/a.sh tools/x/a.conf && rg -n 'a\\.sh|a\\.conf' tools/x tests/y.bats`;
+  expectedAllow(rename, ["mv tools/x/a.sh tools/x/a.conf"]);
+  assert.deepEqual(laneCommand("cp tools/x/a.conf tools/x/a.copy", worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand("cp tools/x/a.conf .git", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("mv .git tools/x/git-metadata", worktree), { kind: "defer" });
+  writeFileSync(join(homeTemp, "42-venv", "unused"), "source\n");
+  assert.deepEqual(laneCommand(`mv ${homeTemp}/42-venv/unused ${homeTemp}/42-venv/moved`, worktree), { kind: "allow" });
+  writeFileSync(join(homeTemp, "42-venv", "tilde-source"), "source\n");
+  assert.deepEqual(laneCommand("mv ~/lanes-test/42-venv/tilde-source ~/lanes-test/42-venv/tilde-moved", worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand(`cp tools/x/a.conf ${join(homeTemp, "43-venv")}`, worktree), { kind: "defer" });
+
+  const cleanup = `realpath ${ownLive} && test -d ${ownLive} && rm -rf ${ownLive}`;
+  expectedAllow(cleanup, [`rm -rf ${ownLive}`]);
+
+  writeFileSync(join(worktree, "unpushed.txt"), "unpushed\n");
+  git(worktree, "add", "unpushed.txt");
+  git(worktree, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "unpushed");
+  git(worktree, "remote", "set-url", "origin", bare);
+  BOUND_ORIGINS.set(worktree, bare);
+  assert.deepEqual(laneCommand(`git -C ${primary} commit --amend --no-edit`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("git commit --amend -m amended", worktree), { kind: "allow" });
+  git(worktree, "push", "origin", "HEAD:refs/heads/published");
+  git(worktree, "fetch", "origin", "published:refs/remotes/origin/published");
+  git(worktree, "config", `branch.lane/${SESSION_NAME}.merge`, "refs/heads/published");
+  assert.deepEqual(laneCommand("git commit --amend --no-edit", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("git commit --amend --no-edit", worktree, { pushBranch: "published" }), { kind: "defer" });
+  git(worktree, "config", `branch.lane/${SESSION_NAME}.merge`, `refs/heads/lane/${SESSION_NAME}`);
+  assert.deepEqual(laneUnits(["git merge --ff-only origin/main", "cp tracked.txt incoming/victim"], worktree, {
+    fullCommand: "git merge --ff-only origin/main && cp tracked.txt incoming/victim",
+  }), { kind: "defer" });
+  assert.deepEqual(laneUnits(["git merge --ff-only origin/main", `mkdir ${ownVenv}/incoming/created`], worktree, {
+    fullCommand: `git merge --ff-only origin/main && mkdir ${ownVenv}/incoming/created`,
+  }), { kind: "defer" });
+  const amend = "git commit --amend --no-edit && git status --short && git log -1 --format=%H && git diff --stat origin/main...HEAD";
+  expectedAllow(amend, ["git commit --amend --no-edit"]);
+
+  assert.deepEqual(laneUnits(["gh pr review --approve"], worktree, {
+    fullCommand: "head -1 tracked.txt; gh pr review --approve",
+  }), { kind: "defer" });
+  assert.deepEqual(laneCommand("printenv", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("printenv GITHUB_TOKEN", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`rm -rf ${join(root, "outside")}`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`rm -rf ${ownLive}/../outside`, worktree), { kind: "defer" });
+  const foreignTemp = join(homeTemp, "43-venv");
+  mkdirSync(foreignTemp);
+  assert.deepEqual(laneCommand(`mv tools/x/a.sh ${foreignTemp}`, worktree), { kind: "defer" });
+  const escape = join(root, "escape");
+  mkdirSync(escape);
+  symlinkSync(escape, join(worktree, "escape"));
+  assert.deepEqual(laneCommand("rm -rf escape", worktree), { kind: "defer" });
+  const copyDestination = join(worktree, "copy-destination");
+  mkdirSync(copyDestination);
+  const externalCopy = join(root, "external-copy");
+  writeFileSync(externalCopy, "external\n");
+  symlinkSync(externalCopy, join(copyDestination, "tracked.txt"));
+  assert.deepEqual(laneCommand("cp tracked.txt copy-destination", worktree), { kind: "defer" });
+  const nestedMove = join(worktree, "nested-move");
+  mkdirSync(join(nestedMove, ".git"), { recursive: true });
+  assert.deepEqual(laneCommand("mv nested-move moved", worktree), { kind: "defer" });
+  mkdirSync(join(worktree, "bundle"));
+  symlinkSync(externalCopy, join(worktree, "bundle", "tracked.txt"));
+  mkdirSync(join(worktree, "destination"));
+  assert.deepEqual(laneUnits(["mv bundle destination", "cp tracked.txt destination/bundle"], worktree, {
+    fullCommand: "mv bundle destination && cp tracked.txt destination/bundle",
+  }), { kind: "defer" });
+  assert.deepEqual(laneUnits(["cp tracked.txt copied.txt"], worktree, {
+    fullCommand: "cp tracked.txt copied.txt && /tmp/lane --help",
+  }), { kind: "defer" });
+  const nestedMetadata = join(worktree, "nested-metadata");
+  mkdirSync(join(nestedMetadata, ".git"), { recursive: true });
+  writeFileSync(join(nestedMetadata, ".git", "config"), "metadata\n");
+  symlinkSync(join(nestedMetadata, ".git"), join(worktree, "metadata-alias"));
+  assert.deepEqual(laneCommand("cp tracked.txt metadata-alias/config", worktree), { kind: "defer" });
+
+  const pushed = git(worktree, "rev-parse", "HEAD");
+  git(worktree, "remote", "set-url", "origin", bare);
+  git(worktree, "push", "origin", "HEAD:refs/heads/lane/test-42");
+  git(worktree, "fetch", "origin", "lane/test-42:refs/remotes/origin/lane/test-42");
+  assert.equal(git(worktree, "rev-parse", "HEAD"), pushed);
+  assert.deepEqual(laneCommand("git commit --amend --no-edit", worktree), { kind: "defer" });
+  assert.deepEqual(laneUnits(["git commit --amend --no-edit", "git merge --ff-only origin/main"], worktree, {
+    fullCommand: "git commit --amend --no-edit && git merge --ff-only origin/main",
+  }), { kind: "defer" });
+  assert.deepEqual(laneUnits(["git push", "git commit --amend --no-edit"], worktree, {
+    fullCommand: "git push && git commit --amend --no-edit",
+  }), { kind: "defer" });
+  git(worktree, "config", "--unset", `branch.lane/${SESSION_NAME}.remote`);
+  git(worktree, "config", "--unset", `branch.lane/${SESSION_NAME}.merge`);
+  assert.deepEqual(laneCommand("git commit --amend --no-edit", worktree), { kind: "defer" });
+  writeFileSync(join(worktree, "behind.txt"), "behind\n");
+  git(worktree, "add", "behind.txt");
+  git(worktree, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "remote-ahead");
+  const remoteAhead = git(worktree, "rev-parse", "HEAD");
+  git(worktree, "push", "origin", "HEAD:refs/heads/lane/test-42");
+  git(worktree, "fetch", "origin", "lane/test-42:refs/remotes/origin/lane/test-42");
+  git(worktree, "reset", "--hard", pushed);
+  assert.notEqual(git(worktree, "rev-parse", "refs/remotes/origin/lane/test-42"), git(worktree, "rev-parse", "HEAD"));
+  assert.equal(git(worktree, "rev-parse", "refs/remotes/origin/lane/test-42"), remoteAhead);
+  assert.deepEqual(laneCommand("git commit --amend --no-edit", worktree), { kind: "defer" });
 });
 
 test("lane authorizer permits wrappers and own-PR operations without widening writes", (t) => {
@@ -1656,8 +1825,13 @@ test("lane authorizer permits wrappers and own-PR operations without widening wr
   t.after(() => { if (previousPath === undefined) delete process.env.PATH; else process.env.PATH = previousPath; });
 
   for (const command of [
+    `git push -u origin ${branch}`,
+    `gh pr create --head ${branch} --base main --title Example`,
+    `gh pr edit 42 --repo example/project --add-reviewer 'copilot-pull-request-reviewer[bot]'`,
+    `gh api graphql -f query='query Viewer { viewer { login } }'`,
+    `gh api repos/example/project/pulls/42/comments/7/replies -f body=Ready`,
     `env -u OLD HOME=/tmp/lane gh pr edit --repo example/project --body Ready`,
-    `command gh pr edit --repo example/project --add-reviewer copilot`,
+    `command gh pr edit --repo example/project --add-reviewer 'copilot-pull-request-reviewer[bot]'`,
     `builtin gh pr comment --repo example/project --body Ready`,
     `env CI=1 gh pr ready --repo example/project`,
     `gh pr ready --help`,
@@ -1676,7 +1850,40 @@ test("lane authorizer permits wrappers and own-PR operations without widening wr
     `gh api -X POST repos/example/project/pulls/42/requested_reviewers -f 'reviewers[]=copilot'`,
   ]) assert.deepEqual(laneCommand(command, worktree), { kind: "allow" }, command);
 
+  assert.deepEqual(laneCommand(`gh pr create --head ${branch} --base main --title Example`, worktree, {
+    env: { ...LANE_ENV, GH_REPO: "other/project" },
+  }), { kind: "defer" });
+  assert.deepEqual(laneCommand("gh pr view 42", worktree, {
+    env: { ...LANE_ENV, GH_REPO: "other/project" },
+  }), { kind: "defer" });
+
+  mkdirSync(join(worktree, ".venv", "bin"), { recursive: true });
+  writeFileSync(join(worktree, ".venv", "bin", "pip"), "#!/bin/sh\n", { mode: 0o755 });
+  assert.deepEqual(laneCommand(`.venv/bin/pip install .`, worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand("pip install .", worktree, {
+    env: { ...LANE_ENV, VIRTUAL_ENV: join(worktree, ".venv"), PATH: `${join(worktree, ".venv", "bin")}:${process.env.PATH ?? ""}` },
+  }), { kind: "allow" });
+  const nested = join(worktree, "nested"); mkdirSync(nested, { recursive: true });
+  assert.deepEqual(laneCommand("pip install .", nested, {
+    env: { ...LANE_ENV, VIRTUAL_ENV: join(worktree, ".venv"), PATH: "../.venv/bin:/usr/bin:/bin" },
+  }), { kind: "allow" });
+  assert.deepEqual(laneCommand(`.venv/bin/pip install ${join(root, "foreign")}`, worktree), { kind: "defer" });
+  const foreignPip = join(root, "foreign", "pip"); mkdirSync(join(root, "foreign"), { recursive: true }); writeFileSync(foreignPip, "#!/bin/sh\n", { mode: 0o755 });
+  const blockedPip = join(worktree, ".venv", "blocked", "pip"); mkdirSync(join(worktree, ".venv", "blocked")); writeFileSync(blockedPip, "#!/bin/sh\n", { mode: 0o644 });
+  assert.deepEqual(laneCommand("pip install .", worktree, {
+    env: { ...LANE_ENV, VIRTUAL_ENV: join(worktree, ".venv"), PATH: `${join(worktree, ".venv", "blocked")}:${join(root, "foreign")}` },
+  }), { kind: "defer" });
+  assert.deepEqual(laneCommand(`${foreignPip} install .`, worktree, {
+    env: { ...LANE_ENV, VIRTUAL_ENV: join(worktree, ".venv"), PATH: `${join(worktree, ".venv", "bin")}:${process.env.PATH ?? ""}` },
+  }), { kind: "defer" });
+
   for (const command of [
+    `gh pr create --head other --base main --title Example`,
+    `gh pr edit 43 --repo example/project --body Foreign`,
+    `gh pr edit 42 --repo example/project --add-reviewer other-user`,
+    `gh api repos/other/project/pulls/42/comments/7/replies -f body=Ready`,
+    `gh api repos/example/project/pulls/43/comments/7/replies -f body=Ready`,
+    `gh api repos/example/project/pulls/42/comments/7/replies -F body=@secret`,
     `env gh pr edit 43 --repo example/project --body Foreign`,
     `command gh pr close --repo example/project`,
     `env && grep '^HERDR_'`,
@@ -1701,12 +1908,12 @@ test("lane authorizer permits wrappers and own-PR operations without widening wr
   }), { kind: "defer" });
   assert.deepEqual(laneCommand(`git push origin ${branch}`, worktree), { kind: "allow" });
   for (const prefix of ["sha256sum tracked.txt", "gh pr view 42"]) for (const separator of ["&&", ";"]) assert.deepEqual(laneUnits([
-    "gh pr edit 42 --repo example/project --add-reviewer copilot",
+    "gh pr edit 42 --repo example/project --add-reviewer 'copilot-pull-request-reviewer[bot]'",
   ], worktree, {
-    fullCommand: `${prefix} ${separator} gh pr edit 42 --repo example/project --add-reviewer copilot`,
+    fullCommand: `${prefix} ${separator} gh pr edit 42 --repo example/project --add-reviewer 'copilot-pull-request-reviewer[bot]'`,
   }), {
     kind: "allow_units",
-    units: ["gh pr edit 42 --repo example/project --add-reviewer copilot"],
+    units: ["gh pr edit 42 --repo example/project --add-reviewer 'copilot-pull-request-reviewer[bot]'"],
   }, prefix);
 });
 
@@ -1906,6 +2113,15 @@ test("explicit ASK policy keeps broad allows from covering risky classes", () =>
     "terraform apply*",
   ]) assert.equal(bash[pattern], "ask", pattern);
   assert.equal(bash["gh pr create*"], "ask");
+  assert.equal(bash["*rm * /*/*"], undefined);
+  assert.equal(bash["*rm * /*/* *"], undefined);
+  assert.equal(bash["rm * /*/*"], "ask");
+  assert.equal(bash["*/rm * /*/* *"], "ask");
+  assert.equal(bash["*git *commit --am*"], undefined);
+  assert.equal(bash["*git *commit * --am*"], undefined);
+  assert.equal(bash["git --no-pager commit --am*"], "ask");
+  assert.equal(bash["*/git --no-pager commit * --am*"], "ask");
+  assert.equal(bash["*gh *api * -f*"], undefined);
   assert.equal(bash["gh pr edit*"], "ask");
   assert.equal(bash["gh issue create*"], "ask");
   assert.equal(bash["gh issue edit*"], "ask");
