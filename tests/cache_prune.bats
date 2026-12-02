@@ -12,7 +12,7 @@ setup() {
   export TIMEOUTS="$TEST_ROOT/timeouts" PS_CALLS="$TEST_ROOT/ps-calls"
   export DOCKER_CALLS="$TEST_ROOT/docker-calls"
   touch "$CALLS" "$DU_CALLS" "$ENVS" "$TIMEOUTS" "$PS_CALLS" "$DOCKER_CALLS"
-  unset DOCKER_READY DOCKER_FAIL PS_DOCKER
+  unset DOCKER_READY DOCKER_FAIL PS_DOCKER DOTFILES_CACHE_PRUNE_SKIP_DOCKER
   export GO_SIZE=20971520 UV_SIZE=5242880 NPM_SIZE=5242880
   export GOENV="$HOME/go-env" GOFLAGS=-modcache GOTOOLCHAIN=auto
   export GOCACHE="$HOME/custom-go" UV_CACHE_DIR="$HOME/custom-uv" npm_config_cache="$HOME/custom-npm"
@@ -391,6 +391,15 @@ clean_count() {
   [ "$(grep -c '^--kill-after=5s|2m|docker|' "$TIMEOUTS")" -eq 3 ]
   grep -Fx -- '--kill-after=5s|2m|docker|volume|prune|-a|-f|' "$TIMEOUTS"
   if grep -Eq '^TYPE|^Images|^Deleted|^Total' <<<"$output"; then return 1; fi
+}
+
+@test "an explicit owner policy can skip Docker without skipping home caches" {
+  export DOCKER_READY=yes DOTFILES_CACHE_PRUNE_SKIP_DOCKER=1
+  run bash "$HELPER"
+  [ "$status" -eq 0 ]
+  [ ! -s "$DOCKER_CALLS" ]
+  [ "$(clean_count go)$(clean_count uv)$(clean_count npm)" = 111 ]
+  [[ "$output" == *'docker|skip: disabled by DOTFILES_CACHE_PRUNE_SKIP_DOCKER'* ]]
 }
 
 @test "Docker unavailable or timed out daemon skips successfully without deletion" {
