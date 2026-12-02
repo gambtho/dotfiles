@@ -8,6 +8,7 @@ export type RexStateEvent = {
   state: RexState;
   kind?: BlockedKind;
   message?: string;
+  source?: "lane-card";
 };
 
 type RexAgentStateOptions = {
@@ -17,6 +18,24 @@ type RexAgentStateOptions = {
   inspectBlockLabel?: () => string | undefined | Promise<string | undefined>;
   renameBlock?: (label: string) => unknown | Promise<unknown>;
 };
+
+type RexBlockLabelMemory = {
+  normalLabel?: string;
+  inspection?: Promise<string | undefined>;
+  blockedActive: boolean;
+  queue: Promise<void>;
+};
+
+const REX_BLOCK_LABELS = Symbol.for("dotfiles.pi.rex-block-labels");
+
+function rexBlockLabels(): Map<string, RexBlockLabelMemory> {
+  const root = globalThis as unknown as Record<symbol, unknown>;
+  const existing = root[REX_BLOCK_LABELS];
+  if (existing instanceof Map) return existing as Map<string, RexBlockLabelMemory>;
+  const created = new Map<string, RexBlockLabelMemory>();
+  root[REX_BLOCK_LABELS] = created;
+  return created;
+}
 
 function runRex(server: string | undefined, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -96,37 +115,86 @@ export default function installRexAgentState(
   const renameBlock = options.renameBlock ?? (
     (label: string) => runRex(server, ["block", "rename", block, label])
   );
-  let normalLabel: Promise<string | undefined> | undefined;
-  let blockedLabelActive = false;
-  let labelQueue = Promise.resolve();
+  const labelMemory = rexBlockLabels().get(block) ?? {
+    blockedActive: false,
+    queue: Promise.resolve(),
+  };
+  if (!labelMemory.queue) labelMemory.queue = Promise.resolve();
+  rexBlockLabels().set(block, labelMemory);
+  let pendingLaneCardReport: ReturnType<typeof setImmediate> | undefined;
+
+  function originalBlockLabel(): Promise<string | undefined> {
+    if (labelMemory.normalLabel !== undefined) {
+      return Promise.resolve(labelMemory.normalLabel);
+    }
+    labelMemory.inspection ??= Promise.resolve().then(inspectBlockLabel).catch(() => undefined).then(
+      (label) => {
+        labelMemory.inspection = undefined;
+        const normal = typeof label === "string" && !/^\? (?:question|permission) · /.test(label)
+          ? label
+          : undefined;
+        if (normal !== undefined) labelMemory.normalLabel = normal;
+        return normal;
+      },
+    );
+    return labelMemory.inspection;
+  }
 
   function updateBlockLabel(event: RexStateEvent): void {
-    labelQueue = labelQueue.then(async () => {
+    const restoreAfterQueuedRename = event.state !== "blocked" && labelMemory.blockedActive;
+    if (event.state === "blocked") labelMemory.blockedActive = true;
+    labelMemory.queue = labelMemory.queue.then(async () => {
       if (event.state === "blocked") {
-        normalLabel ??= Promise.resolve().then(inspectBlockLabel).catch(() => undefined);
-        if (await normalLabel === undefined) return;
+        labelMemory.blockedActive = true;
+        const originalLabel = await originalBlockLabel();
+        if (originalLabel === undefined) {
+          labelMemory.blockedActive = false;
+          return;
+        }
         await renameBlock(blockedBlockLabel(event));
-        blockedLabelActive = true;
         return;
       }
-      if (!blockedLabelActive) return;
-      const restored = await normalLabel;
+      if (!restoreAfterQueuedRename || !labelMemory.blockedActive) return;
+      const restored = await originalBlockLabel();
       if (restored !== undefined) await renameBlock(restored);
-      blockedLabelActive = false;
+      labelMemory.normalLabel = undefined;
+      labelMemory.blockedActive = false;
     }).catch(() => {
       // Labels are best-effort; OSC status remains the source of truth.
     });
   }
+
+  pi.on("session_shutdown", () => {
+    updateBlockLabel({ state: "idle" });
+    return labelMemory.queue;
+  });
 
   pi.events.on("dotfiles:pi-agent-state", (raw) => {
     const event = raw as RexStateEvent | undefined;
     if (!event || !["idle", "working", "done", "blocked"].includes(event.state)) {
       return;
     }
-    try {
-      write(rexProgramStatusReport(event));
-    } catch {
-      // Status is best-effort and must not interrupt Pi or Herdr reporting.
+    const report = () => {
+      try {
+        write(rexProgramStatusReport(event));
+      } catch {
+        // Status is best-effort and must not interrupt Pi or Herdr reporting.
+      }
+    };
+    if (event.source === "lane-card") {
+      if (pendingLaneCardReport) clearImmediate(pendingLaneCardReport);
+      // Pi's TUI writes its native turn-done OSC after agent_settled listeners.
+      // Let that trailing report land first, then publish the card state last.
+      pendingLaneCardReport = setImmediate(() => {
+        pendingLaneCardReport = undefined;
+        report();
+      });
+    } else {
+      if (pendingLaneCardReport) {
+        clearImmediate(pendingLaneCardReport);
+        pendingLaneCardReport = undefined;
+      }
+      report();
     }
     updateBlockLabel(event);
   });
