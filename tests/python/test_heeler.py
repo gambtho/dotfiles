@@ -541,7 +541,7 @@ class HeelerPreparationTests(unittest.TestCase):
         elif 'show-user' in args:
             output = 'yes\n'
         elif '--version' in args:
-            output = 'v26.5.0\n' if args[-2:] == ['node', '--version'] else 'herdr 0.8.0\n'
+            output = 'v26.14.0\n' if args[-2:] == ['node', '--version'] else 'herdr 0.8.0\n'
         else:
             output = 'masked\n'
         return subprocess.CompletedProcess(args, 0, output, '')
