@@ -1,0 +1,62 @@
+#cloud-config
+# Secret-free first boot. Anyone who can read the VM can read this custom data.
+# render-cloud-init.sh replaces the two reviewed placeholders before deployment.
+# profile=@WORKER_PROFILE@; revision=@DOTFILES_REVISION@
+package_update: true
+package_upgrade: true
+apt:
+  preserve_sources_list: true
+  sources:
+    tailscale:
+      source: "deb [signed-by=$KEY_FILE] https://pkgs.tailscale.com/stable/ubuntu $RELEASE main"
+      keyid: 2596A99EAAB33821893C0A79458CA832957F5868
+      keyserver: keyserver.ubuntu.com
+packages:
+  - ca-certificates
+  - curl
+  - git
+  - gnupg
+  - jq
+  - make
+  - python3
+  - tailscale
+  - unattended-upgrades
+runcmd:
+  - - bash
+    - -c
+    - |
+      set -euo pipefail
+      profile=@WORKER_PROFILE@
+      revision=@DOTFILES_REVISION@
+      user="@ADMIN_USERNAME@"
+      home="$(getent passwd "$user" | cut -d: -f6)"
+      [[ -n "$home" ]] || { printf 'admin user %s is missing\n' "$user" >&2; exit 1; }
+      if [[ -d "$home/.dotfiles/.git" ]]; then
+        sudo -H -u "$user" git -C "$home/.dotfiles" fetch --quiet https://github.com/gambtho/dotfiles.git
+      else
+        sudo -H -u "$user" git clone --quiet https://github.com/gambtho/dotfiles.git "$home/.dotfiles"
+      fi
+      sudo -H -u "$user" git -C "$home/.dotfiles" checkout --detach "$revision"
+      provision_identity="$home/.worker-provision-gitconfig"
+      sudo -H -u "$user" git config --file "$provision_identity" user.name 'Worker Provisioning'
+      sudo -H -u "$user" git config --file "$provision_identity" user.email 'worker@localhost'
+      sudo -H -u "$user" env GIT_CONFIG_GLOBAL="$provision_identity" bash -c 'cd "$HOME/.dotfiles" && bash libexec/bootstrap --non-interactive --profile server'
+      sudo -H -u "$user" env GIT_CONFIG_GLOBAL="$provision_identity" bash -c 'cd "$HOME/.dotfiles" && bash bin/dot-install'
+      rm -f "$provision_identity" "$home/.gitconfig.local" "$home/.dotfiles/core/git/gitconfig.local.symlink"
+      sudo -H -u "$user" bash "$home/.dotfiles/tools/worker-vm/install-claude.sh"
+      sudo -H -u "$user" env PATH="$home/.local/bin:/usr/local/bin:/usr/bin:/bin" bash "$home/.dotfiles/tools/lane-worker/install.sh" --apply
+      if [[ "$profile" == heavy ]]; then
+        sudo -H -u "$user" bash "$home/.dotfiles/tools/worker-vm/install-heavy.sh"
+      fi
+      bash "$home/.dotfiles/tools/worker-vm/configure-system.sh" --root / --home "$home" --user "$user" --profile "$profile"
+      loginctl enable-linger "$user"
+      systemctl start "user@$(id -u "$user").service"
+      systemctl daemon-reload
+      systemctl restart systemd-journald
+      if [[ "$profile" == heavy ]]; then
+        systemctl enable --now docker
+        systemctl restart docker
+      fi
+      uid="$(id -u "$user")"
+      sudo -H -u "$user" XDG_RUNTIME_DIR="/run/user/$uid" systemctl --user daemon-reload
+      sudo -H -u "$user" XDG_RUNTIME_DIR="/run/user/$uid" systemctl --user enable --now worker-vm-maintenance.timer
