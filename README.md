@@ -670,6 +670,10 @@ CLI and Herdr artifact pins. Neovim and
 tree-sitter also have mise pins; review both copies together when updating them.
 Run `make pins-update` to select mise upgrades interactively, refresh Git refs,
 run the full test suite, and display the resulting version diff for review.
+Run `make pins-advisories` to check exact repository-owned versions against
+[OSV](https://osv.dev/). The `pinned advisories` workflow runs this scan weekly
+and by manual dispatch; when it finds a hit, it creates or updates one issue
+without changing a pin. It uses only the Actions `GITHUB_TOKEN`.
 Checksum-reviewed artifacts such as Herdr still require a manual version/digest
 update. Normal Linux install/update also performs a best-effort Herdr-only
 release check; it reminds without upgrading or restarting agents. See

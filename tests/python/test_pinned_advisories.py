@@ -1,0 +1,158 @@
+import importlib.util
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "libexec/check_pinned_advisories.py"
+spec = importlib.util.spec_from_file_location("check_pinned_advisories", SCRIPT)
+assert spec is not None and spec.loader is not None
+advisories = importlib.util.module_from_spec(spec)
+sys.modules["check_pinned_advisories"] = advisories
+spec.loader.exec_module(advisories)
+
+
+class PinDiscoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        (self.root / "config/mise").mkdir(parents=True)
+        (self.root / "config").mkdir(exist_ok=True)
+        (self.root / "ai/pi").mkdir(parents=True)
+        (self.root / ".github/workflows").mkdir(parents=True)
+        (self.root / "config/mise/config.toml").write_text("""
+[tools]
+node = "26.5.0"
+"npm:@biomejs/biome" = { version = "2.5.15", npm_args = "--ignore-scripts" }
+""")
+        (self.root / "config/versions.env").write_text("""
+PREZTO_REF=abc123
+AZURE_CLI_VERSION=2.93.0
+""")
+        (self.root / "ai/pi/settings.json").write_text(
+            json.dumps(
+                {
+                    "packages": [
+                        "npm:pi-web-access",
+                        "npm:@gotgenes/pi-permission-system@43.0.0",
+                        "git:github.com/gambtho/gambtho-skills@v0.3.6",
+                    ]
+                }
+            )
+        )
+        (self.root / ".github/workflows/check.yml").write_text("""
+steps:
+  - uses: actions/checkout@v4
+  - uses: ./local-action
+""")
+
+    def test_discovers_supported_exact_pins_without_machine_specific_paths(self):
+        pins = advisories.discover_pins(self.root)
+        rendered = {(pin.kind, pin.name, pin.version) for pin in pins}
+
+        self.assertIn(("runtime", "node", "26.5.0"), rendered)
+        self.assertIn(("npm", "@biomejs/biome", "2.5.15"), rendered)
+        self.assertIn(("npm", "@gotgenes/pi-permission-system", "43.0.0"), rendered)
+        self.assertIn(("pypi", "azure-cli", "2.93.0"), rendered)
+        self.assertIn(("github-actions", "actions/checkout", "v4"), rendered)
+        self.assertIn(("git", "gambtho/gambtho-skills", "v0.3.6"), rendered)
+        self.assertIn(("commit", "prezto", "abc123"), rendered)
+        self.assertNotIn(("github-actions", "./local-action", ""), rendered)
+
+    def test_rejects_unknown_mise_pin_instead_of_silently_missing_it(self):
+        (self.root / "config/mise/config.toml").write_text("""
+[tools]
+future-tool = "1.2.3"
+""")
+        with self.assertRaisesRegex(ValueError, "future-tool"):
+            advisories.discover_pins(self.root)
+
+
+class AdvisoryTests(unittest.TestCase):
+    def test_node_2650_is_reported_with_alias_and_fixed_version(self):
+        pin = advisories.Pin("runtime", "node", "26.5.0", "Bitnami", "node")
+        response = {
+            "id": "BIT-node-2026-111497",
+            "aliases": ["CVE-2026-111497"],
+            "summary": "Node.js Brotli decoder RCE",
+            "affected": [
+                {
+                    "package": {"ecosystem": "Bitnami", "name": "node"},
+                    "ranges": [
+                        {
+                            "events": [
+                                {"introduced": "26.0.0"},
+                                {"fixed": "26.12.1"},
+                            ]
+                        }
+                    ],
+                }
+            ],
+        }
+        with mock.patch.object(
+            advisories, "post_json", return_value={"vulns": [response]}
+        ):
+            findings = advisories.scan_pins([pin])
+
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].advisory, "CVE-2026-111497")
+        self.assertEqual(findings[0].fixed, "26.12.1")
+        self.assertIn("config/mise/config.toml", findings[0].sources)
+
+    def test_clean_scan_has_no_findings_and_makes_no_issue_request(self):
+        pin = advisories.Pin("runtime", "node", "26.12.1", "Bitnami", "node")
+        with (
+            mock.patch.object(advisories, "post_json", return_value={}),
+            mock.patch.object(advisories, "request_json") as request,
+        ):
+            findings = advisories.scan_pins([pin])
+            advisories.publish_issue(findings, "owner/repo", "token")
+
+        self.assertEqual(findings, [])
+        request.assert_not_called()
+
+    def test_findings_update_the_existing_security_issue(self):
+        finding = advisories.Finding(
+            pin_name="node",
+            version="26.5.0",
+            advisory="CVE-2026-111497",
+            summary="Node.js Brotli decoder RCE",
+            fixed="26.12.1",
+            sources=["config/mise/config.toml"],
+        )
+        existing = {"number": 42, "title": advisories.ISSUE_TITLE}
+        with mock.patch.object(
+            advisories,
+            "request_json",
+            side_effect=[
+                [existing],
+                {"number": 42, "html_url": "https://example.test/42"},
+            ],
+        ) as request:
+            result = advisories.publish_issue([finding], "owner/repo", "token")
+
+        self.assertEqual(result, "https://example.test/42")
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(request.call_args_list[1].args[0], "PATCH")
+        self.assertIn(
+            "CVE-2026-111497", request.call_args_list[1].kwargs["payload"]["body"]
+        )
+        self.assertIn("26.12.1", request.call_args_list[1].kwargs["payload"]["body"])
+
+
+class WorkflowTests(unittest.TestCase):
+    def test_weekly_workflow_is_manual_and_uses_only_github_token(self):
+        workflow = (ROOT / ".github/workflows/pinned-advisories.yml").read_text()
+        self.assertIn("schedule:", workflow)
+        self.assertIn("workflow_dispatch:", workflow)
+        self.assertIn("issues: write", workflow)
+        self.assertIn("GITHUB_TOKEN", workflow)
+        self.assertNotIn("PAT", workflow)
+
+
+if __name__ == "__main__":
+    unittest.main()
