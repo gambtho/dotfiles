@@ -17,11 +17,12 @@ for (const name of [
 }
 const { default: installPiAgentState } = await import("../ai/pi/extensions/herdr-agent-state.ts");
 
-function createHarness() {
+function createHarness({ normalLabel = "shell" } = {}) {
   const lifecycle = new Map();
   const broadcastHandlers = new Map();
   const broadcasts = new Map();
   const writes = [];
+  const labels = [];
   const pi = {
     on(event, handler) {
       const handlers = lifecycle.get(event)?.handlers ?? [];
@@ -58,13 +59,21 @@ function createHarness() {
     env: { REX_BLOCK: "block-1", REX_SERVER: "server-1" },
     isTTY: () => true,
     write: (text) => writes.push(text),
+    inspectBlockLabel: async () => normalLabel,
+    renameBlock: async (label) => labels.push(label),
   });
 
-  return { lifecycle, broadcasts, writes };
+  return {
+    lifecycle,
+    broadcasts,
+    writes,
+    labels,
+    flushLabels: () => new Promise((resolve) => setTimeout(resolve, 0)),
+  };
 }
 
 test("Rex follows Pi turn, permission, question, and done transitions", async () => {
-  const { lifecycle, broadcasts, writes } = createHarness();
+  const { lifecycle, broadcasts, writes, labels, flushLabels } = createHarness();
   const ctx = {
     mode: "tui",
     isIdle: () => true,
@@ -89,6 +98,7 @@ test("Rex follows Pi turn, permission, question, and done transitions", async ()
   lifecycle.get("ui_prompt_start")({ kind: "input", title: "What next?" });
   lifecycle.get("ui_prompt_end")({ kind: "input" });
   lifecycle.get("agent_settled")({}, ctx);
+  await flushLabels();
 
   assert.deepEqual(writes, [
     rexProgramStatusReport({ state: "idle" }),
@@ -96,7 +106,7 @@ test("Rex follows Pi turn, permission, question, and done transitions", async ()
     rexProgramStatusReport({
       state: "blocked",
       kind: "permission",
-      message: "Permission required",
+      message: "Permission: bash git push origin lane/example-1",
     }),
     rexProgramStatusReport({ state: "working" }),
     rexProgramStatusReport({ state: "done" }),
@@ -104,6 +114,12 @@ test("Rex follows Pi turn, permission, question, and done transitions", async ()
     rexProgramStatusReport({ state: "blocked", kind: "question", message: "What next?" }),
     rexProgramStatusReport({ state: "working" }),
     rexProgramStatusReport({ state: "done" }),
+  ]);
+  assert.deepEqual(labels, [
+    "? permission · bash",
+    "shell",
+    "? question · What next?",
+    "shell",
   ]);
 });
 
@@ -170,14 +186,23 @@ test("Rex reports only over a detected Rex TTY", () => {
 
   const redirectedWrites = [];
   installRexAgentState(pi, {
-    env: { REX_BLOCK: "block-1", REX_SERVER: "server-1" },
+    env: { REX_BLOCK: "block-1" },
     isTTY: () => false,
     write: (text) => redirectedWrites.push(text),
   });
   pi.events.handler?.({ state: "working" });
 
+  const rexWritesWithoutServer = [];
+  installRexAgentState(pi, {
+    env: { REX_BLOCK: "block-1" },
+    isTTY: () => true,
+    write: (text) => rexWritesWithoutServer.push(text),
+  });
+  pi.events.handler?.({ state: "working" });
+
   assert.deepEqual(noRexWrites, []);
   assert.deepEqual(redirectedWrites, []);
+  assert.deepEqual(rexWritesWithoutServer, [rexProgramStatusReport({ state: "working" })]);
 });
 
 test("Rex OSC reports reject invalid kinds and do not expose permission values", () => {
@@ -208,6 +233,79 @@ test("Rex write failures do not escape to Pi state handling", () => {
   });
 
   assert.doesNotThrow(() => pi.events.handler({ state: "working" }));
+});
+
+test("Rex labels and reports bounded first-line questions, then restores the block label", async () => {
+  const { lifecycle, writes, labels, flushLabels } = createHarness({ normalLabel: "Pi lane" });
+  const ctx = {
+    mode: "tui",
+    isIdle: () => true,
+    sessionManager: {
+      getSessionId: () => "session-question",
+      getSessionFile: () => undefined,
+    },
+  };
+
+  await lifecycle.get("session_start")({ reason: "new" }, ctx);
+  lifecycle.get("agent_start")({}, { ...ctx, isIdle: () => false });
+  lifecycle.get("ui_prompt_start")({
+    kind: "input",
+    title: `${"Which release should I publish? ".repeat(8)}\nMore detail that is not the first line`,
+  });
+  await flushLabels();
+  lifecycle.get("ui_prompt_end")({ kind: "input" });
+  await flushLabels();
+
+  const blocked = writes.find((entry) => entry.includes("state=blocked"));
+  const message = Buffer.from(
+    blocked.match(/:msg=([^\u001b]+)\u001b\\$/)[1],
+    "base64",
+  ).toString("utf8");
+  assert.equal(message.length <= 120, true);
+  assert.equal(message.endsWith("..."), true);
+  assert.equal(message.includes("More detail"), false);
+  assert.equal(labels[0].length <= 48, true);
+  assert.equal(labels[0].startsWith("? question · Which release"), true);
+  assert.equal(labels.at(-1), "Pi lane");
+  assert.equal(writes.at(-1).includes("kind="), false);
+  assert.equal(writes.at(-1).includes("msg="), false);
+});
+
+test("Rex permission details are short and redacted", async () => {
+  const { lifecycle, broadcasts, writes, labels, flushLabels } = createHarness();
+  const ctx = {
+    mode: "tui",
+    isIdle: () => true,
+    sessionManager: {
+      getSessionId: () => "session-permission",
+      getSessionFile: () => undefined,
+    },
+  };
+
+  await lifecycle.get("session_start")({ reason: "new" }, ctx);
+  lifecycle.get("agent_start")({}, { ...ctx, isIdle: () => false });
+  broadcasts.get("permissions:ui_prompt")({
+    requestId: "permission-secret",
+    surface: "bash",
+    value: "TOKEN=super-secret curl -H 'Authorization: Bearer ghp_topsecret' https://api.example.test",
+  });
+  lifecycle.get("ui_prompt_start")({ kind: "custom" });
+  await flushLabels();
+  broadcasts.get("permissions:decision")({ requestId: "permission-secret" });
+  lifecycle.get("ui_prompt_end")({ kind: "custom" });
+  await flushLabels();
+
+  const blocked = writes.find((entry) => entry.includes("state=blocked"));
+  const message = Buffer.from(
+    blocked.match(/:msg=([^\u001b]+)\u001b\\$/)[1],
+    "base64",
+  ).toString("utf8");
+  assert.equal(message, "Permission: bash TOKEN=[redacted] curl [redacted] https://api.example.test");
+  assert.equal(message.includes("super-secret"), false);
+  assert.equal(message.includes("ghp_topsecret"), false);
+  assert.deepEqual(labels, ["? permission · bash", "shell"]);
+  assert.equal(writes.at(-1).includes("kind="), false);
+  assert.equal(writes.at(-1).includes("msg="), false);
 });
 
 test("Rex OSC reports encode app, kind, and one-line message", () => {

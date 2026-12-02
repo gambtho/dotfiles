@@ -64,7 +64,7 @@ test("uses permission broadcasts instead of classifying a custom prompt as a que
       data: {
         active: true,
         kind: "permission",
-        label: "Permission required",
+        label: "Permission: bash git push origin lane/example-1",
       },
     },
     {
@@ -93,7 +93,7 @@ test("balances overlapping permission broadcasts on one active UI span", () => {
   assert.deepEqual(emitted, [
     {
       event: "herdr:blocked",
-      data: { active: true, kind: "permission", label: "Permission required" },
+      data: { active: true, kind: "permission", label: "Permission: bash secret-a" },
     },
     {
       event: "herdr:blocked",
@@ -113,7 +113,7 @@ test("settling the turn clears stale permission prompt tracking", () => {
   assert.deepEqual(emitted, [
     {
       event: "herdr:blocked",
-      data: { active: true, kind: "permission", label: "Permission required" },
+      data: { active: true, kind: "permission", label: "Permission: bash secret" },
     },
     {
       event: "herdr:blocked",

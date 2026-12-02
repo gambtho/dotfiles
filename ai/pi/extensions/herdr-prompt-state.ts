@@ -8,9 +8,22 @@ const PROMPT_KIND_LABELS: Record<string, string> = {
   custom: "Custom prompt",
 };
 
+const MAX_PROMPT_SUMMARY_LENGTH = 120;
+const REDACTED = "[redacted]";
+
+function oneLine(value: string): string {
+  return value.replace(/[\r\n].*$/s, "").replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim();
+}
+
+function truncate(value: string, limit = MAX_PROMPT_SUMMARY_LENGTH): string {
+  if (value.length <= limit) return value;
+  return `${value.slice(0, Math.max(0, limit - 3)).trimEnd()}...`;
+}
+
 function promptLabel(event: { kind?: string; title?: string }): string {
-  if (typeof event.title === "string" && event.title.trim().length > 0) {
-    return event.title;
+  if (typeof event.title === "string") {
+    const title = oneLine(event.title);
+    if (title.length > 0) return truncate(title);
   }
   if (typeof event.kind === "string" && Object.hasOwn(PROMPT_KIND_LABELS, event.kind)) {
     return PROMPT_KIND_LABELS[event.kind];
@@ -18,8 +31,32 @@ function promptLabel(event: { kind?: string; title?: string }): string {
   return "Prompt";
 }
 
-function permissionLabel(): string {
-  return "Permission required";
+function redactPermissionValue(value: string): string {
+  return oneLine(value)
+    .replace(
+      /\s+(?:-H|--header)\s+(?:["'])[^"']*(?:authorization|proxy-authorization|cookie)[^"']*(?:["'])/gi,
+      ` ${REDACTED}`,
+    )
+    .replace(
+      /\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_KEY|AUTH)[A-Z0-9_]*)=("[^"]*"|'[^']*'|[^\s]+)/gi,
+      `$1=${REDACTED}`,
+    )
+    .replace(
+      /((?:--?)(?:token|secret|password|passwd|credential|api[-_]?key|auth(?:orization)?))(?:=|\s+)("[^"]*"|'[^']*'|[^\s]+)/gi,
+      `$1=${REDACTED}`,
+    )
+    .replace(/\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+/g, REDACTED)
+    .replace(/\b[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}(?:\.[A-Za-z0-9_-]*)?/g, REDACTED)
+    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, `$1${REDACTED}@`);
+}
+
+function permissionLabel(event: {
+  surface?: unknown;
+  value?: unknown;
+}): string {
+  const surface = typeof event.surface === "string" ? oneLine(event.surface) : "";
+  const value = typeof event.value === "string" ? redactPermissionValue(event.value) : "";
+  return truncate(["Permission:", surface, value].filter(Boolean).join(" "));
 }
 
 export default function herdrPromptState(pi: ExtensionAPI): void {
@@ -41,7 +78,7 @@ export default function herdrPromptState(pi: ExtensionAPI): void {
       pi.events.emit("herdr:blocked", {
         active: true,
         kind: "permission",
-        label: permissionLabel(),
+        label: permissionLabel(event),
       });
     }
   });
