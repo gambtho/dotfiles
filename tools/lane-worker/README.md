@@ -100,18 +100,20 @@ aliases under that binary, and queries OSV once per distinct runtime version. It
 reports each canonical path, immediate containing-folder size, alias and virtualenv
 counts, the largest virtualenv locations, advisories and fixed versions. For a
 flagged runtime it also checks the same source's release index for a build at or
-above all listed fixes. Mise and uv builds have versioned runtime indexes. When a
-source such as Playwright does not publish the embedded runtime version in its
+above all listed fixes, within the scan's remaining time budget. Mise and uv
+builds have versioned runtime indexes. When a source such as Playwright does not
+publish the embedded runtime version in its
 release metadata, the report says `unknown` instead of assuming a newer package fixes
 the binary. A binary owned by the distro
 package manager is reported separately as `distro-managed` with its package and
 package version, and is not checked against upstream OSV.
 
 Traversal never follows directory symlinks. To stay within the cap it prunes trees
-that cannot contain runtime binaries: dependency folders (`node_modules`), Git
-metadata, Rust/Go build trees and caches, package archives, mise shims and private
-service temp folders. Playwright runtime folders (including those inside virtualenvs)
-and installed Python/Node locations remain in scope. The scan needs no root
+that cannot contain runtime binaries: dependency folders (`node_modules`, except
+npx-installed package trees), Git metadata, Rust/Go build trees and caches, package
+archives, mise shims and private service temp folders. Playwright runtime folders
+(including those inside virtualenvs) and installed Python/Node locations remain in
+scope. The scan needs no root
 access. Exit 0 means no findings; exit 1 means published advisories were found; exit
 2 means part of the result is unknown, including a failed network request, version
 read, traversal cap or time limit. Unknown never prints as clean.

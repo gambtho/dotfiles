@@ -4,6 +4,7 @@ import io
 import json
 import sys
 import tempfile
+import time
 import unittest
 import urllib.error
 from collections import Counter
@@ -45,6 +46,24 @@ class RuntimeSourceTests(unittest.TestCase):
             versions = module.available_source_versions("mise", "python")
 
         self.assertEqual(versions, ["3.14.4", "3.14.5"])
+
+    def test_uv_python_index_excludes_prerelease_assets(self):
+        module = load_script()
+        with mock.patch.object(
+            module,
+            "get_json",
+            return_value=[
+                {
+                    "assets": [
+                        {"name": "cpython-3.14.0rc2-x86_64.tar.gz"},
+                        {"name": "cpython-3.14.0+20250101-x86_64.tar.gz"},
+                    ]
+                }
+            ],
+        ):
+            versions = module.available_source_versions("uv-python", "python", 5)
+
+        self.assertEqual(versions, ["3.14.0"])
 
 
 class RuntimeDiscoveryTests(unittest.TestCase):
@@ -103,7 +122,10 @@ class RuntimeDiscoveryTests(unittest.TestCase):
             return {"vulns": []}
 
         report = self.module.scan_runtimes(
-            (self.home, self.tmp), query=fake_osv, max_entries=10_000
+            (self.home, self.tmp),
+            query=fake_osv,
+            release_lookup=lambda source, kind, timeout: ["22.1.1"],
+            max_entries=10_000,
         )
 
         self.assertEqual(report["status"], "flagged")
@@ -157,6 +179,24 @@ class RuntimeDiscoveryTests(unittest.TestCase):
         self.assertTrue(any("entry limit" in item for item in report["skipped"]))
         self.assertEqual(report["counts"]["runtimes"], 0)
 
+    def test_expired_scan_deadline_skips_release_lookup(self):
+        runtime = {
+            "runtime": "node",
+            "version": "22.1.0",
+            "source": "mise",
+            "fixed_versions": ["22.1.1"],
+        }
+
+        verdict = self.module.newer_build_verdict(
+            runtime,
+            lambda source, kind, timeout: self.fail("expired scan must not use the network"),
+            time.monotonic() - 1,
+            {},
+        )
+
+        self.assertEqual(verdict["status"], "unknown")
+        self.assertEqual(verdict["reason"], "scan time limit reached")
+
     def test_prunes_non_runtime_trees_but_keeps_playwright_runtime_cache(self):
         fake_binary(self.home / "project/node_modules/node", "v99.0.0")
         fake_binary(self.home / "go/pkg/mod/example/node", "v99.0.0")
@@ -171,6 +211,19 @@ class RuntimeDiscoveryTests(unittest.TestCase):
         self.assertEqual(report["counts"]["runtimes"], 1)
         self.assertIn("ms-playwright", report["runtimes"][0]["path"])
         self.assertGreaterEqual(report["counts"]["pruned_directories"], 3)
+
+    def test_keeps_runtime_binaries_bundled_below_npx_node_modules(self):
+        fake_binary(
+            self.home / ".npm/_npx/deadbeef/node_modules/example/bin/node",
+            "v22.1.0",
+        )
+
+        report = self.module.scan_runtimes(
+            (self.home,), query=lambda url, payload: {"vulns": []}, max_entries=500
+        )
+
+        self.assertEqual(report["counts"]["runtimes"], 1)
+        self.assertIn("/_npx/", report["runtimes"][0]["path"])
 
     def test_keeps_playwright_runtime_bundled_inside_a_venv(self):
         venv = self.home / "project/.venv"
@@ -307,7 +360,12 @@ class RuntimeDiscoveryTests(unittest.TestCase):
         report = self.module.scan_runtimes(
             (self.home,),
             query=fixed_osv,
-            release_lookup=lambda source, kind: ["22.1.0", "22.1.1", "22.2.0", "24.0.0"],
+            release_lookup=lambda source, kind, timeout: [
+                "22.1.0",
+                "22.1.1",
+                "22.2.0",
+                "24.0.0",
+            ],
             max_entries=500,
         )
 

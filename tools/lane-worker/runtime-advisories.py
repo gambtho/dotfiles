@@ -74,7 +74,7 @@ VERSION_VALUE = re.compile(r"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?")
 
 Query = Callable[[str, dict[str, Any]], Any]
 PackageOwner = Callable[[Path], tuple[str, str] | None]
-ReleaseLookup = Callable[[str, str], list[str]]
+ReleaseLookup = Callable[[str, str, float], list[str]]
 
 
 def runtime_kind(name: str) -> str | None:
@@ -132,6 +132,8 @@ def _has_path_sequence(parts: tuple[str, ...], sequence: tuple[str, ...]) -> boo
 
 
 def should_prune_directory(path: Path) -> bool:
+    if path.name == "node_modules" and _has_path_sequence(path.parts, (".npm", "_npx")):
+        return False
     if path.name in PRUNED_DIRECTORY_NAMES:
         return True
     if path.parent == Path("/tmp") and (
@@ -216,32 +218,37 @@ def dpkg_owner(path: Path) -> tuple[str, str] | None:
     return (fields[0], fields[1]) if len(fields) == 2 else None
 
 
-def get_json(url: str) -> Any:
+def get_json(url: str, timeout: float = 20) -> Any:
     request = urllib.request.Request(
         url,
         headers={"Accept": "application/json", "User-Agent": "dotfiles-runtime-advisories"},
     )
-    with urllib.request.urlopen(request, timeout=20) as response:
+    with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.load(response)
 
 
-def available_source_versions(source: str, kind: str) -> list[str]:
+def available_source_versions(source: str, kind: str, timeout: float = 20) -> list[str]:
     if source == "mise" and kind == "node":
-        return [str(row["version"]).lstrip("v") for row in get_json(NODE_RELEASE_INDEX)]
+        return [
+            str(row["version"]).lstrip("v")
+            for row in get_json(NODE_RELEASE_INDEX, timeout)
+        ]
     if source == "mise" and kind == "python":
         return sorted(
             {
                 str(row["name"]).lstrip("v")
-                for row in get_json(CPYTHON_RELEASE_INDEX)
+                for row in get_json(CPYTHON_RELEASE_INDEX, timeout)
                 if re.fullmatch(r"v\d+\.\d+\.\d+", str(row.get("name", "")))
             },
             key=advisories._version_key,
         )
     if source == "uv-python" and kind == "python":
         versions: set[str] = set()
-        for release in get_json(UV_PYTHON_RELEASE_INDEX):
+        for release in get_json(UV_PYTHON_RELEASE_INDEX, timeout):
             for asset in release.get("assets", []):
-                match = re.search(r"cpython-(\d+\.\d+\.\d+)", asset.get("name", ""))
+                match = re.search(
+                    r"cpython-(\d+\.\d+\.\d+)(?=[+-])", asset.get("name", "")
+                )
                 if match:
                     versions.add(match.group(1))
         return sorted(versions, key=advisories._version_key)
@@ -251,7 +258,10 @@ def available_source_versions(source: str, kind: str) -> list[str]:
 
 
 def newer_build_verdict(
-    runtime: dict[str, Any], release_lookup: ReleaseLookup
+    runtime: dict[str, Any],
+    release_lookup: ReleaseLookup,
+    deadline: float,
+    release_cache: dict[tuple[str, str], list[str]],
 ) -> dict[str, Any]:
     fixed_versions = runtime["fixed_versions"]
     source = runtime["source"]
@@ -262,9 +272,29 @@ def newer_build_verdict(
             "source": source,
             "reason": "OSV did not list a fixed version",
         }
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return {
+            "status": "unknown",
+            "version": None,
+            "source": source,
+            "reason": "scan time limit reached",
+        }
+    key = (source, runtime["runtime"])
     try:
-        available = release_lookup(source, runtime["runtime"])
-    except (OSError, TypeError, UnicodeError, ValueError, urllib.error.URLError) as error:
+        available = release_cache.get(key)
+        if available is None:
+            available = release_lookup(source, runtime["runtime"], min(20, remaining))
+            release_cache[key] = available
+    except (
+        AttributeError,
+        KeyError,
+        OSError,
+        TypeError,
+        UnicodeError,
+        ValueError,
+        urllib.error.URLError,
+    ) as error:
         return {
             "status": "unknown",
             "version": None,
@@ -502,9 +532,12 @@ def scan_runtimes(
                 member["advisory_status"] = "unknown"
                 member["advisory_error"] = str(error) or type(error).__name__
 
+    release_cache: dict[tuple[str, str], list[str]] = {}
     for runtime in runtimes:
         if runtime["advisory_status"] == "flagged":
-            runtime["newer_build"] = newer_build_verdict(runtime, release_lookup)
+            runtime["newer_build"] = newer_build_verdict(
+                runtime, release_lookup, deadline, release_cache
+            )
         elif runtime["advisory_status"] == "distro-managed":
             runtime["newer_build"] = {
                 "status": "not-applicable",
