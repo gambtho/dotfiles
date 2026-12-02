@@ -1,4 +1,4 @@
-.PHONY: install bootstrap update relink ai ai-check skills-update skills-pin lane-worker lane-worker-check cluster-tools cluster-tools-check codex-sandbox codex-sandbox-check coordinator-lanes ai-heeler ai-heeler-check ai-heeler-setup automations automations-check automation-run pins pins-check pins-update pi-permission-report macos-defaults check syntax lint test python-test pi-runtime-test pi-security-gate validate
+.PHONY: install bootstrap update relink ai ai-check skills-update skills-pin lane-worker lane-worker-check cluster-tools cluster-tools-check codex-sandbox codex-sandbox-check coordinator-lanes ai-heeler ai-heeler-check ai-heeler-setup automations automations-check automation-run pins pins-check pins-advisories pins-update pi-permission-report macos-defaults check syntax lint test python-test pi-runtime-test pi-security-gate validate
 
 # ── Main targets ──────────────────────────────────────────────────────────────
 
@@ -158,6 +158,9 @@ pins: ## List managed dependency versions and refs
 
 pins-check: ## Check managed dependency pins for updates
 	bash libexec/versions check
+
+pins-advisories: ## Check managed dependency pins against OSV advisories
+	python3 libexec/check_pinned_advisories.py
 
 pins-update: ## Interactively update managed dependency pins
 	bash libexec/versions update
