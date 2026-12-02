@@ -115,7 +115,9 @@ render_cloud_init() {
   bash -n "$SRC/install-claude.sh"
   claude_line=$(grep -nF 'tools/worker-vm/install-claude.sh' "$RENDERED" | cut -d: -f1)
   lane_line=$(grep -nF 'tools/lane-worker/install.sh" --apply' "$RENDERED" | cut -d: -f1)
+  sandbox_line=$(grep -nF 'tools/lane-worker/codex-sandbox.sh" --apply' "$RENDERED" | cut -d: -f1)
   [ "$claude_line" -lt "$lane_line" ]
+  [ "$lane_line" -lt "$sandbox_line" ]
 
   run bash "$SRC/render-cloud-init.sh" unsafe worker 0123456789abcdef0123456789abcdef01234567
   [ "$status" -eq 2 ]
@@ -205,7 +207,7 @@ render_cloud_init() {
   stub_command go ':'
   stub_command uv ':'
   stub_command npm ':'
-  stub_command docker ':'
+  stub_command docker 'touch "$HOME/docker-called"'
   bash -c 'cd "$1"; sleep 60' _ "$TEST_ROOT/home/lanes-test/in-use" &
   busy_pid=$!
   sleep .1
@@ -219,11 +221,7 @@ render_cloud_init() {
   kill "$busy_pid"
   wait "$busy_pid" 2>/dev/null || true
   [ -e "$recent_test" ]
-
-  stub_command docker 'if [[ "$1" == ps ]]; then echo kindest/node:v1; fi'
-  run bash "$SRC/prune.sh" --home "$TEST_ROOT/home" --apply
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"while kind node containers exist"* ]]
+  [ ! -e "$TEST_ROOT/home/docker-called" ]
 
   run bash "$SRC/prune.sh" --home / --apply
   [ "$status" -eq 2 ]
@@ -238,6 +236,8 @@ render_cloud_init() {
   grep -Fq 'Tailscale sign-in (Tom)' "$SRC/README.md"
   grep -Fq 'host key pin (coordinator)' "$SRC/README.md"
   grep -Fq 'controller GitHub mode (coordinator)' "$SRC/README.md"
+  grep -Fq 'command -v lane' "$SRC/README.md"
+  grep -Fq 'Stop dispatch to the old worker' "$SRC/README.md"
   grep -Fq 'first lane try (coordinator)' "$SRC/README.md"
   private_pattern=$(printf 'W%s|worker-%s|worker-%s|cluster-%s|coordinator-%s|subscription id [^P<]|tailnet|private project' 680 1 2 1 1)
   run grep -Ein "$private_pattern" "$SRC/README.md" "$SRC"/*.sh "$SRC"/*.yaml "$SRC"/*.bicep

@@ -190,14 +190,15 @@ review tools, Azure CLI and the lane-worker commands.
 cloud-init clones the public repository at the selected revision, runs the
 headless `server` profile and enables weekly maintenance. Before the lane-worker
 install, it runs the same reviewed official Claude Code installer used by the
-coordinator VM, re-pins the skills plugin and leaves sign-in manual. The installer
-is unpinned upstream; the repository helper downloads its script to a file rather
+coordinator VM and re-pins the skills plugin. After that install, it applies the
+repository's scoped Codex AppArmor fix and leaves sign-in manual. The installer is unpinned upstream; the repository helper downloads its script to a file rather
 than piping it directly to a shell.
 The heavy profile adds Docker Engine from its signed repository and the
 repository-pinned `kind` binary, then places Docker in the memory-bounded slice.
 It does not run the separately opt-in cluster-tools installer. The scripts are safe
 to rerun. **First-boot verification (Tom)** runs before the manual enrollment
-steps:
+steps. It also confirms the scoped Codex sandbox check completed under the worker
+account:
 
 ```sh
 az vm run-command invoke \
@@ -237,7 +238,10 @@ Required post-boot steps, in order:
    fingerprint exactly matches Azure; that writes the verified entry to the
    coordinator's standard `~/.ssh/known_hosts`. Then run `ssh-keygen -F <VM_NAME>`
    and record the match. Never reuse the replaced machine's pin.
-3. **lane machine add and join (coordinator):** use the project's established
+3. **lane machine add and join (coordinator):** the dotfiles lane-worker installer
+   does not install the private `lane` executable. The coordinator must provision
+   the approved lane package through its established worker-delivery channel, then
+   run `command -v lane` on the worker before continuing. Use the project's
    `lane machine add` flow on the controller and `lane machine join` flow on the
    worker for this distinct VM. Confirm the fresh worker UUID, host pin and Tailscale
    reachability before publishing work.
@@ -275,16 +279,13 @@ exit 2:
 
 The script warns at 70 percent used, refuses a new heavy workload at 80 percent,
 and refuses all new work at 85 percent. The weekly timer runs as `<ADMIN_USER>`.
-It uses the repository's native cache pruner for Go, uv, npm and Docker, then scans
-only `~/lanes-test` for immediate child folders whose own mtime and regular files
+It uses the repository's native cache pruner for Go, uv and npm with Docker cleanup
+disabled for this worker timer, then scans only `~/lanes-test` for immediate child folders whose own mtime and regular files
 are all older than 14 days. A child with an `.active` marker, a recent deep file, a
 process whose working directory or executable is inside it, a symlinked root or a
-foreign owner is preserved. The timer skips the native cache step entirely while any `kindest/node` container
-exists, so stopped clusters and their volumes remain. Otherwise the Docker step
-removes unused images, stopped container layers and unreferenced named volumes
-after its process checks. Keep any
-volume that must survive cleanup outside Docker's managed volume store. The pruning
-script does not touch Git worktrees or lane control state.
+foreign owner is preserved. Docker images, containers and volumes are not removed
+by this timer; manage them through a separate, explicit heavy-worker maintenance
+decision. The pruning script does not touch Git worktrees or lane control state.
 
 Check the installed policy with:
 
@@ -311,7 +312,10 @@ of these:
 **Pairing and try (coordinator):** pin the host, add/join the machine, set controller
 mode and run the acceptance lane.
 The coordinator records the prepared values, validation results, pairing evidence,
-first-lane result and approvals in the lane report.
+first-lane result and approvals in the lane report. Stop dispatch to the old worker,
+recheck for running, queued and blocked work, and keep the old host eligible for
+rollback until the replacement's accepted work has drained and retirement is
+separately approved.
 **Retirement (Tom):** after the replacement passes and the old machine is observed
 empty, select the exact old VM, its NIC/NSG/OS disk and Tailscale device to retire.
 Do not include the shared VNet, subnet, NAT Gateway or public IP unless a separate

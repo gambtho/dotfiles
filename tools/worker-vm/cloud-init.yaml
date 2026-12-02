@@ -45,6 +45,7 @@ runcmd:
       rm -f "$provision_identity" "$home/.gitconfig.local" "$home/.dotfiles/core/git/gitconfig.local.symlink"
       sudo -H -u "$user" bash "$home/.dotfiles/tools/worker-vm/install-claude.sh"
       sudo -H -u "$user" env PATH="$home/.local/bin:/usr/local/bin:/usr/bin:/bin" bash "$home/.dotfiles/tools/lane-worker/install.sh" --apply
+      sudo -H -u "$user" env PATH="$home/.local/bin:/usr/local/bin:/usr/bin:/bin" bash "$home/.dotfiles/tools/lane-worker/codex-sandbox.sh" --apply
       if [[ "$profile" == heavy ]]; then
         sudo -H -u "$user" bash "$home/.dotfiles/tools/worker-vm/install-heavy.sh"
       fi

@@ -275,5 +275,9 @@ prune_docker() {
 }
 
 tool=docker
-prune_docker
+if [[ ${DOTFILES_CACHE_PRUNE_SKIP_DOCKER:-0} == 1 ]]; then
+  echo 'docker|skip: disabled by DOTFILES_CACHE_PRUNE_SKIP_DOCKER'
+else
+  prune_docker
+fi
 exit "$failed"

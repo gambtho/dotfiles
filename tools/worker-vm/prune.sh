@@ -62,18 +62,7 @@ if [[ ! -x "$cache_prune" ]]; then
   exit 1
 fi
 failed=0
-kind_present=false
-if command -v docker >/dev/null 2>&1; then
-  if ! docker_images=$(timeout --kill-after=5s 20s docker ps -a --format '{{.Image}}' 2>/dev/null); then
-    printf 'prune: skipping cache cleanup because Docker inventory failed.\n' >&2
-    failed=1
-    kind_present=true
-  elif grep -q '^kindest/node:' <<<"$docker_images"; then
-    printf 'prune: skipping cache cleanup while kind node containers exist.\n'
-    kind_present=true
-  fi
-fi
-if [[ "$kind_present" != true ]] && ! HOME="$home" "$cache_prune"; then
+if ! DOTFILES_CACHE_PRUNE_SKIP_DOCKER=1 HOME="$home" "$cache_prune"; then
   failed=1
 fi
 
