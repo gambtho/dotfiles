@@ -8,9 +8,12 @@ Everything needed to build it again is in this folder.
 | `azuredeploy.json` | The Azure resources, as one subscription-level template |
 | `deploy.sh` | Previews the template (`what-if`, the default) or creates it (`create`) |
 | `cloud-init.yaml` | First boot: basic packages, a clone of this repository, `provision.sh` |
-| `provision.sh` | Runs bootstrap and `dot-install` with the `server` profile, installs Claude Code and uv, then enables the Herdr service |
+| `provision.sh` | Runs bootstrap and `dot-install` with the `server` profile, installs Claude Code, uv and pinned Rex, then enables Herdr and Rex side by side |
 | `install-lanes.sh` | After the GitHub sign-in, installs lanes from its main branch with the Relay extra (`make coordinator-lanes`) |
 | `coordinator-herdr.service` | User service that starts one Herdr session at boot |
+| `rex-release.conf` | Exact preview build and SHA-256 digests for coordinator-only Rex installs |
+| `rex.service.conf` | Rex drop-in: Herdr's terminal environment plus one owner-only tailnet listener |
+| `coordinator-runtime.sh` | Dry-run-first one-project move and rollback between Herdr and Rex |
 | `dotfiles-keyring-unlock.service` | Template for the system service that unlocks the keyring at boot; `make keyring-seal` installs it |
 
 ## What gets created
@@ -77,12 +80,16 @@ commit; `git -C ~/.dotfiles switch main` when you want it to follow main.
 
 cloud-init takes a while (it builds language runtimes). Its log is
 `/var/log/coordinator-provision.log`; `cloud-init status --long` shows the
-result. When it finishes, `~/.local/bin` holds `claude` and `uv` as well as
-Herdr. Claude Code comes from its official installer, which is not pinned;
+result. When it finishes, `~/.local/bin` holds `claude`, `uv` and `rex` as
+well as Herdr. Claude Code comes from its official installer, which is not pinned;
 Claude Code updates itself after that. uv is a pinned, digest-checked release
-from `config/versions.env`. Full machines no longer install Claude Code (see
-`ai/README.md`); this VM does because running Claude Code coordinator sessions
-is its job, and only this recipe does it. Nothing below is automatic. **Lanes** marks a `lane` command; **Manual**
+from `config/versions.env`. Rex is a separately pinned, digest-checked preview
+archive listed in `rex-release.conf`: there is no stable channel yet, and the
+archive-only install has no package channel or self-update path to move off the
+pin. Full machines and lane workers do not install this Rex build. Full
+machines no longer install Claude Code either (see `ai/README.md`); this VM
+does because running Claude Code coordinator sessions is its job, and only this
+recipe does it. Nothing below is automatic. **Lanes** marks a `lane` command; **Manual**
 marks everything else.
 
 ### 1. Get a first shell (Manual)
@@ -187,30 +194,117 @@ For each worker the coordinators will use:
   Never copy a private key between machines.
 - **Lanes:** `lane --host WORKER status PROJECT` to check.
 
-### 6. Herdr
+### 6. Rex beside Herdr
 
-`provision.sh` already enabled `coordinator-herdr.service`, and cloud-init
-enabled lingering, so the session starts at boot without a login.
-**Manual:** `systemctl --user status coordinator-herdr.service` to confirm.
-Its panes start with `DOTFILES_KEYRING_PROMPT=0`, so they never stop at the keyring prompt after a restart.
+`provision.sh` keeps `coordinator-herdr.service` installed and enabled, and
+also runs `rex server install` as the admin user. It then enables `rex.service`
+for future boots and leaves its first start to the operator, because Tailscale
+has not been enrolled during first-boot provisioning. A remote tailnet
+connection cannot start Rex through its local `rex.socket`. Lingering keeps the
+user service running without a login session. The managed `rex.service` drop-in carries Herdr's shell, PATH, umask
+and keyring-prompt suppression. It adds only the existing machine's Tailscale
+address on port 7297. The listener admits the node owner; it has no anonymous,
+identified-tailnet or broad tailnet flag and does not create a second Tailscale
+device.
+
+**Manual, after installing a merged revision:**
+
+```sh
+cd ~/.dotfiles
+bash tools/coordinator-vm/provision.sh
+systemctl --user start rex.service
+rex version
+rex skill status
+rex server status
+systemctl --user status rex.socket rex.service coordinator-herdr.service
+```
+
+`rex server status` must show the local owner socket and the intended tailnet
+listener with `admission: tailscale_owner`. `rex skill status` must show Claude's
+skill and hook as current. If Rex is already installed, rerunning provision is
+idempotent and does not use a repository channel or updater to replace the pin.
+It does not restart a running Rex service because that would end live sessions;
+when a reviewed pin or drop-in changes, apply the provisioned files during an
+idle maintenance window and restart `rex.service` only after coordinators are
+stopped or moved to Herdr.
 
 **Manual, once:** after `gh auth login`, run `make -C ~/.dotfiles keyring-seal`
 (types the keyring password once, uses sudo), then `sudo reboot` and check
-`make -C ~/.dotfiles keyring-check` and `gh api user --jq .login` without
-unlocking. From then on the keyring unlocks itself at every boot; see "Unattended
-unlock at boot" in the top-level README for what it protects and how to undo it.
-If it fails, `systemctl status dotfiles-keyring-unlock` says why and
-`make -C ~/.dotfiles keyring-unlock` still works by hand.
-The unlock runs alongside the user services, so Herdr can restore panes a few
-seconds before it finishes. A `gh` or `git push` in that window exits with the
-locked-keyring error; run it again once `make -C ~/.dotfiles keyring-check` passes.
-Use one workspace per project coordinator.
+`make -C ~/.dotfiles keyring-check`, `gh api user --jq .login`,
+`systemctl --user is-active rex.service` and `rex server status` without
+unlocking. The user Rex service intentionally does not wait for the keyring
+system unit: `systemctl --user` cannot order on it reliably. Gate resuming a
+coordinator instead. If a keyring check fails, inspect
+`systemctl status dotfiles-keyring-unlock` and use
+`make -C ~/.dotfiles keyring-unlock` by hand. Herdr and Rex may start before the
+unlock finishes, so never resume coordinator work until the check passes.
 
-### 7. Move projects one at a time
+### 7. Pilot and move one project
 
-Move one project first and run it for a few days before the next. A project
-moves only when every machine it uses is a lanes worker. Its coordinator folder
-keeps pushing to its private repository; that push is the only off-box copy.
+Keep one Herdr workspace and one Rex session per project. The Rex session is the
+project name and its coordinator tab is `coordinator · claude`. Rex starts
+Claude outside tmux so Claude's native OSC 7501 events show working, blocked and
+done states in the app.
+
+Push the coordinator folder, finish its current turn, and record the Claude
+session ID and Herdr workspace ID. The workspace ID is visible in
+`herdr workspace list`; this finds the selected workspace's reported Claude
+session ID:
+
+```sh
+WORKSPACE=HERDR_WORKSPACE_ID
+herdr agent list | jq -r --arg workspace "$WORKSPACE" \
+  '.result.agents[] | select(.workspace_id == $workspace and .agent == "claude")
+   | .agent_session.value'
+```
+
+Before changing either runtime, verify the keyring and review the script's
+exact plan. Replace the project label and private coordinator-folder path:
+
+```sh
+make -C ~/.dotfiles keyring-check
+gh api user --jq .login
+~/.dotfiles/tools/coordinator-vm/coordinator-runtime.sh move \
+  --project PROJECT \
+  --cwd ~/PROJECT_COORDINATOR_FOLDER \
+  --herdr-workspace "$WORKSPACE" \
+  --claude-session CLAUDE_SESSION_ID
+```
+
+Nothing changes without `--yes`. The dry run verifies that Herdr knows that
+Claude session and shows the close, Rex create and one-process checks. After
+reviewing it, repeat the same command with `--yes`. Before closing Herdr, the
+script writes a recovery record under
+`~/.local/state/dotfiles/coordinator-runtime`. It then closes the Herdr
+workspace, refuses if its restore record survives, creates the named Rex
+session and tab with `claude --resume`, and checks for one resumed process. It
+refuses if the session ID is unknown or two resumed copies appear. If the move
+stops after closing Herdr, do not repeat it: run the rollback command below to
+recover from the saved record.
+
+Tom then opens the Rex app, adds the VM's existing Tailscale address as
+`http://TAILNET_NAME:7297`, and selects the one project session. Run one full
+coordinator cycle: working, a real blocked question or permission, the answer,
+done, state/report persistence and one `lane` command. Check that Herdr has no
+workspace for the project and that the Rex tab holds the same transcript and
+last decision. Pilot only this project until that cycle is accepted; then move
+the next one.
+
+Rollback keeps the same Claude transcript and requires the same single-owner
+check. If Rex is down, check the keyring first and explicitly start `rex.service`
+before rollback; the script refuses to start it itself because that can restore
+other saved sessions. Then:
+
+```sh
+~/.dotfiles/tools/coordinator-vm/coordinator-runtime.sh rollback --project PROJECT
+~/.dotfiles/tools/coordinator-vm/coordinator-runtime.sh rollback --project PROJECT --yes
+```
+
+The first line is a dry run. The applied command kills the Rex session, verifies
+its restore record is gone, recreates one Herdr workspace in the same folder,
+starts `claude --resume` there and updates the local move record. Do not open a
+fresh Claude conversation when resume fails. Keep Herdr installed and enabled
+through the pilot and every rollback.
 
 ## Rebuild or remove
 
@@ -256,6 +350,6 @@ for good.
 No VM has been created from this. cloud-init passes `cloud-init schema`, and
 `what-if` accepts the template, but first boot, `dot-install` on a clean
 Ubuntu server, the Tailscale sign-in link through run-command and the
-forwarded-port sign-in have not run for real. Neither have the Claude Code and
-uv installs in `provision.sh` or `make coordinator-lanes`. Expect to fix
-something on the first build.
+forwarded-port sign-in have not run for real. Neither have the Claude Code, uv
+and Rex installs in `provision.sh`, the Rex tailnet pilot or `make
+coordinator-lanes`. Expect to fix something on the first build.
