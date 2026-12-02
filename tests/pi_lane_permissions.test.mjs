@@ -1105,6 +1105,8 @@ test("lane authorizer allows routine lane workflows without widening mutation sc
     `gh pr edit --repo example/project --title Example`,
     `git merge --ff-only origin/main`,
     `git -C ${worktree} merge --ff-only origin/main`,
+    `git rebase origin/main`,
+    `git -C ${worktree} rebase origin/main`,
     `git switch -C feature/example origin/main`,
     `sh -c 'git status --short'`,
     `sh -c 'gh run view 42 --log-failed'`,
@@ -1124,6 +1126,9 @@ test("lane authorizer allows routine lane workflows without widening mutation sc
     "gh pr view 42",
     "git merge --no-ff origin/main",
     "git merge --ff-only origin/other",
+    "git rebase origin/other",
+    "git rebase other",
+    "git rebase --force-rebase origin/main",
     "git switch -C main origin/main",
     "git switch -C feature/example other",
     `sh -c 'git push origin ${branch}'`,
@@ -1404,7 +1409,7 @@ test("lane authorizer allows canonical existing deletion only in registered root
   const numericScratch = join(numericScratchRoot, "artifact.txt");
   writeFileSync(numericScratch, "other lane\n");
   t.after(() => rmSync(numericScratchRoot, { recursive: true, force: true }));
-  assert.deepEqual(laneCommand(`rm ${numericScratch}`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`rm ${numericScratch}`, worktree), { kind: "allow" });
   const prefixScratchRoot = join(scratchParent, `${SESSION_NAME}-other-project`);
   mkdirSync(prefixScratchRoot, { recursive: true });
   const prefixScratch = join(prefixScratchRoot, "artifact.txt");
@@ -1509,15 +1514,20 @@ test("lane authorizer allows canonical existing deletion only in registered root
 
 test("lane authorizer allows routine operations in its three owned temp roots", (t) => {
   const { worktree } = setupLinkedWorktree(t);
+  const laneNumber = SESSION_NAME.split("-").at(-1);
   const sessionRoot = join(tmpdir(), `${SESSION_NAME}-${process.pid}`);
-  const numberedRoot = join(tmpdir(), `lanes-${SESSION_NAME.split("-").at(-1)}-${process.pid}`);
+  const numberedRoot = join(tmpdir(), `lanes-${laneNumber}-${process.pid}`);
+  const describedNumberedRoot = join(tmpdir(), `lanes-review-${laneNumber}-${process.pid}-venv`);
   const previousHome = process.env.HOME;
   const testHome = realpathSync(mkdtempSync(join(tmpdir(), "pi-lane-temp-home-")));
   process.env.HOME = testHome;
   const homeRoot = join(testHome, "lanes-test", `${SESSION_NAME}-venv`);
-  for (const root of [sessionRoot, numberedRoot, homeRoot]) mkdirSync(root, { recursive: true });
-  mkdirSync(join(sessionRoot, "bin"));
-  writeFileSync(join(sessionRoot, "bin", "python"), "#!/bin/sh\n", { mode: 0o755 });
+  const numberedHomeRoot = join(testHome, "lanes-test", `${laneNumber}-venv`);
+  for (const root of [sessionRoot, numberedRoot, describedNumberedRoot, homeRoot, numberedHomeRoot]) mkdirSync(root, { recursive: true });
+  for (const root of [sessionRoot, describedNumberedRoot, numberedHomeRoot]) {
+    mkdirSync(join(root, "bin"));
+    writeFileSync(join(root, "bin", "python"), "#!/bin/sh\n", { mode: 0o755 });
+  }
   const externalPackage = join(testHome, "external-package");
   mkdirSync(externalPackage);
   symlinkSync(externalPackage, join(worktree, "linked-package"));
@@ -1534,9 +1544,14 @@ test("lane authorizer allows routine operations in its three owned temp roots", 
     `rm -rf ${sessionRoot}`,
     `rm -rf ${sessionRoot}-missing`,
     `mkdir -p ${numberedRoot}/nested`,
+    `mkdir -p ${describedNumberedRoot}/nested`,
     `uv venv ${sessionRoot}`,
+    `uv venv ${describedNumberedRoot}`,
     `python -m venv ${homeRoot}`,
+    `python -m venv ${numberedHomeRoot}`,
     `${sessionRoot}/bin/python -m pip install .`,
+    `${describedNumberedRoot}/bin/python -m pip install -e '.[relay,teams]'`,
+    `${numberedHomeRoot}/bin/python -m pip install '.[relay,teams]'`,
     `uv pip install --python ${sessionRoot}/bin/python -e '.[relay,teams]' playwright`,
     `${sessionRoot}/bin/python -m pip install -t${numberedRoot} playwright`,
     `${sessionRoot}/bin/python -m pip install --target ${numberedRoot} playwright`,
@@ -1550,6 +1565,9 @@ test("lane authorizer allows routine operations in its three owned temp roots", 
     `${sessionRoot}/bin/python -m pip install /tmp/outside-${process.pid}`,
     `${sessionRoot}/bin/python -m pip install --report /tmp/outside-${process.pid}.json .`,
     `uv venv --cache-dir /tmp/outside-${process.pid} ${sessionRoot}`,
+    `python -m venv ${join(tmpdir(), `lanes-review-${Number(laneNumber) + 1}-venv`)}`,
+    `python -m venv ${join(tmpdir(), `lanes-review-${Number(laneNumber) + 1}-${laneNumber}-venv`)}`,
+    `python -m venv ${join(testHome, "lanes-test", `${laneNumber}0-venv`)}`,
     `./uv venv ${sessionRoot}`,
     `./python -m venv ${sessionRoot}`,
     `${sessionRoot}/bin/python -m pip install ./linked-package`,
@@ -1558,6 +1576,31 @@ test("lane authorizer allows routine operations in its three owned temp roots", 
     `${sessionRoot}/bin/python -m pip uninstall package`,
     `${join(tmpdir(), "python") } -m pip install .`,
   ]) assert.deepEqual(laneCommand(command, worktree), { kind: "defer" }, command);
+
+  for (const action of [
+    `git rebase origin/main`,
+    `git merge --ff-only origin/main`,
+  ]) for (const suffix of [
+    `git status --short`,
+    `git grep pattern -- tests`,
+    `git rev-parse HEAD`,
+  ]) assert.deepEqual(laneUnits([action], worktree, {
+    fullCommand: `${action} && ${suffix}`,
+  }), { kind: "allow_units", units: [action] }, `${action} && ${suffix}`);
+  for (const prefix of [
+    `git status --short`,
+    `git grep pattern -- tests`,
+    `git rev-parse HEAD`,
+  ]) assert.deepEqual(laneUnits([`git merge --ff-only origin/main`], worktree, {
+    fullCommand: `${prefix} && git merge --ff-only origin/main`,
+  }), { kind: "allow_units", units: [`git merge --ff-only origin/main`] }, prefix);
+
+  assert.deepEqual(laneUnits([`git rebase origin/other`], worktree, {
+    fullCommand: `git rebase origin/other && git status --short`,
+  }), { kind: "defer" });
+  assert.deepEqual(laneUnits([`git merge --ff-only origin/main`], worktree, {
+    fullCommand: `git config user.name other && git merge --ff-only origin/main`,
+  }), { kind: "defer" });
 
   const outside = join(testHome, `outside-${process.pid}`);
   mkdirSync(outside);
@@ -1613,6 +1656,8 @@ test("lane authorizer permits wrappers and own-PR operations without widening wr
     `builtin gh pr comment --repo example/project --body Ready`,
     `env CI=1 gh pr ready --repo example/project`,
     `gh pr ready --help`,
+    `python -m pip show developerlanes`,
+    `python3 -m pip show developerlanes --files`,
     `env HOME=/tmp/lane python -m pip show developerlanes`,
     `env echo routine`,
     `env CI=1 git push origin ${branch}`,
@@ -1658,6 +1703,45 @@ test("lane authorizer permits wrappers and own-PR operations without widening wr
     kind: "allow_units",
     units: ["gh pr edit 42 --repo example/project --add-reviewer copilot"],
   }, prefix);
+});
+
+test("lane authorizer permits resolving only review threads owned by the lane PR", (t) => {
+  const { root, worktree } = setupLinkedWorktree(t);
+  const githubOrigin = "https://github.com/example/project.git";
+  git(worktree, "remote", "set-url", "origin", githubOrigin);
+  BOUND_ORIGINS.set(worktree, githubOrigin);
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  const fakeGh = join(bin, "gh");
+  writeFileSync(fakeGh, `#!/bin/sh
+case "$*" in
+  *foreign*) printf '%s\\n' '{"data":{"node":{"pullRequest":{"headRefName":"lane/other-99","repository":{"nameWithOwner":"example/project"}}}}}' ;;
+  *otherrepo*) printf '%s\\n' '{"data":{"node":{"pullRequest":{"headRefName":"lane/test-42","repository":{"nameWithOwner":"example/other"}}}}}' ;;
+  *ThreadOwner*) printf '%s\\n' '{"data":{"node":{"pullRequest":{"headRefName":"lane/test-42","repository":{"nameWithOwner":"example/project"}}}}}' ;;
+  *) printf '%s\\n' '{"number":42,"headRefName":"lane/test-42"}' ;;
+esac
+`, { mode: 0o755 });
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${bin}:${previousPath ?? ""}`;
+  t.after(() => {
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
+  });
+  const mutation = "mutation Resolve($threadId: ID!) { resolveReviewThread(input: {threadId: $threadId}) { thread { id isResolved } } }";
+  assert.deepEqual(laneCommand(
+    `gh api graphql -F threadId=PRRT_own -f query='${mutation}'`, worktree,
+  ), { kind: "allow" });
+  for (const threadId of ["PRRT_foreign", "PRRT_otherrepo"]) assert.deepEqual(laneCommand(
+    `gh api graphql -F threadId=${threadId} -f query='${mutation}'`, worktree,
+  ), { kind: "defer" }, threadId);
+  for (const command of [
+    `gh api graphql -F threadId=@thread.txt -f query='${mutation}'`,
+    `gh api graphql -f threadId=PRRT_own -f query='${mutation}'`,
+    `gh api graphql -F threadId=PRRT_own -f query='mutation Resolve($threadId: ID!) { resolveReviewThread(input: {threadId: $threadId}) { thread { id } } updateIssue(input: {}) { issue { id } } }'`,
+  ]) assert.deepEqual(laneCommand(command, worktree), { kind: "defer" }, command);
+  assert.deepEqual(laneCommand(
+    `gh api graphql -F threadId=PRRT_own -f query='mutation Merge { mergePullRequest(input: {pullRequestId: "P"}) { clientMutationId } }'`, worktree,
+  ), { kind: "deny", reason: "lanes never merge; Tom merges" });
 });
 
 test("Rex scratch grants use the block as the lane session identity", (t) => {
