@@ -569,6 +569,8 @@ EOF`, worktree, LANE_CONTEXT), {
     'echo ${PWD:HOME=0}',
     "git log -1 --format='ref: refs/heads/main' --output=.git/config",
     'git log -1 "$OUT"',
+    "git grep --open-files-in-pager=/tmp/retarget needle",
+    "git grep -O/tmp/retarget needle",
     "git add $[PATH=0]",
     "git commit -m $[PATH=0]",
     `git --namespace commit config remote.origin.push HEAD:refs/heads/main`,
@@ -1601,6 +1603,9 @@ test("lane authorizer allows routine operations in its three owned temp roots", 
   assert.deepEqual(laneUnits([`git merge --ff-only origin/main`], worktree, {
     fullCommand: `git config user.name other && git merge --ff-only origin/main`,
   }), { kind: "defer" });
+  assert.deepEqual(laneUnits([`git merge --ff-only origin/main`], worktree, {
+    fullCommand: `git grep --open-files-in-pager=/tmp/retarget needle && git merge --ff-only origin/main`,
+  }), { kind: "defer" });
 
   const outside = join(testHome, `outside-${process.pid}`);
   mkdirSync(outside);
@@ -1715,9 +1720,12 @@ test("lane authorizer permits resolving only review threads owned by the lane PR
   const fakeGh = join(bin, "gh");
   writeFileSync(fakeGh, `#!/bin/sh
 case "$*" in
-  *foreign*) printf '%s\\n' '{"data":{"node":{"pullRequest":{"headRefName":"lane/other-99","repository":{"nameWithOwner":"example/project"}}}}}' ;;
-  *otherrepo*) printf '%s\\n' '{"data":{"node":{"pullRequest":{"headRefName":"lane/test-42","repository":{"nameWithOwner":"example/other"}}}}}' ;;
-  *ThreadOwner*) printf '%s\\n' '{"data":{"node":{"pullRequest":{"headRefName":"lane/test-42","repository":{"nameWithOwner":"example/project"}}}}}' ;;
+  *foreign*) printf '%s\\n' '{"data":{"node":{"pullRequest":{"number":42,"headRefName":"lane/other-99","repository":{"nameWithOwner":"example/project"},"headRepository":{"nameWithOwner":"example/project"}}}}}' ;;
+  *otherrepo*) printf '%s\\n' '{"data":{"node":{"pullRequest":{"number":42,"headRefName":"lane/test-42","repository":{"nameWithOwner":"example/other"},"headRepository":{"nameWithOwner":"example/other"}}}}}' ;;
+  *wrongpr*) printf '%s\\n' '{"data":{"node":{"pullRequest":{"number":43,"headRefName":"lane/test-42","repository":{"nameWithOwner":"example/project"},"headRepository":{"nameWithOwner":"example/project"}}}}}' ;;
+  *fork*) printf '%s\\n' '{"data":{"node":{"pullRequest":{"number":42,"headRefName":"lane/test-42","repository":{"nameWithOwner":"example/project"},"headRepository":{"nameWithOwner":"example/fork"}}}}}' ;;
+  *missing*) printf '%s\\n' '{"data":{"node":{"pullRequest":{"headRefName":"lane/test-42","repository":{"nameWithOwner":"example/project"}}}}}' ;;
+  *ThreadOwner*) printf '%s\\n' '{"data":{"node":{"pullRequest":{"number":42,"headRefName":"lane/test-42","repository":{"nameWithOwner":"example/project"},"headRepository":{"nameWithOwner":"example/project"}}}}}' ;;
   *) printf '%s\\n' '{"number":42,"headRefName":"lane/test-42"}' ;;
 esac
 `, { mode: 0o755 });
@@ -1731,13 +1739,14 @@ esac
   assert.deepEqual(laneCommand(
     `gh api graphql -F threadId=PRRT_own -f query='${mutation}'`, worktree,
   ), { kind: "allow" });
-  for (const threadId of ["PRRT_foreign", "PRRT_otherrepo"]) assert.deepEqual(laneCommand(
+  for (const threadId of ["PRRT_foreign", "PRRT_otherrepo", "PRRT_wrongpr", "PRRT_fork", "PRRT_missing"]) assert.deepEqual(laneCommand(
     `gh api graphql -F threadId=${threadId} -f query='${mutation}'`, worktree,
   ), { kind: "defer" }, threadId);
   for (const command of [
     `gh api graphql -F threadId=@thread.txt -f query='${mutation}'`,
     `gh api graphql -f threadId=PRRT_own -f query='${mutation}'`,
     `gh api graphql -F threadId=PRRT_own -f query='mutation Resolve($threadId: ID!) { resolveReviewThread(input: {threadId: $threadId}) { thread { id } } updateIssue(input: {}) { issue { id } } }'`,
+    `gh api graphql -F threadId=PRRT_own -f query='mutation Resolve($threadId: ID!) { resolveReviewThread(input: {threadId: $threadId}) { thread { comments(first: 1, after: "{") @skip(if: true) { totalCount } } } } updateIssue(input: {id: "I_target", body: "}"}) { issue { id } } }'`,
   ]) assert.deepEqual(laneCommand(command, worktree), { kind: "defer" }, command);
   assert.deepEqual(laneCommand(
     `gh api graphql -F threadId=PRRT_own -f query='mutation Merge { mergePullRequest(input: {pullRequestId: "P"}) { clientMutationId } }'`, worktree,
