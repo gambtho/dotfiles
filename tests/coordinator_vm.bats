@@ -449,8 +449,14 @@ EOF
   chmod +x "$TEST_ROOT/rex-src/rex"
   tar -czf "$tarball" -C "$TEST_ROOT/rex-src" rex
   case "$(uname -m)" in
-    x86_64) pin_arch=AMD64; target=amd64 ;;
-    *) pin_arch=ARM64; target=arm64 ;;
+    x86_64)
+      pin_arch=AMD64
+      target=amd64
+      ;;
+    *)
+      pin_arch=ARM64
+      target=arm64
+      ;;
   esac
   digest=$(sha256sum "$tarball" | cut -d' ' -f1)
   sed -i -E "s/^(REX_LINUX_${pin_arch}_SHA256)=.*/\\1=$digest/" "$checkout/tools/coordinator-vm/rex-release.conf"
