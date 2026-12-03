@@ -147,22 +147,83 @@ if [ -n "${GH_CONFIG_DIR:-}" ]; then
   exec_real_gh "$@"
 fi
 
-git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exec_real_gh "$@"
+# A command-line repository selects the destination more directly than the
+# checkout. GH_REPO supplies the same input when flags are absent.
+explicit_repo_argument() {
+  local repo=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --) break ;;
+      -R | --repo)
+        if [ "$#" -gt 1 ]; then
+          repo="$2"
+          shift
+        fi
+        ;;
+      -R=*) repo="${1#-R=}" ;;
+      --repo=*) repo="${1#--repo=}" ;;
+    esac
+    shift
+  done
+  [ -n "$repo" ] && printf '%s\n' "$repo"
+}
 
-# Inside a git repository, an unusable map is a hard error. Falling through
-# would silently use the default account for a repo that may not be its.
-if ! identity_validate_map; then
-  printf 'gh: refusing to run -- the owner map is unusable (see above).\n' >&2
-  exit 5
-fi
+# Parse gh's [HOST/]OWNER/REPO form. The owner map applies to github.com only;
+# enterprise and malformed values belong to real gh, not the current checkout.
+explicit_repo_owner() {
+  local spec="$1" host path owner repo
+  case "$spec" in
+    */*/*)
+      host="${spec%%/*}"
+      [ "$host" = github.com ] || return 1
+      path="${spec#*/}"
+      ;;
+    */*) path="$spec" ;;
+    *) return 1 ;;
+  esac
+  owner="${path%%/*}"
+  repo="${path#*/}"
+  [ -n "$owner" ] && [ -n "$repo" ] || return 1
+  case "$repo" in
+    */*) return 1 ;;
+  esac
+  printf '%s\n' "$owner"
+}
+
+explicit_repo="${GH_REPO:-}"
+argument_repo="$(explicit_repo_argument "$@")"
+[ -z "$argument_repo" ] || explicit_repo="$argument_repo"
 
 owners=""
 owner_count=0
-while IFS= read -r owner; do
-  [ -n "$owner" ] || continue
-  owners="$owners $owner"
-  owner_count=$((owner_count + 1))
-done < <(identity_repo_owners)
+if [ -n "$explicit_repo" ]; then
+  owner="$(explicit_repo_owner "$explicit_repo")" || exec_real_gh "$@"
+  if ! identity_validate_map; then
+    printf 'gh: refusing to run -- the owner map is unusable (see above).\n' >&2
+    exit 5
+  fi
+  if identity_owner_slug "$owner" >/dev/null 2>&1; then
+    owners=" $owner"
+    owner_count=1
+  else
+    exec_real_gh "$@"
+  fi
+else
+  git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exec_real_gh "$@"
+
+  # Inside a git repository, an unusable map is a hard error. Falling through
+  # would silently use the default account for a repo that may not be its.
+  if ! identity_validate_map; then
+    printf 'gh: refusing to run -- the owner map is unusable (see above).\n' >&2
+    exit 5
+  fi
+
+  while IFS= read -r owner; do
+    [ -n "$owner" ] || continue
+    owners="$owners $owner"
+    owner_count=$((owner_count + 1))
+  done < <(identity_repo_owners)
+fi
 
 if [ "$owner_count" -eq 0 ]; then
   exec_real_gh "$@"
