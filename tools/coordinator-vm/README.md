@@ -306,16 +306,16 @@ other saved sessions. Then:
 The first line is a dry run. The applied command closes only the project's Rex
 window and verifies that window is gone; the `coordinators` session and every
 other project tab stay running. It then recreates one Herdr workspace in the same
-folder, starts `claude --resume` there and updates the local move record. Old
-move records that name a removed per-project session are resolved from the
-project-labelled window in `coordinators`, or refused if that window cannot be
-identified. Do not open a fresh Claude conversation when resume fails. Keep
+folder, starts `claude --resume` there and updates the local move record. The
+record must identify a window in the shared `coordinators` session; rollback
+refuses to guess from per-project sessions. Do not open a fresh Claude conversation when resume fails. Keep
 Herdr installed and enabled through the pilot and every rollback.
 
 Use this window-aware version to roll back every move whose record has a
-`rex-window` or `rex-window-moving` runtime before replacing the script with an
-older copy. Older scripts refuse those shared-window markers, so a script-only
-downgrade cannot safely recover those moves.
+`rex-window`, `rex-window-moving`, `rex-window-preparing`, or
+`herdr-recovering` runtime before replacing the script with an older copy.
+Older scripts refuse those shared-window markers, so a script-only downgrade
+cannot safely recover those moves.
 
 ## Rebuild or remove
 
