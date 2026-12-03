@@ -2201,6 +2201,7 @@ test("lane authorizer permits own-PR replies through conservative loops", (t) =>
   writeFileSync(join(bin, "gh"), "#!/bin/sh\nprintf '%s\\n' '{\"number\":42,\"headRefName\":\"lane/test-42\",\"headRepository\":{\"nameWithOwner\":\"example/project\"}}'\n", { mode: 0o755 });
   const previousPath = process.env.PATH; process.env.PATH = `${bin}:${previousPath ?? ""}`;
   t.after(() => { if (previousPath === undefined) delete process.env.PATH; else process.env.PATH = previousPath; });
+  assert.deepEqual(laneCommand(`gh api repos/example/project/pulls/42/comments/7/replies -f body="$GITHUB_TOKEN"`, worktree), { kind: "defer" });
   const reply = `gh api repos/example/project/pulls/42/comments/"$id"/replies -f body="$body" >/dev/null`;
   const loop = `for spec in '7|Ready'; do id=\${spec%%|*}; body=\${spec#*|}; ${reply} || exit; done`;
   assert.deepEqual(laneUnits([reply], worktree, { fullCommand: loop }), { kind: "allow_units", units: [reply] });
@@ -2209,6 +2210,9 @@ test("lane authorizer permits own-PR replies through conservative loops", (t) =>
   assert.deepEqual(laneUnits([unquotedReply], worktree, { fullCommand: unquotedLoop }), { kind: "defer" });
   const bad = `${loop.replace("repos/example/project", "repos/other/project")}`;
   assert.deepEqual(laneUnits([reply.replace("repos/example/project", "repos/other/project")], worktree, { fullCommand: bad }), { kind: "defer" });
+  mkdirSync(join(worktree, ".venv"));
+  const orderLoop = `for pass in one two; do rm -rf .venv; git merge origin/main; done`;
+  assert.deepEqual(laneUnits(["rm -rf .venv", "git merge origin/main"], worktree, { fullCommand: orderLoop }), { kind: "defer" });
 });
 
 test("lane authorizer permits safe parameter replacement before own-PR body edit", (t) => {
@@ -2230,6 +2234,9 @@ test("lane authorizer permits safe parameter replacement before own-PR body edit
   assert.deepEqual(laneUnits(["rm -rf .venv"], worktree, {
     fullCommand: `state=$(git merge origin/main); rm -rf .venv`,
   }), { kind: "defer" });
+  assert.deepEqual(laneUnits([`command rg "$X" pattern`], worktree, {
+    fullCommand: `X=\${HOME//*/--pre=/tmp/prog}; command rg "$X" pattern`,
+  }), { kind: "defer" });
 });
 
 test("lane authorizer restricts Copilot review requests to the own PR", (t) => {
@@ -2238,7 +2245,7 @@ test("lane authorizer restricts Copilot review requests to the own PR", (t) => {
   git(worktree, "remote", "set-url", "origin", githubOrigin);
   BOUND_ORIGINS.set(worktree, githubOrigin);
   const bin = join(root, "bin"); mkdirSync(bin);
-  writeFileSync(join(bin, "gh"), "#!/bin/sh\nprintf '%s\\n' '{\"number\":42,\"headRefName\":\"lane/test-42\",\"headRepository\":{\"nameWithOwner\":\"example/project\"}}'\n", { mode: 0o755 });
+  writeFileSync(join(bin, "gh"), "#!/bin/sh\nprintf '%s\\n' '{\"number\":42,\"headRefName\":\"lane/test-42\",\"headRepository\":{\"name\":\"project\",\"nameWithOwner\":\"\"},\"headRepositoryOwner\":{\"login\":\"example\"}}'\n", { mode: 0o755 });
   const previousPath = process.env.PATH; process.env.PATH = `${bin}:${previousPath ?? ""}`;
   t.after(() => { if (previousPath === undefined) delete process.env.PATH; else process.env.PATH = previousPath; });
   for (const command of [
