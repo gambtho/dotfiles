@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process"; import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, realpathSync, statSync } from "node:fs"; import { homedir, tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, relative, resolve } from "node:path"; import { pathToFileURL } from "node:url"; import { isLaneSession, laneSessionBackendKey } from "./lane-native-editor-core.ts";
-const AUTHORIZER_NAME = "lane-owned-operations"; const SIMPLE_TOKEN = /^[A-Za-z0-9_./:+,=@~^-]+$/; const LANE_SESSION_NAME = /^[a-z0-9][a-z0-9-]*-\d+$/;
-const DEFAULT_BRANCHES = new Set(["main", "master", "trunk"]); const LANE_MERGE_DENIAL_REASON = "lanes never merge; Tom merges"; const LANE_PUSH_DENIAL_REASON = "lanes may push only lane/<project>-<n>; push that branch instead";
+const AUTHORIZER_NAME = "lane-owned-operations"; const SIMPLE_TOKEN = /^[A-Za-z0-9_./:+,=@~^-]+$/; const LANE_SESSION_NAME = /^[a-z0-9][a-z0-9-]*-\d+$/; const LANE_CREATION_SUFFIX = /^[0-9a-f]{32}$/;
+const DEFAULT_BRANCHES = new Set(["main", "master", "trunk"]); const LANE_MERGE_DENIAL_REASON = "lanes never merge; Tom merges"; const LANE_PUSH_DENIAL_REASON = "lanes may push only lane/<project>-<n> or lane/<project>-<n>-<32 lowercase hex>; push an own branch instead";
 const CHAINED_PUSH_DENIAL_REASON = "run `git push` as its own command; an earlier command in this line could change what is pushed"; const OPAQUE_SHELL_DENIAL_REASON = "opaque shell syntax could hide a merge or push"; const OPAQUE_SHELL_TOKEN = "\0opaque-shell"; const OPAQUE_HEREDOC_TOKEN = "\0opaque-heredoc";
 const OUTPUT_REDIRECT_TOKEN = "\0output-redirect"; const SCRATCH_ROOTS_KEY = Symbol.for("@gotgenes/dotfiles:lane-permission-scratch-roots"); const GIT_PROGRAMS = new Set(["git", "/usr/bin/git", "/bin/git"]); const GH_PROGRAMS = new Set(["gh", "/usr/bin/gh", "/bin/gh"]); const RM_PROGRAMS = new Set(["rm", "/usr/bin/rm", "/bin/rm"]);
 const ENV_PROGRAMS = new Set(["env", "/usr/bin/env", "/bin/env"]); const SHELL_WRAPPER_PROGRAMS = ["command", "builtin", "exec", "nohup"]; const SHELL_CONTROL_WORDS = new Set(["!", "{", "}", "if", "then", "else", "elif", "do", "while", "until", "for", "case", "fi", "done", "esac"]); const NESTED_SHELL_PROGRAMS = ["sh", "bash", "zsh", "dash", "ksh"];
@@ -164,11 +164,16 @@ function graphqlDocumentIsReadOnly(source) {
 function simpleWords(command, allowHome = false) {
   const trimmed = command.trim(); if (!trimmed || /[\r\n\v\f\u0085\u00a0\u1680\u180e\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff;&|<>`$\\'"(){}\[\]*?!]/.test(trimmed)) return undefined;
   const words = trimmed.split(/[ \t]+/); if (!allowHome && words.some((word) => word.startsWith("~"))) return undefined; return words.every((word) => SIMPLE_TOKEN.test(word)) ? words : undefined; }
+function ownLaneBranch(sessionName, branch) {
+  if (!sessionName || !LANE_SESSION_NAME.test(sessionName) || !branch) return undefined;
+  const legacy = `lane/${sessionName}`; if (branch === legacy) return branch;
+  return branch.startsWith(`${legacy}-`) && LANE_CREATION_SUFFIX.test(branch.slice(legacy.length + 1)) ? branch : undefined;
+}
 function isLaneDenialSession(cwd, context) {
   if (typeof cwd !== "string" || cwd.length === 0) return false; const env = context.env ?? process.env; if (!laneSessionBackendKey(env)) return false;
   if (context.laneBranch) return true; if (!isLaneSession(context.sessionName, env)) return false; try {
-    const expected = context.sessionName && LANE_SESSION_NAME.test(context.sessionName) ? `lane/${context.sessionName}` : undefined; if (!expected) return false; const repo = linkedRepoInfo(cwd, true);
-    return Boolean(repo && insideOrEqual(repo.root, realpathSync(cwd)) && repo.branch === expected);
+    const repo = linkedRepoInfo(cwd, true);
+    return Boolean(repo && insideOrEqual(repo.root, realpathSync(cwd)) && ownLaneBranch(context.sessionName, repo.branch));
   } catch {
     return false; }
 }
@@ -473,7 +478,8 @@ function pushesAwayFromLaneBranch(tokens, cwd, context, fallbackRepo, priorMayCh
       const equal = token.indexOf("="); selectedRepository = equal >= 0 ? token.slice(equal + 1) : args[i + 1]; if (equal < 0) i += 1;
     } else if (["--receive-pack", "--exec", "--push-option"].some((option) => token.length > 3 && option.startsWith(token.split("=")[0]))) { unsafePush = true; if (!token.includes("=")) i += 1; } else if (token === "-o") i += 1;
     else if (!token.startsWith("-")) operands.push(token); }
-  const laneBranch = context.laneBranch ?? (context.sessionName && LANE_SESSION_NAME.test(context.sessionName) ? `lane/${context.sessionName}` : undefined);
+  const legacyLaneBranch = context.sessionName && LANE_SESSION_NAME.test(context.sessionName) ? `lane/${context.sessionName}` : undefined;
+  const laneBranch = context.laneBranch ?? (repo ? ownLaneBranch(context.sessionName, repo.branch) : legacyLaneBranch);
   if (unsafePush || bulkPush || publishTags || recurseSubmodules) return true; const pushBranch = validPushBranch(context.pushBranch, repo);
   if (laneBranch && repo?.defaultBranch === laneBranch) return true; if (priorMayChangeState || unsafeImplicit) return true; const explicitRemote = selectedRepository ?? operands[0]; if (explicitRemote && explicitRemote !== "origin") return true;
   const refspecs = operands.slice(selectedRepository ? 0 : 1); if (refspecs.length === 0) {
@@ -574,7 +580,7 @@ export function blockLaneForbiddenBash(command, cwd, context = {}) {
 function laneRepo(cwd, context) {
   if (typeof cwd !== "string" || cwd.length === 0) return undefined; const env = context.env ?? process.env;
   if (context.forwarded || !isLaneSession(context.sessionName, env) || inheritedGitEnvironment(env) || inheritedGitEnvironment(process.env)) return undefined; try {
-    const repo = linkedRepoInfo(cwd); if (!repo || DEFAULT_BRANCHES.has(repo.branch) || repo.defaultBranch === repo.branch || repo.branch !== `lane/${context.sessionName}` || !insideOrEqual(repo.root, realpathSync(cwd)))
+    const repo = linkedRepoInfo(cwd); if (!repo || DEFAULT_BRANCHES.has(repo.branch) || repo.defaultBranch === repo.branch || !ownLaneBranch(context.sessionName, repo.branch) || !insideOrEqual(repo.root, realpathSync(cwd)))
       return undefined;
     return repo;
   } catch {
@@ -1249,7 +1255,7 @@ export default function installLanePermissions(pi) {
     const linked = linkedRepoInfo(ctx.cwd); const sessionName = ctx.sessionManager.getSessionName?.(); const env = {
       HERDR_ENV: process.env.HERDR_ENV, HERDR_PANE_ID: process.env.HERDR_PANE_ID, HERDR_WORKSPACE_ID: process.env.HERDR_WORKSPACE_ID, REX_BLOCK: process.env.REX_BLOCK, VIRTUAL_ENV: process.env.VIRTUAL_ENV, UV_PYTHON: process.env.UV_PYTHON, UV_SYSTEM_PYTHON: process.env.UV_SYSTEM_PYTHON, GH_REPO: process.env.GH_REPO, GH_HOST: process.env.GH_HOST, PATH: process.env.PATH,
       ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith("GIT_"))),
-    }; const laneBranch = existing?.laneBranch ?? (isLaneSession(sessionName, env) && linked?.branch === `lane/${sessionName}` ? linked.branch : undefined); const pushBranch = existing ? existing.pushBranch : validPushBranch(process.env.LANE_PUSH_BRANCH, linked); sessions.set(sessionId, {
+    }; const laneBranch = existing?.laneBranch ?? (isLaneSession(sessionName, env) ? ownLaneBranch(sessionName, linked?.branch) : undefined); const pushBranch = existing ? existing.pushBranch : validPushBranch(process.env.LANE_PUSH_BRANCH, linked); sessions.set(sessionId, {
       cwd: ctx.cwd, sessionName: sessionName, boundOriginUrl: boundOriginUrl, laneBranch: laneBranch, pushBranch: pushBranch, env: env,
     });
   }; pi.on("session_start", rememberSession); pi.on("before_agent_start", rememberSession); pi.on("tool_call", (event, ctx) => {
