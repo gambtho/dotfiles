@@ -225,9 +225,13 @@ review tools, Azure CLI and the lane-worker commands.
 ## First boot
 
 cloud-init clones the public repository at the selected revision, runs the
-headless `server` profile and enables weekly maintenance. Before the lane-worker
-install, it runs the same reviewed official Claude Code installer used by the
-coordinator VM and re-pins the skills plugin. After that install, it applies the
+headless `server` profile and enables weekly maintenance. It marks the account
+for controller GitHub mode before bootstrap, so dotfiles do not add GitHub or
+Gist credential helpers. The lane-worker installer exposes mise's `node`, `npm`,
+and `npx` in `~/.local/bin`, where worker enrollment can find them without mise's
+shell setup. Before the lane-worker install, cloud-init runs the same reviewed
+Claude Code installer used by the coordinator VM and re-pins the skills plugin.
+After that install, it applies the
 repository's scoped Codex AppArmor fix and leaves sign-in manual. The installer is unpinned upstream; the repository helper downloads its script to a file rather
 than piping it directly to a shell.
 The heavy profile adds Docker Engine from its signed repository and the
@@ -287,6 +291,12 @@ Required post-boot steps, in order:
    no GitHub, model or Azure user sign-in. On the worker, `gh auth status` and
    `az account show` must report no authenticated user; installed Pi/model clients
    must likewise show no user login according to their own status command.
+   On an existing controller-mode worker, run `touch ~/.dotfiles-controller-forge`
+   as the worker user before the next `dot-install`. If updating a checkout
+   pinned to a revision, check out the new approved revision first. The install
+   removes the dotfiles-managed GitHub and Gist helpers without changing any
+   credentials or helpers configured separately. Then run
+   `make -C ~/.dotfiles lane-worker` to refresh the worker's tool links.
 5. **first lane try (coordinator):** choose one approved low-risk `<PROJECT>` lane,
    as named in the private handoff, run `lane --host <VM_NAME> status <PROJECT>`
    before and after it, and read its report.
