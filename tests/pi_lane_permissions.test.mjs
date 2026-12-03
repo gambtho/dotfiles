@@ -2214,6 +2214,10 @@ test("lane authorizer permits safe parameter replacement before own-PR body edit
   const edit = `gh pr edit 42 --repo example/project --body-file -`;
   const full = `body=$(gh pr view 42 --json body --jq .body); printf '%s' "\${body/old/new}" | ${edit}`;
   assert.deepEqual(laneUnits([edit], worktree, { fullCommand: full }), { kind: "allow_units", units: [edit] });
+  mkdirSync(join(worktree, ".venv"));
+  assert.deepEqual(laneUnits(["rm -rf .venv"], worktree, {
+    fullCommand: `state=$(git merge origin/main); rm -rf .venv`,
+  }), { kind: "defer" });
 });
 
 test("lane authorizer restricts Copilot review requests to the own PR", (t) => {
@@ -2244,7 +2248,7 @@ test("lane authorizer permits reruns only for the lane branch in the bound repo"
   git(worktree, "remote", "set-url", "origin", githubOrigin);
   BOUND_ORIGINS.set(worktree, githubOrigin);
   const bin = join(root, "bin"); mkdirSync(bin);
-  writeFileSync(join(bin, "gh"), `#!/bin/sh\ncase \"$*\" in\n  *999*) printf '%s\\n' '{\"headBranch\":\"other\"}' ;;\n  *) printf '%s\\n' '{\"headBranch\":\"lane/test-42\"}' ;;\nesac\n`, { mode: 0o755 });
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\ncase \"$*\" in\n  *999*) printf '%s\\n' '{\"head_branch\":\"other\",\"head_repository\":{\"full_name\":\"example/project\"}}' ;;\n  *998*) printf '%s\\n' '{\"head_branch\":\"lane/test-42\",\"head_repository\":{\"full_name\":\"example/fork\"}}' ;;\n  *) printf '%s\\n' '{\"head_branch\":\"lane/test-42\",\"head_repository\":{\"full_name\":\"example/project\"}}' ;;\nesac\n`, { mode: 0o755 });
   const previousPath = process.env.PATH; process.env.PATH = `${bin}:${previousPath ?? ""}`;
   t.after(() => { if (previousPath === undefined) delete process.env.PATH; else process.env.PATH = previousPath; });
   for (const command of [
@@ -2253,6 +2257,7 @@ test("lane authorizer permits reruns only for the lane branch in the bound repo"
   ]) assert.deepEqual(laneCommand(command, worktree), { kind: "allow" }, command);
   for (const command of [
     `gh run rerun 999 --repo example/project`,
+    `gh run rerun 998 --repo example/project`,
     `gh run rerun 123 --repo other/project`,
     `gh run rerun 123 --repo example/project --debug`,
   ]) assert.deepEqual(laneCommand(command, worktree), { kind: "defer" }, command);
@@ -2275,6 +2280,7 @@ test("lane authorizer permits merging only the unshadowed default branch", (t) =
 
 test("lane authorizer exposes non-secret lane variables only", (t) => {
   const { worktree } = setupLinkedWorktree(t);
+  writeFileSync(join(worktree, "LANE_API_TOKEN"), "name only\n");
   for (const command of [
     `printenv LANE_PUSH_BRANCH`,
     `printenv 'LANE_*'`,
@@ -2285,7 +2291,12 @@ test("lane authorizer exposes non-secret lane variables only", (t) => {
     `printenv LANE_API_TOKEN`,
     `echo "$LANE_PRIVATE_KEY"`,
     `echo "$TOKEN"`,
+    `echo "$LANE_API_TOKEN x"`,
+    `echo "$TOKEN" "$LANE_PUSH_BRANCH"`,
+    `printenv LANE_*`,
   ]) assert.deepEqual(laneCommand(command, worktree), { kind: "defer" }, command);
+  const rgLoop = `for option in --pre; do rg $option pattern; done`;
+  assert.deepEqual(laneUnits(["rg $option pattern"], worktree, { fullCommand: rgLoop }), { kind: "defer" });
 });
 
 test("lane authorizer permits checksums of readable non-secret files", (t) => {
