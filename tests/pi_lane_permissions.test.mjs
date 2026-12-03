@@ -1925,10 +1925,17 @@ test("lane authorizer permits wrappers and own-PR operations without widening wr
   }), { kind: "defer" });
 
   mkdirSync(join(worktree, ".venv", "bin"), { recursive: true });
-  writeFileSync(join(worktree, ".venv", "bin", "pip"), "#!/bin/sh\n", { mode: 0o755 });
+  const worktreePip = join(worktree, ".venv", "bin", "pip");
+  writeFileSync(worktreePip, "#!/bin/sh\n", { mode: 0o755 });
   symlinkSync(process.execPath, join(worktree, ".venv", "bin", "python"));
   assert.deepEqual(laneCommand(`.venv/bin/pip install .`, worktree), { kind: "allow" });
   assert.deepEqual(laneCommand(`.venv/bin/python -m pip install .`, worktree), { kind: "allow" });
+  const foreignPip = join(root, "foreign", "pip"); mkdirSync(join(root, "foreign"), { recursive: true }); writeFileSync(foreignPip, "#!/bin/sh\n", { mode: 0o755 });
+  rmSync(worktreePip);
+  symlinkSync(foreignPip, worktreePip);
+  assert.deepEqual(laneCommand(`.venv/bin/pip install .`, worktree), { kind: "defer" });
+  rmSync(worktreePip);
+  writeFileSync(worktreePip, "#!/bin/sh\n", { mode: 0o755 });
   assert.deepEqual(laneCommand("pip install .", worktree, {
     env: { ...LANE_ENV, VIRTUAL_ENV: join(worktree, ".venv"), PATH: `${join(worktree, ".venv", "bin")}:${process.env.PATH ?? ""}` },
   }), { kind: "allow" });
@@ -1937,7 +1944,6 @@ test("lane authorizer permits wrappers and own-PR operations without widening wr
     env: { ...LANE_ENV, VIRTUAL_ENV: join(worktree, ".venv"), PATH: "../.venv/bin:/usr/bin:/bin" },
   }), { kind: "allow" });
   assert.deepEqual(laneCommand(`.venv/bin/pip install ${join(root, "foreign")}`, worktree), { kind: "defer" });
-  const foreignPip = join(root, "foreign", "pip"); mkdirSync(join(root, "foreign"), { recursive: true }); writeFileSync(foreignPip, "#!/bin/sh\n", { mode: 0o755 });
   const blockedPip = join(worktree, ".venv", "blocked", "pip"); mkdirSync(join(worktree, ".venv", "blocked")); writeFileSync(blockedPip, "#!/bin/sh\n", { mode: 0o644 });
   assert.deepEqual(laneCommand("pip install .", worktree, {
     env: { ...LANE_ENV, VIRTUAL_ENV: join(worktree, ".venv"), PATH: `${join(worktree, ".venv", "blocked")}:${join(root, "foreign")}` },

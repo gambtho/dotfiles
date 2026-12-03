@@ -686,8 +686,8 @@ function ownedVenvTarget(value, cwd, repo) {
   const target = value.startsWith("~/") ? join(homedir(), value.slice(2)) : resolve(cwd, value); return relative(repo.root, target) === ".venv";
 }
 function ownedVenvInterpreter(value, cwd, repo) {
-  if (!value || !["python", "python3", "pip", "pip3"].includes(value.split(/[\\/]/).at(-1))) return false;
-  const target = value.startsWith("~/") ? join(homedir(), value.slice(2)) : resolve(cwd, value); if (!ownedVenvPath(resolve(target, ".."), cwd, repo)) return false;
+  const basename = value?.split(/[\\/]/).at(-1); if (!value || !["python", "python3", "pip", "pip3"].includes(basename)) return false;
+  const target = value.startsWith("~/") ? join(homedir(), value.slice(2)) : resolve(cwd, value); if (!ownedVenvPath(resolve(target, ".."), cwd, repo) || ["pip", "pip3"].includes(basename) && !ownedVenvPath(target, cwd, repo)) return false;
   try { return statSync(target).isFile(); } catch { return false; }
 }
 function localInstallPathAllowed(value, cwd, repo, context) { const base = value.includes("@") && /^(?:git\+|https?:|ssh:)/.test(value) ? "" : value.replace(/\[.*$/, ""); if (!base.startsWith(".") && !base.startsWith("/") && !base.startsWith("~")) return !base.includes("/") || /^(?:git\+|https?:|ssh:)/.test(value); try { const target = resolve(cwd, base); const canonical = canonicalPath(target); return Boolean(canonical && insideOrEqual(repo.root, canonical)) || ownLaneTempPath(base, cwd, context); } catch { return false; } } function trustedRoutineProgram(token, base, cwd, context, allowOwned = false) { return token === base || token === `/usr/bin/${base}` || token === `/bin/${base}` || allowOwned && ownLaneTempPath(token, cwd, context); } function authorizeTempRoutine(command, cwd, repo, context, forms) {
