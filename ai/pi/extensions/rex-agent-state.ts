@@ -1,4 +1,3 @@
-import { execFile } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 type RexState = "idle" | "working" | "done" | "blocked";
@@ -14,34 +13,7 @@ type RexAgentStateOptions = {
   env?: NodeJS.ProcessEnv;
   isTTY?: () => boolean;
   write?: (text: string) => unknown;
-  inspectBlockLabel?: () => string | undefined | Promise<string | undefined>;
-  renameBlock?: (label: string) => unknown | Promise<unknown>;
 };
-
-function runRex(server: string | undefined, args: string[]): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const commandArgs = server ? ["-S", server, ...args] : args;
-    execFile("rex", commandArgs, { encoding: "utf8", timeout: 5000 }, (error, stdout) => {
-      if (error) reject(error);
-      else resolve(stdout);
-    });
-  });
-}
-
-function compactLabel(value: string, limit = 48): string {
-  const oneLine = value.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim();
-  if (oneLine.length <= limit) return oneLine;
-  return `${oneLine.slice(0, Math.max(0, limit - 3)).trimEnd()}...`;
-}
-
-function blockedBlockLabel(event: RexStateEvent): string {
-  if (event.kind === "permission") {
-    const tool = event.message?.match(/^Permission:\s+([^\s]+)/)?.[1] ?? "permission";
-    return compactLabel(`? permission · ${tool}`);
-  }
-  const question = typeof event.message === "string" ? event.message : "question";
-  return compactLabel(`? question · ${question}`);
-}
 
 function oneLine(value: string): string {
   const encoder = new TextEncoder();
@@ -86,38 +58,6 @@ export default function installRexAgentState(
     isTTY();
   if (!enabled) return;
 
-  const server = env.REX_SERVER;
-  const block = env.REX_BLOCK!;
-  const inspectBlockLabel = options.inspectBlockLabel ?? (async () => {
-    const output = await runRex(server, ["block", "inspect", block, "--json"]);
-    const label = JSON.parse(output)?.block?.label;
-    return typeof label === "string" && label.length > 0 ? label : undefined;
-  });
-  const renameBlock = options.renameBlock ?? (
-    (label: string) => runRex(server, ["block", "rename", block, label])
-  );
-  let normalLabel: Promise<string | undefined> | undefined;
-  let blockedLabelActive = false;
-  let labelQueue = Promise.resolve();
-
-  function updateBlockLabel(event: RexStateEvent): void {
-    labelQueue = labelQueue.then(async () => {
-      if (event.state === "blocked") {
-        normalLabel ??= Promise.resolve().then(inspectBlockLabel).catch(() => undefined);
-        if (await normalLabel === undefined) return;
-        await renameBlock(blockedBlockLabel(event));
-        blockedLabelActive = true;
-        return;
-      }
-      if (!blockedLabelActive) return;
-      const restored = await normalLabel;
-      if (restored !== undefined) await renameBlock(restored);
-      blockedLabelActive = false;
-    }).catch(() => {
-      // Labels are best-effort; OSC status remains the source of truth.
-    });
-  }
-
   pi.events.on("dotfiles:pi-agent-state", (raw) => {
     const event = raw as RexStateEvent | undefined;
     if (!event || !["idle", "working", "done", "blocked"].includes(event.state)) {
@@ -128,6 +68,5 @@ export default function installRexAgentState(
     } catch {
       // Status is best-effort and must not interrupt Pi or Herdr reporting.
     }
-    updateBlockLabel(event);
   });
 }
