@@ -666,21 +666,32 @@ function activeVenvPip(token, cwd, repo, context) {
   }
   return undefined;
 }
-function ownedVenvRoot(value, cwd, repo) {
+function ownedVenvPath(value, cwd, repo, allowMissing = false) {
   if (!value || /[\0\r\n*?\[\]{}$`!]/.test(value) || value.split(/[\\/]/).includes("..")) return false;
   const target = value.startsWith("~/") ? join(homedir(), value.slice(2)) : resolve(cwd, value); const relativeTarget = relative(repo.root, target);
-  if (relativeTarget !== ".venv") return false;
-  try { const canonical = realpathSync(target); return statSync(canonical).isDirectory() && inside(repo.root, canonical); } catch { return false; }
+  if (!relativeTarget || isAbsolute(relativeTarget) || relativeTarget.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) || relativeTarget.split(/[\\/]/, 2)[0] !== ".venv") return false;
+  let cursor = repo.root;
+  for (const component of relativeTarget.split(/[\\/]/)) {
+    cursor = resolve(cursor, component); let stat; try { stat = lstatSync(cursor); } catch (error) { return allowMissing && error?.code === "ENOENT"; }
+    if (stat.isSymbolicLink()) return false;
+  }
+  return true;
+}
+function ownedVenvRoot(value, cwd, repo) {
+  if (!ownedVenvPath(value, cwd, repo)) return false;
+  const target = value.startsWith("~/") ? join(homedir(), value.slice(2)) : resolve(cwd, value); return relative(repo.root, target) === ".venv" && statSync(target).isDirectory();
+}
+function ownedVenvTarget(value, cwd, repo) {
+  if (!ownedVenvPath(value, cwd, repo, true)) return false;
+  const target = value.startsWith("~/") ? join(homedir(), value.slice(2)) : resolve(cwd, value); return relative(repo.root, target) === ".venv";
 }
 function ownedVenvInterpreter(value, cwd, repo) {
-  if (!value || /[\0\r\n*?\[\]{}$`!]/.test(value) || value.split(/[\\/]/).includes("..")) return false;
-  const target = value.startsWith("~/") ? join(homedir(), value.slice(2)) : resolve(cwd, value);
-  const relativeTarget = relative(repo.root, target);
-  if (!relativeTarget || isAbsolute(relativeTarget) || relativeTarget.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) || relativeTarget.split(/[\\/]/, 2)[0] !== ".venv") return false;
-  try { const canonical = realpathSync(target); const canonicalRelative = relative(repo.root, canonical); return inside(repo.root, canonical) && !canonicalRelative.split(/[\\/]/).some((part) => part.toLowerCase() === ".git") && ["python", "python3", "pip", "pip3"].includes(canonical.split(/[\\/]/).at(-1)); } catch { return false; }
+  if (!value || !["python", "python3", "pip", "pip3"].includes(value.split(/[\\/]/).at(-1))) return false;
+  const target = value.startsWith("~/") ? join(homedir(), value.slice(2)) : resolve(cwd, value); if (!ownedVenvPath(resolve(target, ".."), cwd, repo)) return false;
+  try { return statSync(target).isFile(); } catch { return false; }
 }
 function localInstallPathAllowed(value, cwd, repo, context) { const base = value.includes("@") && /^(?:git\+|https?:|ssh:)/.test(value) ? "" : value.replace(/\[.*$/, ""); if (!base.startsWith(".") && !base.startsWith("/") && !base.startsWith("~")) return !base.includes("/") || /^(?:git\+|https?:|ssh:)/.test(value); try { const target = resolve(cwd, base); const canonical = canonicalPath(target); return Boolean(canonical && insideOrEqual(repo.root, canonical)) || ownLaneTempPath(base, cwd, context); } catch { return false; } } function trustedRoutineProgram(token, base, cwd, context, allowOwned = false) { return token === base || token === `/usr/bin/${base}` || token === `/bin/${base}` || allowOwned && ownLaneTempPath(token, cwd, context); } function authorizeTempRoutine(command, cwd, repo, context, forms) {
-  const words = forms.strictShell ? stripLiteralEnvironment(forms.strictShell) : undefined; if (!words || words.includes(OUTPUT_REDIRECT_TOKEN)) return undefined; const base = words[0]?.replace(/\\/g, "/").split("/").at(-1); const target = venvCommandTarget(words); if (target !== undefined) return target && ownLaneTempPath(target, cwd, context) ? { kind: "allow" } : { kind: "defer" }; if (base === "mkdir") { if (!trustedRoutineProgram(words[0], "mkdir", cwd, context)) return { kind: "defer" }; let operands = words.slice(1); while (["-p", "--parents"].includes(operands[0])) operands.shift(); if (operands[0] === "--") operands.shift(); return operands.length > 0 && operands.every((word) => !word.startsWith("-") && ownLaneTempPath(word, cwd, context)) ? { kind: "allow" } : { kind: "defer" }; }
+  const words = forms.strictShell ? stripLiteralEnvironment(forms.strictShell) : undefined; if (!words || words.includes(OUTPUT_REDIRECT_TOKEN)) return undefined; const base = words[0]?.replace(/\\/g, "/").split("/").at(-1); const target = venvCommandTarget(words); if (target !== undefined) return target && (ownLaneTempPath(target, cwd, context) || ownedVenvTarget(target, cwd, repo)) ? { kind: "allow" } : { kind: "defer" }; if (base === "mkdir") { if (!trustedRoutineProgram(words[0], "mkdir", cwd, context)) return { kind: "defer" }; let operands = words.slice(1); while (["-p", "--parents"].includes(operands[0])) operands.shift(); if (operands[0] === "--") operands.shift(); return operands.length > 0 && operands.every((word) => !word.startsWith("-") && ownLaneTempPath(word, cwd, context)) ? { kind: "allow" } : { kind: "defer" }; }
   let install = -1; let interpreter; if ((base === "python" || base === "python3") && words[1] === "-m" && words[2] === "pip" && words[3] === "install") { install = 4; interpreter = trustedRoutineProgram(words[0], base, cwd, context, true) ? words[0] : ownedVenvInterpreter(words[0], cwd, repo) ? words[0] : undefined; } else if (["pip", "pip3"].includes(base) && words[1] === "install") { install = 2; interpreter = ownLaneTempPath(words[0], cwd, context) || ownedVenvInterpreter(words[0], cwd, repo) ? words[0] : activeVenvPip(words[0], cwd, repo, context); } else if (base === "uv" && words[1] === "pip" && words[2] === "install" && trustedRoutineProgram(words[0], "uv", cwd, context)) { install = 3; for (let i = install; i < words.length; i += 1) { if (words[i] === "--python" && words[i + 1]) interpreter = words[++i]; else if (words[i].startsWith("--python=")) interpreter = words[i].slice(9); } interpreter ||= context.env?.VIRTUAL_ENV || context.env?.UV_PROJECT_ENVIRONMENT; } else return undefined;
   const interpreterPath = base === "uv" && interpreter && !interpreter.includes("bin/") ? `${interpreter.replace(/\/$/, "")}/bin/python` : interpreter; if (!interpreterPath || !(ownLaneTempPath(interpreterPath, cwd, context) || ownedVenvInterpreter(interpreterPath, cwd, repo))) return { kind: "defer" }; const writeOptions = new Set(["--target", "-t", "--prefix", "--root", "--cache-dir", "--log", "--report", "--log-file"]); const readOptions = new Set(["-e", "--editable", "-r", "--requirement", "-c", "--constraint"]); const flags = new Set(["-q", "-qq", "-v", "-vv", "-U", "--upgrade", "--pre", "--no-deps", "--no-cache", "--no-build-isolation", "--no-compile", "--compile", "--prefer-binary", "--refresh", "--strict"]);
   for (let i = install; i < words.length; i += 1) { const word = words[i]; if (word === "--python" || word.startsWith("--python=")) { if (word === "--python") i += 1; continue; } const attachedWrite = [...writeOptions].find((option) => option.startsWith("--") ? word.startsWith(`${option}=`) : word.length > option.length && word.startsWith(option)); const attachedRead = [...readOptions].find((option) => option.startsWith("--") ? word.startsWith(`${option}=`) : word.length > option.length && word.startsWith(option)); if (writeOptions.has(word) || attachedWrite) { const value = writeOptions.has(word) ? words[++i] : word.slice(attachedWrite.length + (word[attachedWrite.length] === "=" ? 1 : 0)); if (!value || !ownLaneTempPath(value, cwd, context)) return { kind: "defer" }; continue; } if (readOptions.has(word) || attachedRead) { const value = readOptions.has(word) ? words[++i] : word.slice(attachedRead.length + (word[attachedRead.length] === "=" ? 1 : 0)); if (!value || !localInstallPathAllowed(value, cwd, repo, context)) return { kind: "defer" }; continue; } if (flags.has(word) || /^-(?:q+|v+)$/.test(word)) continue; if (word.startsWith("-")) return { kind: "defer" }; if (!localInstallPathAllowed(word, cwd, repo, context)) return { kind: "defer" }; } return { kind: "allow" }; }
@@ -742,7 +753,7 @@ function authorizeOwnedTransfer(words, cwd, repo, context) {
 function authorizeUnpushedAmend(words, cwd, repo, context) {
   if (!gitSubcommandIs(words, "commit")) return undefined;
   const invocation = parseGitC(words, cwd, repo); if (!invocation) return { kind: "defer" };
-  const args = invocation.words.slice(2); if (!args.includes("--amend")) return { kind: "defer" };
+  const args = invocation.words.slice(2); if (args.length !== 2 || !args.includes("--amend") || !args.includes("--no-edit")) return { kind: "defer" };
   if (!originIsBound(repo, context.boundOriginUrl)) return { kind: "defer" };
   const configuredRemote = configRead(repo.root, `branch.${repo.branch}.remote`); const configuredMerge = configRead(repo.root, `branch.${repo.branch}.merge`);
   if ([configuredRemote, configuredMerge].some((read) => read.state === "failed")) return { kind: "defer" };
@@ -751,19 +762,14 @@ function authorizeUnpushedAmend(words, cwd, repo, context) {
   const ref = configuredMerge.state === "value" ? configuredMerge.lines[0] : `refs/heads/${repo.branch}`;
   if (remote !== "origin" || !ref?.startsWith("refs/heads/") || ref.includes("..")) return { kind: "defer" };
   const refs = new Set([ref]); if (context.pushBranch) refs.add(`refs/heads/${context.pushBranch}`);
-  const head = git(repo.root, "rev-parse", "--verify", "HEAD^{commit}"); if (!head) return { kind: "defer" };
+  if (!git(repo.root, "rev-parse", "--verify", "HEAD^{commit}")) return { kind: "defer" };
   for (const destination of refs) {
     const lookup = gitProcess(repo.root, "ls-remote", "--exit-code", "--refs", "origin", destination);
-    if (lookup.error || lookup.status === null || (lookup.status !== 0 && lookup.status !== 2)) return { kind: "defer" };
-    if (lookup.status === 2) continue;
-    const published = lookup.stdout.trim().match(/^([0-9a-f]{40,64})\s+\S+$/)?.[1];
-    if (!published || gitProcess(repo.root, "cat-file", "-e", `${published}^{commit}`).status !== 0) return { kind: "defer" };
-    const ahead = gitProcess(repo.root, "merge-base", "--is-ancestor", published, head);
-    if (ahead.status !== 0 || published === head) return { kind: "defer" };
+    if (lookup.error || lookup.status !== 2) return { kind: "defer" };
   }
   return { kind: "allow" };
 }
-function authorizeRemove(words, cwd, repo, context) {
+function authorizeRemove(words, cwd, repo, context, restrictRecursiveToOwnedRoots = false) {
   const operands = words.slice(1); let recursive = false; let force = false; while (operands[0]?.startsWith("-")) {
     const options = operands.shift(); if (options === "--") break; if (!options || !/^-(r|R|f|rf|fr|rR|Rf|fR|Rr|rRf|rfR|Rrf|Rfr|frR|fRr)$/.test(options)) return { kind: "defer" }; recursive ||= /[rR]/.test(options); force ||= /f/.test(options); }
   if (operands.length === 0) return { kind: "defer" }; const identityKey = scratchIdentityKey(context, repo); const registered = identityKey ? scratchRoots().get(identityKey) : undefined;
@@ -793,7 +799,10 @@ function authorizeRemove(words, cwd, repo, context) {
           } catch {
             return false; }
         });
-      if (!inWorktree && !inScratch && !ownLaneTempPath(operand, cwd, context)) return { kind: "defer" };
+      const inOwnedVenv = ownedVenvPath(operand, cwd, repo, true);
+      if (restrictRecursiveToOwnedRoots && recursive && force) {
+        if (!inScratch && !inOwnedVenv && !ownLaneTempPath(operand, cwd, context)) return { kind: "defer" };
+      } else if (!inWorktree && !inScratch && !ownLaneTempPath(operand, cwd, context)) return { kind: "defer" };
     } catch {
       return { kind: "defer" }; }
   }
@@ -888,11 +897,11 @@ function reviewThreadMutationVariable(source) {
   const tokens = graphqlTokens(source); if (!tokens || tokens[0]?.text !== "mutation" || tokens[0]?.kind !== "name") return undefined; const variableStart = tokens[1]?.kind === "name" ? 2 : 1;
   const variableTokens = tokens.slice(variableStart); if (variableTokens[0]?.text !== "(" || variableTokens[1]?.text !== "$" || variableTokens[2]?.kind !== "name" || variableTokens[3]?.text !== ":" || variableTokens[4]?.text !== "ID" || variableTokens[5]?.text !== "!" || variableTokens[6]?.text !== ")") return undefined;
   const rootOpen = variableStart + 7; if (tokens[rootOpen]?.text !== "{" ) return undefined; const variable = variableTokens[2].text; const rootNames = []; let depth = 1; let parentheses = 0; let close; for (let i = rootOpen + 1; i < tokens.length; i += 1) { const token = tokens[i]; if (token.kind === "punct" && token.text === "{") depth += 1; else if (token.kind === "punct" && token.text === "}") { depth -= 1; if (depth === 0) { close = i; break; } } else if (token.kind === "punct" && token.text === "(") parentheses += 1; else if (token.kind === "punct" && token.text === ")") parentheses -= 1; else if (depth === 1 && parentheses === 0 && token.kind === "name") rootNames.push(token.text); }
-  if (close !== tokens.length - 1 || rootNames.length !== 1 || rootNames[0] !== "resolveReviewThread") return undefined; const call = ["name:resolveReviewThread", "punct:(", "name:input", "punct::", "punct:{", "name:threadId", "punct::", "punct:$", `name:${variable}`, "punct:}", "punct:)"];
+  if (close !== tokens.length - 1 || rootNames.length !== 1 || !["resolveReviewThread", "unresolveReviewThread"].includes(rootNames[0])) return undefined; const call = [`name:${rootNames[0]}`, "punct:(", "name:input", "punct::", "punct:{", "name:threadId", "punct::", "punct:$", `name:${variable}`, "punct:}", "punct:)"];
   for (let i = rootOpen + 1; i <= close - call.length; i += 1) if (call.every((part, offset) => `${tokens[i + offset]?.kind}:${tokens[i + offset]?.text}` === part)) return variable;
   return undefined; }
-function reviewThreadBelongsToLane(words, cwd, repo, boundOriginUrl) {
-  if (!GH_PROGRAMS.has(words[0]) || words[1] !== "api" || words[2] !== "graphql" || !originIsBound(repo, boundOriginUrl) || (process.env.GH_HOST && process.env.GH_HOST.toLowerCase() !== "github.com")) return false; let query; const variables = new Map(); for (let i = 3; i < words.length; i += 1) { const option = words[i]; let field; let typed = false; if (["-f", "--raw-field", "-F", "--field"].includes(option)) { typed = option === "-F" || option === "--field"; field = words[++i]; } else if (option.startsWith("--raw-field=") || option.startsWith("--field=")) { typed = option.startsWith("--field="); field = option.slice(option.indexOf("=") + 1); } else if (option.startsWith("-f") && option.length > 2) field = option.slice(2); else if (option.startsWith("-F") && option.length > 2) { typed = true; field = option.slice(2); } else return false; if (!field?.includes("=")) return false; const separator = field.indexOf("="); const key = field.slice(0, separator); const value = field.slice(separator + 1); if (key === "query") { if (typed || query !== undefined) return false; query = value; } else { if (!typed || variables.has(key) || !value || value.startsWith("@") || !/^[A-Za-z0-9_.:+/=-]+$/.test(value)) return false; variables.set(key, value); } }
+function reviewThreadBelongsToLane(words, cwd, repo, boundOriginUrl, contextEnv = process.env) {
+  if (!GH_PROGRAMS.has(words[0]) || words[1] !== "api" || words[2] !== "graphql" || !originIsBound(repo, boundOriginUrl) || (contextEnv.GH_HOST && contextEnv.GH_HOST.toLowerCase() !== "github.com")) return false; let query; let jq; const variables = new Map(); for (let i = 3; i < words.length; i += 1) { const option = words[i]; let field; let typed = false; if (["-f", "--raw-field", "-F", "--field"].includes(option)) { typed = option === "-F" || option === "--field"; field = words[++i]; } else if (option.startsWith("--raw-field=") || option.startsWith("--field=")) { typed = option.startsWith("--field="); field = option.slice(option.indexOf("=") + 1); } else if (option.startsWith("-f") && option.length > 2) field = option.slice(2); else if (option.startsWith("-F") && option.length > 2) { typed = true; field = option.slice(2); } else if (option === "-q" || option === "--jq") { if (jq !== undefined || !words[i + 1] || words[i + 1].startsWith("@")) return false; jq = words[++i]; continue; } else if (option.startsWith("--jq=")) { if (jq !== undefined || option.length === "--jq=".length || option.slice(5).startsWith("@")) return false; jq = option.slice(5); continue; } else return false; if (!field?.includes("=")) return false; const separator = field.indexOf("="); const key = field.slice(0, separator); const value = field.slice(separator + 1); if (key === "query") { if (typed || query !== undefined) return false; query = value; } else { if (variables.has(key) || !value || value.startsWith("@") || !/^[A-Za-z0-9_.:+/=-]+$/.test(value)) return false; variables.set(key, value); } }
   const variable = query ? reviewThreadMutationVariable(query) : undefined; if (!variable || variables.size !== 1 || !variables.has(variable)) return false; const origin = githubRepository(boundOriginUrl); if (!origin) return false; const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))); const lookup = "query ThreadOwner($threadId: ID!) { node(id: $threadId) { ... on PullRequestReviewThread { pullRequest { number headRefName repository { nameWithOwner } headRepository { nameWithOwner } } } } }"; const result = spawnSync("gh", ["api", "graphql", "-f", `query=${lookup}`, "-F", `threadId=${variables.get(variable)}`], { cwd: cwd, encoding: "utf8", env: env, timeout: 5e3 }); if (result.error || result.status !== 0) return false; try { const pullRequest = JSON.parse(result.stdout)?.data?.node?.pullRequest; return Number.isSafeInteger(pullRequest?.number) && pullRequest.number === ownPullRequestNumber(cwd, repo, boundOriginUrl) && pullRequest?.repository?.nameWithOwner?.toLowerCase() === origin && pullRequest?.headRepository?.nameWithOwner?.toLowerCase() === origin && pullRequest?.headRefName === repo.branch; } catch { return false; } }
 function authorizeGraphql(words) {
   if (!GH_PROGRAMS.has(words[0]) || words[1] !== "api" || words[2] !== "graphql") return { kind: "defer" }; let query; for (let i = 3; i < words.length; i += 1) {
@@ -999,7 +1008,7 @@ function authorizeObservedRoutine(command, forms, cwd, repo, context) { const fi
     const loose = forms.allowWords; const isLooseGraphql = loose && GH_PROGRAMS.has(loose[0]) && loose[1] === "api" && loose[2] === "graphql";
     const words = forms.strictShell ? stripLiteralEnvironment(forms.strictShell) : undefined;
     if (!words || !GH_PROGRAMS.has(words[0]) || words[1] !== "api" || words[2] !== "graphql") return isLooseGraphql ? { kind: "defer" } : undefined;
-    return reviewThreadBelongsToLane(words, cwd, repo, context.boundOriginUrl) ? { kind: "allow" } : authorizeGraphql(words);
+    return reviewThreadBelongsToLane(words, cwd, repo, context.boundOriginUrl, context.env ?? process.env) ? { kind: "allow" } : authorizeGraphql(words);
   }, (_command, cwd, repo, context, forms) => {
     const words = forms.allowWords; if (!words || !GH_PROGRAMS.has(words[0]) || words[1] !== "api") return undefined; return authorizeOwnPrApi(words, cwd, repo, context.boundOriginUrl);
   }, (_command, cwd, repo, context, forms) => {
@@ -1026,7 +1035,7 @@ function authorizeObservedRoutine(command, forms, cwd, repo, context) { const fi
     if (!invocation) return { kind: "defer" }; const args = invocation.words.slice(2); if (args.some((arg) => arg.startsWith(":"))) return { kind: "defer" };
     return authorizeRemove(["rm", ...args], invocation.cwd, repo, context);
   }, (_command, cwd, repo, context, forms) => {
-    const words = forms.simpleWithHome ? stripLiteralEnvironment(forms.simpleWithHome) : undefined; if (!words || !RM_PROGRAMS.has(words[0])) return undefined; return authorizeRemove(words, cwd, repo, context);
+    const words = forms.simpleWithHome ? stripLiteralEnvironment(forms.simpleWithHome) : undefined; if (!words || !RM_PROGRAMS.has(words[0])) return undefined; return authorizeRemove(words, cwd, repo, context, true);
   }, (_command, cwd, repo, context, forms) => {
     const words = forms.simpleWithHome ? stripLiteralEnvironment(forms.simpleWithHome) : undefined; if (!words) return undefined; const transfer = authorizeOwnedTransfer(words, cwd, repo, context); if (transfer) return transfer;
     const amend = authorizeUnpushedAmend(words, cwd, repo, context); return amend;

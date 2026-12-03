@@ -1136,6 +1136,7 @@ test("lane authorizer allows routine lane workflows without widening mutation sc
     "git merge --ff-only origin/other",
     "git rebase origin/other",
     "git rebase other",
+    "git rebase --onto origin/main main",
     "git rebase --force-rebase origin/main",
     "git switch -C main origin/main",
     "git switch -C feature/example other",
@@ -1357,6 +1358,7 @@ test("lane authorizer allows canonical existing deletion only in registered root
   mkdirSync(scratch);
   mkdirSync(other);
   mkdirSync(join(worktree, "directory"));
+  mkdirSync(join(worktree, ".venv"));
   writeFileSync(join(scratch, "artifact.txt"), "artifact\n");
   mkdirSync(join(scratch, ".git"));
   writeFileSync(join(scratch, ".git", "config"), "[core]\n");
@@ -1515,8 +1517,13 @@ test("lane authorizer allows canonical existing deletion only in registered root
   assert.deepEqual(laneCommand("rm outside-link", worktree), { kind: "defer" });
   assert.deepEqual(laneCommand("rm outside-dir/outside.txt", worktree), { kind: "defer" });
   assert.deepEqual(laneCommand("rm directory", worktree), { kind: "defer" });
-  assert.deepEqual(laneCommand("rm -rf directory", worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand("rm -rf directory", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("rm -rf .venv", worktree), { kind: "allow" });
   assert.deepEqual(laneCommand("rm -rf outside-dir", worktree), { kind: "defer" });
+  const venvAlias = join(root, "venv-alias");
+  mkdirSync(venvAlias);
+  symlinkSync(venvAlias, join(worktree, ".venv-link"));
+  assert.deepEqual(laneCommand("rm -rf .venv-link", worktree), { kind: "defer" });
   assert.deepEqual(laneCommand("rm missing", worktree), { kind: "defer" });
 });
 
@@ -1557,6 +1564,8 @@ test("lane authorizer allows routine operations in its three owned temp roots", 
     `uv venv ${describedNumberedRoot}`,
     `python -m venv ${homeRoot}`,
     `python -m venv ${numberedHomeRoot}`,
+    "uv venv .venv",
+    "python -m venv .venv",
     `${sessionRoot}/bin/python -m pip install .`,
     `${describedNumberedRoot}/bin/python -m pip install -e '.[relay,teams]'`,
     `${numberedHomeRoot}/bin/python -m pip install '.[relay,teams]'`,
@@ -1576,6 +1585,7 @@ test("lane authorizer allows routine operations in its three owned temp roots", 
     `python -m venv ${join(tmpdir(), `lanes-review-${Number(laneNumber) + 1}-venv`)}`,
     `python -m venv ${join(tmpdir(), `lanes-review-${Number(laneNumber) + 1}-${laneNumber}-venv`)}`,
     `python -m venv ${join(testHome, "lanes-test", `${laneNumber}0-venv`)}`,
+    "python -m venv .venv/child",
     `./uv venv ${sessionRoot}`,
     `./python -m venv ${sessionRoot}`,
     `${sessionRoot}/bin/python -m pip install ./linked-package`,
@@ -1617,6 +1627,11 @@ test("lane authorizer allows routine operations in its three owned temp roots", 
   mkdirSync(outside);
   symlinkSync(outside, join(sessionRoot, "escape"));
   assert.deepEqual(laneCommand(`rm -rf ${sessionRoot}/escape`, worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand(`rm -rf ${sessionRoot} /tmp/outside-${process.pid}`, worktree), { kind: "defer" });
+  rmSync(join(worktree, ".venv"), { recursive: true, force: true });
+  symlinkSync(outside, join(worktree, ".venv"));
+  assert.deepEqual(laneCommand("python -m venv .venv", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("rm -rf .venv", worktree), { kind: "defer" });
   for (const separator of ["&&", ";"]) assert.deepEqual(laneUnits([
     `rm -rf ${sessionRoot}`,
     `uv venv ${sessionRoot}`,
@@ -1727,8 +1742,11 @@ test("lane authorizer permits fully owned command chains and rejects risky segme
   git(worktree, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "unpushed");
   git(worktree, "remote", "set-url", "origin", bare);
   BOUND_ORIGINS.set(worktree, bare);
+  git(worktree, "push", "origin", `--delete`, `lane/${SESSION_NAME}`);
   assert.deepEqual(laneCommand(`git -C ${primary} commit --amend --no-edit`, worktree), { kind: "defer" });
-  assert.deepEqual(laneCommand("git commit --amend -m amended", worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand("git commit --amend --no-edit", worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand("git commit --amend -m amended", worktree), { kind: "defer" });
+  assert.deepEqual(laneCommand("git commit --amend --no-edit --no-verify", worktree), { kind: "defer" });
   git(worktree, "push", "origin", "HEAD:refs/heads/published");
   git(worktree, "fetch", "origin", "published:refs/remotes/origin/published");
   git(worktree, "config", `branch.lane/${SESSION_NAME}.merge`, "refs/heads/published");
@@ -1787,6 +1805,10 @@ test("lane authorizer permits fully owned command chains and rejects risky segme
   git(worktree, "push", "origin", "HEAD:refs/heads/lane/test-42");
   git(worktree, "fetch", "origin", "lane/test-42:refs/remotes/origin/lane/test-42");
   assert.equal(git(worktree, "rev-parse", "HEAD"), pushed);
+  assert.deepEqual(laneCommand("git commit --amend --no-edit", worktree), { kind: "defer" });
+  writeFileSync(join(worktree, "ahead.txt"), "ahead\n");
+  git(worktree, "add", "ahead.txt");
+  git(worktree, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "ahead");
   assert.deepEqual(laneCommand("git commit --amend --no-edit", worktree), { kind: "defer" });
   assert.deepEqual(laneUnits(["git commit --amend --no-edit", "git merge --ff-only origin/main"], worktree, {
     fullCommand: "git commit --amend --no-edit && git merge --ff-only origin/main",
@@ -1859,7 +1881,9 @@ test("lane authorizer permits wrappers and own-PR operations without widening wr
 
   mkdirSync(join(worktree, ".venv", "bin"), { recursive: true });
   writeFileSync(join(worktree, ".venv", "bin", "pip"), "#!/bin/sh\n", { mode: 0o755 });
+  symlinkSync(process.execPath, join(worktree, ".venv", "bin", "python"));
   assert.deepEqual(laneCommand(`.venv/bin/pip install .`, worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand(`.venv/bin/python -m pip install .`, worktree), { kind: "allow" });
   assert.deepEqual(laneCommand("pip install .", worktree, {
     env: { ...LANE_ENV, VIRTUAL_ENV: join(worktree, ".venv"), PATH: `${join(worktree, ".venv", "bin")}:${process.env.PATH ?? ""}` },
   }), { kind: "allow" });
@@ -1943,15 +1967,25 @@ esac
     else process.env.PATH = previousPath;
   });
   const mutation = "mutation Resolve($threadId: ID!) { resolveReviewThread(input: {threadId: $threadId}) { thread { id isResolved } } }";
-  assert.deepEqual(laneCommand(
-    `gh api graphql -F threadId=PRRT_own -f query='${mutation}'`, worktree,
-  ), { kind: "allow" });
-  for (const threadId of ["PRRT_foreign", "PRRT_otherrepo", "PRRT_wrongpr", "PRRT_fork", "PRRT_missing"]) assert.deepEqual(laneCommand(
-    `gh api graphql -F threadId=${threadId} -f query='${mutation}'`, worktree,
+  const unresolveMutation = "mutation Unresolve($threadId: ID!) { unresolveReviewThread(input: {threadId: $threadId}) { thread { id isResolved } } }";
+  for (const reviewMutation of [mutation, unresolveMutation]) {
+    assert.deepEqual(laneCommand(
+      `gh api graphql -F threadId=PRRT_own -f query='${reviewMutation}'`, worktree,
+    ), { kind: "allow" });
+    assert.deepEqual(laneCommand(
+      `gh api graphql -f threadId=PRRT_own -f query='${reviewMutation}' --jq '.data'`, worktree,
+    ), { kind: "allow" });
+    const command = `gh api graphql -F threadId=PRRT_own -f query='${reviewMutation}'`;
+    assert.deepEqual(laneUnits([command], worktree, {
+      fullCommand: `git status --short && ${command}`,
+    }), { kind: "allow_units", units: [command] });
+  }
+  for (const threadId of ["PRRT_foreign", "PRRT_otherrepo", "PRRT_wrongpr", "PRRT_fork", "PRRT_missing"]) for (const reviewMutation of [mutation, unresolveMutation]) assert.deepEqual(laneCommand(
+    `gh api graphql -F threadId=${threadId} -f query='${reviewMutation}'`, worktree,
   ), { kind: "defer" }, threadId);
   for (const command of [
     `gh api graphql -F threadId=@thread.txt -f query='${mutation}'`,
-    `gh api graphql -f threadId=PRRT_own -f query='${mutation}'`,
+    `gh api graphql --method POST -F threadId=PRRT_own -f query='${mutation}'`,
     `gh api graphql -F threadId=PRRT_own -f query='mutation Resolve($threadId: ID!) { resolveReviewThread(input: {threadId: $threadId}) { thread { id } } updateIssue(input: {}) { issue { id } } }'`,
     `gh api graphql -F threadId=PRRT_own -f query='mutation Resolve($threadId: ID!) { resolveReviewThread(input: {threadId: $threadId}) { thread { comments(first: 1, after: "{") @skip(if: true) { totalCount } } } } updateIssue(input: {id: "I_target", body: "}"}) { issue { id } } }'`,
   ]) assert.deepEqual(laneCommand(command, worktree), { kind: "defer" }, command);
