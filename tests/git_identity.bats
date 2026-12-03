@@ -213,6 +213,38 @@ EOF
   [[ "$output" == *"GH_CONFIG_DIR=[unset]"* ]]
 }
 
+@test "shim routes explicit repositories before the current folder" {
+  setup_shim_repo "$TEST_ROOT/r" https://github.com/gambtho/repo.git
+  provision_guarzo_files
+  cd "$TEST_ROOT"
+
+  run "$REPO_ROOT/bin/gh" issue list -R guarzo/repo
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"GH_CONFIG_DIR=[$HOME/.gh-guarzo] args=issue list -R guarzo/repo"* ]]
+
+  git -C "$TEST_ROOT/r" remote add upstream https://github.com/guarzo/repo.git
+  cd "$TEST_ROOT/r"
+  run "$REPO_ROOT/bin/gh" issue list --repo=guarzo/repo
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"GH_CONFIG_DIR=[$HOME/.gh-guarzo] args=issue list --repo=guarzo/repo"* ]]
+
+  GH_REPO=gambtho/repo run "$REPO_ROOT/bin/gh" issue list -R guarzo/repo
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"GH_CONFIG_DIR=[$HOME/.gh-guarzo] args=issue list -R guarzo/repo"* ]]
+}
+
+@test "shim routes GH_REPO outside a repository" {
+  setup_shim_repo "$TEST_ROOT/r" https://github.com/gambtho/repo.git
+  provision_guarzo_files
+  cd "$TEST_ROOT"
+
+  export GH_REPO=guarzo/repo
+  run "$REPO_ROOT/bin/gh" issue list
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"GH_CONFIG_DIR=[$HOME/.gh-guarzo] args=issue list"* ]]
+}
+
 @test "shim refuses a mixed-owner repo even when the secondary is unprovisioned" {
   setup_shim_repo "$TEST_ROOT/r" https://github.com/gambtho/repo.git
   git -C "$TEST_ROOT/r" remote add upstream https://github.com/guarzo/repo.git

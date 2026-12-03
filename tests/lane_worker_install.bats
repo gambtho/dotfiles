@@ -558,6 +558,27 @@ mise_node_version() {
   [ "$("$HOME/.local/bin/node")" = "node 24.11.2" ]
 }
 
+@test "node adopts a relative link into another mise Node version" {
+  system_jq
+  stub_mise_node
+  mise_node_version 24.11.2
+  export MISE_NODE="$MISE_INSTALLS/node/24.11.2"
+  OLD_NODE="$MISE_INSTALLS/node/24.11.1/bin/node"
+  mkdir -p "$(dirname "$OLD_NODE")" "$HOME/.local/bin"
+  printf '#!/bin/sh\necho old node\n' >"$OLD_NODE"
+  chmod +x "$OLD_NODE"
+  RELATIVE_NODE=$(python3 -I -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' \
+    "$OLD_NODE" "$HOME/.local/bin")
+  ln -s "$RELATIVE_NODE" "$HOME/.local/bin/node"
+
+  run bash "$INSTALLER" --apply
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Moved $HOME/.local/bin/node from $RELATIVE_NODE to $MISE_NODE/bin/node."* ]]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_NODE/bin/node" ]
+  [ "$("$HOME/.local/bin/node")" = "node 24.11.2" ]
+}
+
 @test "node publication does not overwrite an entry created concurrently" {
   system_jq
   stub_mise_node
