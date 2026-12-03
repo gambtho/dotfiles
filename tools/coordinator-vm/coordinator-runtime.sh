@@ -59,7 +59,8 @@ done
 
 [[ "$project" =~ ^[a-z0-9][a-z0-9._-]*$ ]] ||
   die '--project must be a lowercase single-word name containing only a-z, 0-9, dot, underscore and dash'
-[[ "$project" != coordinators ]] || die 'coordinators is the reserved Rex session label'
+[[ "$project" != coordinators || "$command" == rollback ]] ||
+  die 'coordinators is the reserved Rex session label'
 state_root="${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/coordinator-runtime"
 state_file="$state_root/$project.json"
 
@@ -72,8 +73,8 @@ acquire_project_lock() {
 }
 
 acquire_coordinator_lock() {
-  exec 7>"$state_root/coordinators.lock"
-  chmod 0600 "$state_root/coordinators.lock"
+  exec 7>"$state_root/.shared-rex-session.lock"
+  chmod 0600 "$state_root/.shared-rex-session.lock"
   flock -n 7 || die 'another coordinator-runtime command owns the shared Rex session'
 }
 
@@ -300,7 +301,13 @@ refuse_replacement_project_window() {
   ' <<<"$sessions")
   for session in "${legacy_sessions[@]}"; do
     windows=$(rex_windows "$session") || die 'could not inspect a legacy session for a replacement project window'
-    [[ "$(jq -r 'length' <<<"$windows")" == 0 ]] ||
+    if [[ "$project" == coordinators ]] && [[ " ${coordinator_sessions[*]} " == *" $session "* ]]; then
+      legacy_window_count=$(jq -r \
+        'map(select((.label // "") == "coordinator · claude")) | length' <<<"$windows")
+    else
+      legacy_window_count=$(jq -r 'length' <<<"$windows")
+    fi
+    ((legacy_window_count == 0)) ||
       die 'a replacement legacy Rex project window exists; refusing rollback'
   done
 }
@@ -394,6 +401,8 @@ case "$command" in
       planned_rex_session=${coordinator_sessions[0]}
       windows=$(rex_windows "${coordinator_sessions[0]}") ||
         die 'could not inspect the coordinators Rex session'
+      [[ "$(jq -r 'any(.[]; (.label // "") == "coordinator · claude") | tostring' <<<"$windows")" == false ]] ||
+        die 'the coordinators session still belongs to a legacy project named coordinators; roll it back first'
       existing_window=$(jq -er --arg label "$project" \
         'any(.[]; (.label // "") == $label) | tostring' <<<"$windows")
       [[ "$existing_window" == false ]] || die 'Rex already has a coordinator window for this project'
@@ -425,6 +434,8 @@ case "$command" in
       planned_rex_session=${coordinator_sessions[0]}
       windows=$(rex_windows "${coordinator_sessions[0]}") ||
         die 'could not inspect the coordinators Rex session; nothing was closed'
+      [[ "$(jq -r 'any(.[]; (.label // "") == "coordinator · claude") | tostring' <<<"$windows")" == false ]] ||
+        die 'the coordinators session still belongs to a legacy project named coordinators; nothing was closed'
       existing_window=$(jq -er --arg label "$project" \
         'any(.[]; (.label // "") == $label) | tostring' <<<"$windows")
       [[ "$existing_window" == false ]] || die 'Rex already has a coordinator window for this project; nothing was closed'
@@ -442,7 +453,7 @@ case "$command" in
     done
     # Persist recovery state before the first irreversible step. A failed Rex
     # command or lost response leaves enough information for rollback.
-    write_state moving '' "$herdr_workspace" "$herdr_pane"
+    write_state rex-window-moving '' "$herdr_workspace" "$herdr_pane"
     herdr workspace close "$herdr_workspace" 9>&- 8>&- 7>&-
     present=$(herdr_workspace_present "$herdr_workspace") ||
       die 'could not verify Herdr restore state after close; run rollback before retrying'
@@ -454,7 +465,7 @@ case "$command" in
     ((copies == 0)) ||
       die 'Herdr closed but a resumed Claude process still runs; Rex was not started; run rollback'
     rex_create_requested=true
-    write_state moving '' '' "$herdr_pane"
+    write_state rex-window-moving '' '' "$herdr_pane"
     if ! rex_json=$("${rex_command[@]}" 9>&- 8>&- 7>&-); then
       die 'Rex did not finish creating the session; recovery state is saved; run rollback before retrying'
     fi
@@ -463,6 +474,9 @@ case "$command" in
     rex_window=$(jq -r '.window_id // .initial_windows[0].window_id // empty' <<<"$rex_json")
     rex_block=$(jq -r '.block_id // .block_ids[0] // .initial_windows[0].block_ids[0] // empty' <<<"$rex_json")
     created_window_confirmed=false
+    if [[ -n "$rex_session" && -z "$rex_window" && -n "$rex_block" ]]; then
+      write_state rex-window-moving "$rex_session" '' ''
+    fi
     if [[ -n "$rex_session" && -z "$rex_window" ]]; then
       created_windows=$(rex_windows "$rex_session") ||
         die 'Rex omitted the window id and the new session cannot be inspected; run rollback'
@@ -498,11 +512,47 @@ case "$command" in
     fi
     if [[ -z "$rex_session" || -z "$rex_window" || -z "$rex_block" ]]; then
       if [[ "$created_window_confirmed" == true && -n "$rex_session" && -n "$rex_window" ]]; then
-        write_state moving "$rex_session" '' ''
+        write_state rex-window-moving "$rex_session" '' ''
       fi
       die 'Rex did not return a session, window and terminal id; recovery state is saved; run rollback before retrying'
     fi
-    write_state moving "$rex_session" '' ''
+    reported_rex_window=$rex_window
+    rex_window=
+    write_state rex-window-moving "$rex_session" '' ''
+    rex_window=$reported_rex_window
+    created_windows=$(rex_windows "$rex_session") ||
+      die 'could not verify the reported Rex window and terminal; recovery state is saved; run rollback'
+    reported_window=$(jq -ce --arg id "$rex_window" \
+      '[.[] | select((.window_id // .id // "") == $id)]' <<<"$created_windows")
+    identity_valid=false
+    if [[ "$(jq -r 'length' <<<"$reported_window")" == 1 ]] &&
+      [[ "$(jq -r --arg id "$rex_block" '
+        [.. | objects | (.block_id? // empty) | select(type == "string")]
+        | any(. == $id) | tostring
+      ' <<<"$reported_window")" == true ]]; then
+      identity_valid=true
+    elif [[ -n "$planned_rex_session" && -n "$reported_rex_session" &&
+      "$reported_rex_session" != "$planned_rex_session" ]]; then
+      alternate_windows=$(rex_windows "$planned_rex_session") ||
+        die 'could not verify the planned Rex session after a mismatched reply; recovery state is saved; run rollback'
+      alternate_window=$(jq -ce --arg id "$rex_window" \
+        '[.[] | select((.window_id // .id // "") == $id)]' <<<"$alternate_windows")
+      if [[ "$(jq -r 'length' <<<"$alternate_window")" == 1 ]] &&
+        [[ "$(jq -r --arg id "$rex_block" '
+          [.. | objects | (.block_id? // empty) | select(type == "string")]
+          | any(. == $id) | tostring
+        ' <<<"$alternate_window")" == true ]]; then
+        rex_session=$planned_rex_session
+        reported_window=$alternate_window
+        identity_valid=true
+      fi
+    fi
+    if [[ "$identity_valid" != true ]]; then
+      rex_window=
+      write_state rex-window-moving "$rex_session" '' ''
+      die 'the reported Rex window does not contain its terminal; recovery state is saved; run rollback'
+    fi
+    write_state rex-window-moving "$rex_session" '' ''
     if [[ -n "$planned_rex_session" && -n "$reported_rex_session" &&
       "$reported_rex_session" != "$planned_rex_session" ]]; then
       die 'Rex created the window in a different session; the actual recovery identity is saved; run rollback'
@@ -512,7 +562,7 @@ case "$command" in
     copies=$(resume_processes)
     ((copies <= 1)) ||
       die 'two or more resumed Claude command lines appeared after starting Rex; recovery state is saved; run rollback'
-    write_state rex "$rex_session" '' ''
+    write_state rex-window "$rex_session" '' ''
     printf 'Moved %s to Rex session %s; exactly one Claude process is running.\n' "$project" "$rex_session"
     ;;
   rollback)
@@ -536,7 +586,8 @@ case "$command" in
     valid_session_id "$claude_session" || die 'move record has no valid Claude session id'
     [[ "$herdr_pid" =~ ^[0-9]+$ && "$herdr_pid_start" =~ ^[0-9]+$ ]] ||
       die 'move record is missing the original Herdr process identity'
-    [[ "$runtime" == rex || "$runtime" == moving ]] ||
+    [[ "$runtime" == rex || "$runtime" == moving ||
+      "$runtime" == rex-window || "$runtime" == rex-window-moving ]] ||
       die 'move record is not waiting for Rex or an interrupted move'
     if [[ "$yes" != true ]]; then
       printf 'DRY RUN: recover %s from runtime %s\n' "$project" "$runtime"
@@ -613,6 +664,10 @@ case "$command" in
       ' <<<"$sessions")
       ((${#coordinator_sessions[@]} <= 1)) || die 'Rex has more than one coordinators session'
       ((${#legacy_sessions[@]} <= 1)) || die 'Rex has more than one legacy session for this project'
+      if [[ "$project" == coordinators && ${#coordinator_sessions[@]} == 1 &&
+        ${#legacy_sessions[@]} == 1 && "${coordinator_sessions[0]}" == "${legacy_sessions[0]}" ]]; then
+        legacy_sessions=()
+      fi
       coordinator_matches='[]'
       coordinator_session=
       if ((${#coordinator_sessions[@]} == 1)); then
@@ -622,6 +677,15 @@ case "$command" in
         if [[ -n "$rex_window" ]]; then
           coordinator_matches=$(jq -ce --arg id "$rex_window" \
             '[.[] | select((.window_id // .id // "") == $id)]' <<<"$windows")
+        elif [[ -n "$rex_block" ]]; then
+          coordinator_matches=$(jq -ce --arg block "$rex_block" '
+            [.[] as $window
+              | select([$window | .. | objects | (.block_id? // empty)] | any(. == $block))
+              | $window]
+          ' <<<"$windows")
+        elif [[ "$project" == coordinators && "$(jq -r 'length' <<<"$windows")" == 1 ]] &&
+          [[ "$(jq -r '.[0].label // empty' <<<"$windows")" == 'coordinator · claude' ]]; then
+          coordinator_matches=$windows
         else
           coordinator_matches=$(jq -ce --arg label "$project" \
             '[.[] | select((.label // "") == $label)]' <<<"$windows")
@@ -757,11 +821,11 @@ case "$command" in
         if [[ -z "$rex_pid" || -z "$rex_pid_start" ]]; then
           wait_for_rex_process "$rex_session" "$rex_block" ||
             die 'could not identify the Rex Claude process before rollback'
-          write_state moving "$rex_session" '' ''
+          write_state rex-window-moving "$rex_session" '' ''
         fi
         [[ -z "$rex_pid" || "$rex_pid" =~ ^[0-9]+$ ]] || die 'move record has an invalid Rex process id'
         [[ -z "$rex_pid_start" || "$rex_pid_start" =~ ^[0-9]+$ ]] || die 'move record has an invalid Rex process start time'
-        write_state moving "$rex_session" '' ''
+        write_state rex-window-moving "$rex_session" '' ''
         closed_rex_session=$rex_session
         closed_rex_window=$rex_window
         rex window close "$closed_rex_window" -s "$closed_rex_session" 9>&- 8>&- 7>&-

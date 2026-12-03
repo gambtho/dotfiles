@@ -685,12 +685,16 @@ case "$*" in
       printf "{\"session_id\":\"session:rex-2\",\"window_id\":\"window:rex-1\",\"block_ids\":[\"block:rex-1\"]}\n"
     elif [ "${FAKE_REX_WINDOW_REPLY_UNKNOWN:-0}" = 1 ]; then
       printf "{\"session_id\":\"session:rex-1\",\"window_id\":\"window:unknown\"}\n"
+    elif [ "${FAKE_REX_WINDOW_REPLY_WRONG_WINDOW:-0}" = 1 ]; then
+      printf "{\"session_id\":\"session:rex-1\",\"window_id\":\"window:unknown\",\"block_ids\":[\"block:rex-1\"]}\n"
     else
       printf "{\"session_id\":\"session:rex-1\",\"window_id\":\"window:rex-1\",\"block_ids\":[\"block:rex-1\"]}\n"
     fi ;;
   "window ls -s session:rex-1 --json")
     if [ -e "$FAKE_REX_SESSION_PRESENT" ] && [ "${FAKE_REX_WINDOW_REPLACED:-0}" = 1 ]; then
       printf "{\"windows\":[{\"window_id\":\"window:rex-new\",\"label\":\"demo\",\"layers\":[{\"blocks\":[{\"block_id\":\"block:rex-new\"}]}]}]}\n"
+    elif [ -e "$FAKE_REX_SESSION_PRESENT" ] && [ "${FAKE_REX_LEGACY_COORDINATORS_SESSION:-0}" = 1 ]; then
+      printf "{\"windows\":[{\"window_id\":\"window:rex-1\",\"label\":\"coordinator · claude\",\"layers\":[{\"blocks\":[{\"block_id\":\"block:rex-1\"}]}]}]}\n"
     elif [ -e "$FAKE_REX_SESSION_PRESENT" ] && [ "${FAKE_REX_LEGACY_SESSION:-0}" = 1 ]; then
       printf "{\"windows\":[{\"window_id\":\"window:rex-1\",\"label\":\"coordinator · claude\",\"layers\":[{\"blocks\":[{\"block_id\":\"block:rex-1\"}]}]}]}\n"
     elif [ -e "$FAKE_REX_SESSION_PRESENT" ]; then
@@ -745,6 +749,37 @@ if [ "$*" = "--user start rex.service" ]; then rm -f "$FAKE_REX_DOWN_FILE"; fi'
     --claude-session 11111111-1111-4111-8111-111111111111
   [ "$status" -ne 0 ]
   [[ "$output" == *"reserved Rex session label"* ]]
+
+  run bash "$SRC/coordinator-runtime.sh" rollback --project coordinators
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"no move record exists"* ]]
+}
+
+@test "rollback recovers a legacy coordinators project without locking itself" {
+  make_move_stubs
+  run bash "$SRC/coordinator-runtime.sh" move --project demo --cwd "$TEST_ROOT" \
+    --herdr-workspace w7 --claude-session 11111111-1111-4111-8111-111111111111 --yes
+  [ "$status" -eq 0 ]
+  state="$XDG_STATE_HOME/dotfiles/coordinator-runtime/demo.json"
+  legacy_state="$XDG_STATE_HOME/dotfiles/coordinator-runtime/coordinators.json"
+  jq '.project = "coordinators" | .runtime = "rex" | del(.rex_window)' "$state" >"$legacy_state"
+  chmod 0600 "$legacy_state"
+
+  FAKE_REX_LEGACY_COORDINATORS_SESSION=1 run \
+    bash "$SRC/coordinator-runtime.sh" rollback --project coordinators --yes
+  [ "$status" -eq 0 ]
+  [ -e "$FAKE_HERDR_PROCESS" ]
+}
+
+@test "move refuses a coordinators session owned by a legacy coordinator project" {
+  make_move_stubs
+  touch "$FAKE_REX_SHARED_SESSION_PRESENT" "$FAKE_REX_SESSION_PRESENT"
+
+  FAKE_REX_LEGACY_COORDINATORS_SESSION=1 FAKE_HIDE_REX_CMDLINE=1 run \
+    bash "$SRC/coordinator-runtime.sh" move --project demo --cwd "$TEST_ROOT" \
+    --herdr-workspace w7 --claude-session 11111111-1111-4111-8111-111111111111
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"legacy project named coordinators"* ]]
 }
 
 @test "coordinator move dry-run records the intended one-owner handoff without changes" {
@@ -771,6 +806,7 @@ if [ "$*" = "--user start rex.service" ]; then rm -f "$FAKE_REX_DOWN_FILE"; fi'
   [ -e "$FAKE_REX_SESSION_PRESENT" ]
   grep -Fq '"rex_session": "session:rex-1"' "$XDG_STATE_HOME/dotfiles/coordinator-runtime/demo.json"
   grep -Fq '"rex_window": "window:rex-1"' "$XDG_STATE_HOME/dotfiles/coordinator-runtime/demo.json"
+  grep -Fq '"runtime": "rex-window"' "$XDG_STATE_HOME/dotfiles/coordinator-runtime/demo.json"
 
   : >"$FAKE_CALLS"
   run bash "$SRC/coordinator-runtime.sh" rollback --project demo
@@ -815,6 +851,26 @@ if [ "$*" = "--user start rex.service" ]; then rm -f "$FAKE_REX_DOWN_FILE"; fi'
   [ "$status" -ne 0 ]
   grep -Fq '"rex_window": "window:rex-1"' \
     "$XDG_STATE_HOME/dotfiles/coordinator-runtime/demo.json"
+}
+
+@test "coordinator move refuses a terminal outside its reported window" {
+  make_move_stubs
+  touch "$FAKE_REX_SHARED_SESSION_PRESENT"
+
+  FAKE_REX_WINDOW_REPLY_WRONG_WINDOW=1 run bash "$SRC/coordinator-runtime.sh" \
+    move --project demo --cwd "$TEST_ROOT" --herdr-workspace w7 \
+    --claude-session 11111111-1111-4111-8111-111111111111 --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"reported Rex window does not contain its terminal"* ]]
+  state="$XDG_STATE_HOME/dotfiles/coordinator-runtime/demo.json"
+  grep -Fq '"rex_session": "session:rex-1"' "$state"
+  run grep -Fq '"rex_window": "window:unknown"' "$state"
+  [ "$status" -ne 0 ]
+  grep -Fq '"rex_block": "block:rex-1"' "$state"
+
+  run bash "$SRC/coordinator-runtime.sh" rollback --project demo --yes
+  [ "$status" -eq 0 ]
+  [ -e "$FAKE_HERDR_PROCESS" ]
 }
 
 @test "coordinator move reports an unresolvable Rex window identity" {
@@ -917,7 +973,7 @@ if [ "$*" = "--user start rex.service" ]; then rm -f "$FAKE_REX_DOWN_FILE"; fi'
     move --project demo --cwd "$TEST_ROOT" --herdr-workspace w7 \
     --claude-session 11111111-1111-4111-8111-111111111111 --yes
   [ "$status" -ne 0 ]
-  grep -Fq '"rex_session": "session:rex-2"' \
+  grep -Fq '"rex_session": "session:rex-1"' \
     "$XDG_STATE_HOME/dotfiles/coordinator-runtime/demo.json"
   grep -Fq '"rex_window": "window:rex-1"' \
     "$XDG_STATE_HOME/dotfiles/coordinator-runtime/demo.json"
@@ -1153,7 +1209,7 @@ if [ "$*" = "--user start rex.service" ]; then rm -f "$FAKE_REX_DOWN_FILE"; fi'
   FAKE_REX_NEW_FAIL=1 run bash "$SRC/coordinator-runtime.sh" move --project demo --cwd "$TEST_ROOT" \
     --herdr-workspace w7 --claude-session 11111111-1111-4111-8111-111111111111 --yes
   [ "$status" -ne 0 ]
-  grep -Fq '"runtime": "moving"' "$XDG_STATE_HOME/dotfiles/coordinator-runtime/demo.json"
+  grep -Fq '"runtime": "rex-window-moving"' "$XDG_STATE_HOME/dotfiles/coordinator-runtime/demo.json"
   [ -e "$FAKE_REX_SESSION_PRESENT" ]
 
   run bash "$SRC/coordinator-runtime.sh" rollback --project demo --yes
