@@ -98,14 +98,15 @@ EOF
   [ "$status" -ne 0 ]
 }
 
-@test "gitconfig declares exactly one github credential block" {
-  run grep -c '^\[credential "https://github.com"\]' "$REPO_ROOT/core/git/gitconfig.symlink"
+@test "the GitHub credentials include declares exactly one github credential block" {
+  run grep -c '^\[credential "https://github.com"\]' "$REPO_ROOT/core/git/github-credentials.gitconfig"
   [ "$status" -eq 0 ]
   [ "$output" -eq 1 ]
 }
 
 @test "tracked gitconfig pins no absolute gh path" {
-  run grep -n 'helper = !/.*gh auth git-credential' "$REPO_ROOT/core/git/gitconfig.symlink"
+  run grep -n 'helper = !/.*gh auth git-credential' \
+    "$REPO_ROOT/core/git/gitconfig.symlink" "$REPO_ROOT/core/git/github-credentials.gitconfig"
   [ "$status" -ne 0 ]
 }
 
@@ -211,6 +212,38 @@ EOF
   run "$REPO_ROOT/bin/gh" auth status
   [ "$status" -eq 0 ]
   [[ "$output" == *"GH_CONFIG_DIR=[unset]"* ]]
+}
+
+@test "shim routes explicit repositories before the current folder" {
+  setup_shim_repo "$TEST_ROOT/r" https://github.com/gambtho/repo.git
+  provision_guarzo_files
+  cd "$TEST_ROOT"
+
+  run "$REPO_ROOT/bin/gh" issue list -R guarzo/repo
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"GH_CONFIG_DIR=[$HOME/.gh-guarzo] args=issue list -R guarzo/repo"* ]]
+
+  git -C "$TEST_ROOT/r" remote add upstream https://github.com/guarzo/repo.git
+  cd "$TEST_ROOT/r"
+  run "$REPO_ROOT/bin/gh" issue list --repo=guarzo/repo
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"GH_CONFIG_DIR=[$HOME/.gh-guarzo] args=issue list --repo=guarzo/repo"* ]]
+
+  GH_REPO=gambtho/repo run "$REPO_ROOT/bin/gh" issue list -R guarzo/repo
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"GH_CONFIG_DIR=[$HOME/.gh-guarzo] args=issue list -R guarzo/repo"* ]]
+}
+
+@test "shim routes GH_REPO outside a repository" {
+  setup_shim_repo "$TEST_ROOT/r" https://github.com/gambtho/repo.git
+  provision_guarzo_files
+  cd "$TEST_ROOT"
+
+  export GH_REPO=guarzo/repo
+  run "$REPO_ROOT/bin/gh" issue list
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"GH_CONFIG_DIR=[$HOME/.gh-guarzo] args=issue list"* ]]
 }
 
 @test "shim refuses a mixed-owner repo even when the secondary is unprovisioned" {
@@ -1539,6 +1572,7 @@ EOF
   cp "$REPO_ROOT/core/git/gitconfig.symlink" "$DOTFILES/core/git/"
   cp "$DOTFILES/core/git/gitconfig.symlink" "$TEST_ROOT/tracked.before"
   ln -s "$DOTFILES/core/git/gitconfig.symlink" "$HOME/.gitconfig"
+  ln -s "$REPO_ROOT/core/git/github-credentials.gitconfig" "$HOME/.gitconfig.github-credentials"
   printf '[user]\n email = default@example.invalid\n' >"$DOTFILES/core/git/gitconfig.local.symlink"
   ln -s "$DOTFILES/core/git/gitconfig.local.symlink" "$HOME/.gitconfig.local"
   cat >"$HOME/.gitconfig.identity-routes" <<'EOF'

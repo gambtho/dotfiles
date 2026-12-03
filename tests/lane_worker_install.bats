@@ -284,7 +284,8 @@ plugin install gambtho-skills@gambtho-skills --scope user" ]
   [ -z "$(grep '^<' <<<"$output")" ]
   [ -z "$(grep '^>' <<<"$output" | grep -v -e '^> ./.local/bin/codex -> ' -e '^> ./.local/bin/coderabbit -> ' \
     -e '^> ./.local/bin/jq -> ' -e '^> ./.local/bin/git-lfs -> ' -e '^> ./.local/bin/python -> ' \
-    -e '^> ./.local/bin/node -> ' -e '^> ./.local/bin/kubectl -> ' -e '^> ./.local/bin/az -> ' \
+    -e '^> ./.local/bin/node -> ' -e '^> ./.local/bin/np[mx] -> ' \
+    -e '^> ./.local/bin/kubectl -> ' -e '^> ./.local/bin/az -> ' \
     -e '^> ./.local/share/uv[/ ]' \
     -e '^> ./.local/share/lane-worker[/ ]' -e '^> ./.claude/ ' -e '^> ./.claude/settings.json ')" ]
 }
@@ -495,9 +496,20 @@ stub_mise_node() {
 }
 
 mise_node_version() {
-  mkdir -p "$MISE_INSTALLS/node/$1/bin"
-  printf '#!/bin/sh\necho node %s\n' "$1" >"$MISE_INSTALLS/node/$1/bin/node"
-  chmod +x "$MISE_INSTALLS/node/$1/bin/node"
+  local root="$MISE_INSTALLS/node/$1" name
+  mkdir -p "$root/bin" "$root/lib/node_modules/npm/bin"
+  # Model Node opening a script: verify the path actually exists and preserve
+  # argument boundaries so the wrapper is exercised, not just its link target.
+  printf '#!/bin/sh\nif [ "$#" -eq 0 ]; then echo node %s; else\n  script=$1; shift\n  [ -f "$script" ] && printf "%%s\\n" %s "${script##*/}" "$@"\nfi\n' "$1" "$1" >"$root/bin/node"
+  chmod +x "$root/bin/node"
+  for name in npm npx; do
+    touch "$root/lib/node_modules/npm/bin/$name-cli.js"
+    ln -s "../lib/node_modules/npm/bin/$name-cli.js" "$root/bin/$name"
+  done
+}
+
+lane_node_cli() {
+  PATH="$HOME/.local/bin:$LANE_WORKER_SYSTEM_PATH" /bin/sh -c 'exec "$@"' sh "$@"
 }
 
 @test "node links to mise's Node, resolves on the lane PATH, and is idempotent" {
@@ -510,30 +522,113 @@ mise_node_version() {
   [[ "$output" == *"mise has no Node installed, so no node link. Run mise install node first."* ]]
   [ ! -e "$HOME/.local/bin/node" ]
 
-  # A clean-PATH system Node must not beat an installed mise Node.
-  printf '#!/bin/sh\necho system node\n' >"$SYSTEM_BIN/node"
-  chmod +x "$SYSTEM_BIN/node"
+  # System Node/npm must not beat the selected mise versions on the lane PATH.
+  printf '#!/bin/sh\necho system tool\n' >"$SYSTEM_BIN/node"
+  cp "$SYSTEM_BIN/node" "$SYSTEM_BIN/npm"
+  chmod +x "$SYSTEM_BIN/node" "$SYSTEM_BIN/npm"
   mise_node_version 24.11.1
   run bash "$INSTALLER" --check
   [[ "$output" == *"[dry-run] Would link $HOME/.local/bin/node to $MISE_NODE/bin/node."* ]]
+  local name
+  for name in npm npx; do
+    [[ "$output" == *"[dry-run] Would set up $HOME/.local/bin/$name"* ]]
+    [ ! -L "$HOME/.local/bin/$name" ]
+  done
   [ ! -e "$HOME/.local/bin/node" ]
 
   run bash "$INSTALLER" --apply
   [ "$status" -eq 0 ]
   [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_NODE/bin/node" ]
-  [ "$(/bin/sh -c 'PATH="$HOME/.local/bin:$LANE_WORKER_SYSTEM_PATH"; command -v node')" = "$HOME/.local/bin/node" ]
-  [ "$("$HOME/.local/bin/node")" = "node 24.11.1" ]
+  [ "$(lane_node_cli node)" = "node 24.11.1" ]
+  for name in npm npx; do
+    assert_symlink_target "$HOME/.local/bin/$name" "$SHARE/node/$name"
+    run lane_node_cli "$name" --version 'two words'
+    [ "$status" -eq 0 ]
+    [ "$output" = "$(printf '24.11.1\n%s-cli.js\n--version\ntwo words' "$name")" ]
+  done
   run bash "$INSTALLER" --apply
   [[ "$output" == *"node links to $MISE_NODE/bin/node."* ]]
+  [[ "$output" == *"npm wraps mise's"* && "$output" == *"npx wraps mise's"* ]]
 
-  # As with the Python link, an existing symlink is not replaced when the
-  # selected runtime moves. Removing a foreign entry is an operator action.
+  # A link to another mise Node version follows the selected runtime. Check
+  # mode reports the move without changing the link.
+  OLD_NODE="$MISE_NODE/bin/node"
   mise_node_version 24.11.2
-  rm -rf "$MISE_NODE"
   export MISE_NODE="$MISE_INSTALLS/node/24.11.2"
+  run bash "$INSTALLER" --check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[dry-run] Would move $HOME/.local/bin/node from $OLD_NODE to $MISE_NODE/bin/node."* ]]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$OLD_NODE" ]
+  [ "$(lane_node_cli npm --version)" = $'24.11.1\nnpm-cli.js\n--version' ]
+  # Drop the previous install to exercise repair of stale wrappers as well.
+  rm -rf "${OLD_NODE%/bin/node}"
   run bash "$INSTALLER" --apply
   [ "$status" -eq 0 ]
-  [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_INSTALLS/node/24.11.1/bin/node" ]
+  [[ "$output" == *"Moved $HOME/.local/bin/node from $OLD_NODE to $MISE_NODE/bin/node."* ]]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_NODE/bin/node" ]
+  [ "$(lane_node_cli npm --version)" = $'24.11.2\nnpm-cli.js\n--version' ]
+  [ "$(lane_node_cli npx --version)" = $'24.11.2\nnpx-cli.js\n--version' ]
+}
+
+@test "npm and npx repair direct mise links but leave foreign entries alone" {
+  system_jq
+  stub_mise_node
+  MISE_INSTALLS="$HOME/.local/share/mise data's/installs"
+  mise_node_version 24.11.2
+  export MISE_NODE="$MISE_INSTALLS/node/24.11.2"
+  mkdir -p "$HOME/.local/bin"
+  ln -s "$MISE_INSTALLS/node/24.11.1/bin/npm" "$HOME/.local/bin/npm"
+  ln -s "../share/mise data's/installs/node/24.11.2/bin/npx" "$HOME/.local/bin/npx"
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [ "$(lane_node_cli npm --version)" = $'24.11.2\nnpm-cli.js\n--version' ]
+  [ "$(lane_node_cli npx --version)" = $'24.11.2\nnpx-cli.js\n--version' ]
+
+  rm "$HOME/.local/bin/"{npm,npx}
+  printf 'local npm\n' >"$HOME/.local/bin/npm"
+  ln -s "$TEST_ROOT/foreign-npx" "$HOME/.local/bin/npx"
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [ "$(<"$HOME/.local/bin/npm")" = 'local npm' ]
+  assert_symlink_target "$HOME/.local/bin/npx" "$TEST_ROOT/foreign-npx"
+}
+
+@test "node replaces a dangling link into mise's Node installs" {
+  system_jq
+  stub_mise_node
+  mise_node_version 24.11.2
+  export MISE_NODE="$MISE_INSTALLS/node/24.11.2"
+  OLD_NODE="$MISE_INSTALLS/node/24.11.1/bin/node"
+  mkdir -p "$HOME/.local/bin"
+  ln -s "$OLD_NODE" "$HOME/.local/bin/node"
+
+  run bash "$INSTALLER" --apply
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Moved $HOME/.local/bin/node from $OLD_NODE to $MISE_NODE/bin/node."* ]]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_NODE/bin/node" ]
+  [ "$("$HOME/.local/bin/node")" = "node 24.11.2" ]
+}
+
+@test "node adopts a relative link into another mise Node version" {
+  system_jq
+  stub_mise_node
+  mise_node_version 24.11.2
+  export MISE_NODE="$MISE_INSTALLS/node/24.11.2"
+  OLD_NODE="$MISE_INSTALLS/node/24.11.1/bin/node"
+  mkdir -p "$(dirname "$OLD_NODE")" "$HOME/.local/bin"
+  printf '#!/bin/sh\necho old node\n' >"$OLD_NODE"
+  chmod +x "$OLD_NODE"
+  RELATIVE_NODE=$(python3 -I -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' \
+    "$OLD_NODE" "$HOME/.local/bin")
+  ln -s "$RELATIVE_NODE" "$HOME/.local/bin/node"
+
+  run bash "$INSTALLER" --apply
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Moved $HOME/.local/bin/node from $RELATIVE_NODE to $MISE_NODE/bin/node."* ]]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_NODE/bin/node" ]
+  [ "$("$HOME/.local/bin/node")" = "node 24.11.2" ]
 }
 
 @test "node publication does not overwrite an entry created concurrently" {
@@ -595,27 +690,45 @@ mise_node_version() {
   [ "$status" -eq 0 ]
   [ "$("$HOME/.local/bin/node")" = "own node" ]
 
-  # A foreign link nested below the mise Node directory is not ours to move;
-  # Bash's `*` spans slashes, so this also proves the ownership match is exact.
+  # A link outside mise remains foreign, even while mise has a selected Node.
   rm "$HOME/.local/bin/node"
-  FOREIGN_NODE="$MISE_INSTALLS/node/scratch/custom/bin/node"
-  mkdir -p "$(dirname "$FOREIGN_NODE")"
+  FOREIGN_NODE="$TEST_ROOT/foreign-node"
   printf '#!/bin/sh\necho foreign node\n' >"$FOREIGN_NODE"
   chmod +x "$FOREIGN_NODE"
   ln -s "$FOREIGN_NODE" "$HOME/.local/bin/node"
   run bash "$INSTALLER" --apply
   [ "$status" -eq 0 ]
+  [[ "$output" == *"$HOME/.local/bin/node was not installed by this script; leaving it."* ]]
   [ "$(readlink "$HOME/.local/bin/node")" = "$FOREIGN_NODE" ]
 
-  # Shape alone cannot prove ownership: a manually linked old mise version is
-  # still foreign and must not be relinked to the currently selected version.
+  # A target with parent segments that escapes the installs directory is foreign.
+  ESCAPED_NODE="$MISE_INSTALLS/node/../../escape/bin/node"
+  mkdir -p "$MISE_INSTALLS/escape/bin"
+  printf '#!/bin/sh\necho escaped node\n' >"$MISE_INSTALLS/escape/bin/node"
+  chmod +x "$MISE_INSTALLS/escape/bin/node"
   rm "$HOME/.local/bin/node"
-  mise_node_version 24.10.0
-  FOREIGN_NODE="$MISE_INSTALLS/node/24.10.0/bin/node"
-  ln -s "$FOREIGN_NODE" "$HOME/.local/bin/node"
+  ln -s "$ESCAPED_NODE" "$HOME/.local/bin/node"
   run bash "$INSTALLER" --apply
   [ "$status" -eq 0 ]
-  [ "$(readlink "$HOME/.local/bin/node")" = "$FOREIGN_NODE" ]
+  [[ "$output" == *"$HOME/.local/bin/node was not installed by this script; leaving it."* ]]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$ESCAPED_NODE" ]
+
+  # A custom mise path is not an installs directory. Links to its siblings are
+  # external and must remain untouched.
+  rm "$HOME/.local/bin/node"
+  export MISE_NODE="$TEST_ROOT/custom-node"
+  mkdir -p "$MISE_NODE/bin"
+  printf '#!/bin/sh\necho custom node\n' >"$MISE_NODE/bin/node"
+  chmod +x "$MISE_NODE/bin/node"
+  CUSTOM_FOREIGN_NODE="$TEST_ROOT/other-node/bin/node"
+  mkdir -p "$(dirname "$CUSTOM_FOREIGN_NODE")"
+  printf '#!/bin/sh\necho custom foreign node\n' >"$CUSTOM_FOREIGN_NODE"
+  chmod +x "$CUSTOM_FOREIGN_NODE"
+  ln -s "$CUSTOM_FOREIGN_NODE" "$HOME/.local/bin/node"
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$HOME/.local/bin/node was not installed by this script; leaving it."* ]]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$CUSTOM_FOREIGN_NODE" ]
 }
 
 # A fake mise whose `mise where go` names $MISE_GO when that has bin/go, as

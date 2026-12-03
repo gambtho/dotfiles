@@ -10,7 +10,7 @@
 #   az          the Azure CLI: on Linux `uv tool install azure-cli==<pin>` (uv
 #               pinned, unpacked privately), on macOS Homebrew; sign-in stays manual
 # and links ~/.local/bin/python to the system python3 when lanes find no python,
-# ~/.local/bin/node to mise's Node when mise has one installed, and
+# ~/.local/bin/node to mise's Node (with npm and npx wrappers) when installed, and
 # ~/.local/bin/go and gofmt to mise's Go when mise has one installed.
 #
 # Each tool unpacks into its own versioned folder under
@@ -453,9 +453,69 @@ find_mise() {
   return 1
 }
 
-# Lanes do not see mise's shims, so they miss Node and Go that mise installed.
-# Prefer an installed mise Node. Like the Python link, leave any existing file
-# or link alone unless it already points at the selected installation.
+# Recognize links into a mise Node version (including dangling or relative
+# links). For npm and npx, resolve only the parent: the distro can symlink
+# the entry points into lib/node_modules.
+link_into_mise_node() {
+  local link=$1 target=$2 root=$3
+  [[ -L "$link" ]] || return 1
+  python3 -I -c 'import os, sys
+link, target, root = sys.argv[1:]
+installs = os.path.realpath(os.path.dirname(root))
+name = os.path.basename(link)
+path = os.path.join(os.path.dirname(link), target)
+if name == "node":
+    path = os.path.realpath(path)
+version, bin_dir = os.path.split(os.path.realpath(os.path.dirname(path)))
+owned = (installs.endswith("/installs/node") and os.path.dirname(version) == installs
+         and bin_dir == "bin" and os.path.basename(path) == name)
+raise SystemExit(0 if owned else 1)' "$link" "$target" "$root"
+}
+
+node_cli_wrapper() {
+  printf '#!/bin/bash\nexec %q %q "$@"\n' "$1" "$2"
+}
+
+converge_node_cli() {
+  local name=$1 root=$2 link wrapper cli target
+  link="$BIN_DIR/$name"
+  wrapper="$SHARE_DIR/node/$name"
+  cli="$root/lib/node_modules/npm/bin/$name-cli.js"
+  if [[ ! -f "$cli" ]]; then
+    say "mise Node has no $name CLI at $cli; leaving $link alone."
+    return 0
+  fi
+  target=$(readlink "$link" 2>/dev/null) || target=""
+  if [[ "$target" == "$wrapper" && -x "$wrapper" ]] &&
+    cmp -s "$wrapper" <(node_cli_wrapper "$root/bin/node" "$cli"); then
+    say "$name wraps mise's $cli."
+  elif [[ -e "$link" || -L "$link" ]] && [[ "$target" != "$wrapper" && "$target" != "$root/bin/$name" ]] &&
+    ! link_into_mise_node "$link" "$target" "$root"; then
+    say "$link was not installed by this script; leaving it."
+  elif [[ "$MODE" == check ]]; then
+    say "[dry-run] Would set up $link to run $cli with mise's Node."
+  else
+    # npm's distribution symlink doesn't work if moved to ~/.local/bin.
+    # Invoke its real JS entry point with the matching absolute Node path.
+    mkdir -p "$SHARE_DIR/node"
+    STAGE=$(mktemp -d "$SHARE_DIR/.staging-XXXXXX")
+    node_cli_wrapper "$root/bin/node" "$cli" >"$STAGE/wrapper"
+    chmod 0755 "$STAGE/wrapper"
+    publish_staged_file "$STAGE/wrapper" "$wrapper"
+    rm -rf -- "$STAGE"
+    STAGE=""
+    if [[ "$target" == "$wrapper" ]]; then
+      say "Updated $wrapper for $cli."
+    elif [[ -n "$target" ]]; then
+      link_to "$link" "$wrapper"
+    else
+      link_if_absent "$link" "$wrapper"
+    fi
+  fi
+}
+
+# Prefer an installed mise Node. Move links as the selected installation
+# changes and leave files and links outside mise alone.
 converge_node() {
   local root mise link="$BIN_DIR/node" target found
   mise=$(find_mise 2>/dev/null) || mise=""
@@ -472,12 +532,24 @@ converge_node() {
   target=$(readlink "$link" 2>/dev/null) || target=""
   if [[ "$target" == "$root/bin/node" ]]; then
     say "node links to $target."
+  elif link_into_mise_node "$link" "$target" "$root"; then
+    if [[ "$MODE" == check ]]; then
+      say "[dry-run] Would move $link from $target to $root/bin/node."
+    else
+      link_to "$link" "$root/bin/node"
+      say "Moved $link from $target to $root/bin/node."
+    fi
   elif [[ -e "$link" || -L "$link" ]]; then
     say "$link was not installed by this script; leaving it."
+    return 0
   elif [[ "$MODE" == check ]]; then
     say "[dry-run] Would link $link to $root/bin/node."
   else
     link_if_absent "$link" "$root/bin/node"
+  fi
+  if [[ "$MODE" == check || "$(readlink "$link" 2>/dev/null)" == "$root/bin/node" ]]; then
+    converge_node_cli npm "$root"
+    converge_node_cli npx "$root"
   fi
 }
 
@@ -561,7 +633,7 @@ fi
 cat <<EOF
 
 Sign in once per box, as the user the lanes run as (this script signs in to nothing):
-  gh auth status                   GitHub CLI; lanes already need it
+  gh auth status                   GitHub CLI, only when the worker authenticates directly
   codex login --device-auth        Codex for codex-review.sh (headless sign-in)
   coderabbit auth login            CodeRabbit for the local review round
   az login --use-device-code       Azure CLI, if the lanes need Azure
