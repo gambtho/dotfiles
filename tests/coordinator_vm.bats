@@ -11,6 +11,10 @@ setup() {
 }
 
 teardown() {
+  rm -f "${FAKE_HERDR_START_GATE:-}"
+  if [[ -n "${rollback_pid:-}" ]]; then
+    kill "$rollback_pid" 2>/dev/null || true
+  fi
   if [[ -f "${TEST_ROOT:-}/herdr-test-pid" ]]; then
     kill "$(cat "$TEST_ROOT/herdr-test-pid")" 2>/dev/null || true
   fi
@@ -768,7 +772,6 @@ if [ "$*" = "--user start rex.service" ]; then rm -f "$FAKE_REX_DOWN_FILE"; fi'
 
   bash "$SRC/coordinator-runtime.sh" rollback --project demo --yes &
   rollback_pid=$!
-  trap 'rm -f "$FAKE_HERDR_START_GATE"; kill "$rollback_pid" 2>/dev/null || true' EXIT
   for _ in {1..100}; do
     [ -e "$FAKE_HERDR_START_SEEN" ] && break
     /bin/sleep 0.05
@@ -778,7 +781,7 @@ if [ "$*" = "--user start rex.service" ]; then rm -f "$FAKE_REX_DOWN_FILE"; fi'
   lock_status=$status
   rm -f "$FAKE_HERDR_START_GATE"
   wait "$rollback_pid"
-  trap - EXIT
+  rollback_pid=
   [ "$lock_status" -eq 0 ]
 }
 
