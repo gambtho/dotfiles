@@ -157,7 +157,11 @@ setup() {
     and $bash["*/git clone*"] == "allow"
     and $bash["*git *branch * -D*"] == "ask"
     and $bash["*git *worktree remove * -f*"] == "ask"
-    and $bash["*git *commit * --am*"] == "ask"
+    and $bash["git commit * --am*"] == "ask"
+    and $bash["*/git commit * --am*"] == "ask"
+    and $bash["git --no-pager commit --am*"] == "ask"
+    and $bash["*/git --no-pager commit * --am*"] == "ask"
+    and ($bash | has("*git *commit * --am*") | not)
     and ($bash | has("*git *restore *") | not)
     and (
       [
@@ -224,13 +228,16 @@ setup() {
     and $bash["*/gh api *"] == "allow"
     and $bash["*gh *api *-X*"] == "ask"
     and $bash["*gh *api *--method*"] == "ask"
-    and all(["-f", "-F"][]; . as $flag
-      | all([
-          "*gh *api ", "*gh *api * ", "*gh *api *\u0027", "*gh *api *\"",
-          "*gh *api *\\", "*gh *api *`*", "*gh *api *{", "*gh *api *,", "*gh *api *{$*", "*gh *api *,$*",
-          "*gh *api *\t", "*gh *api *\n", "*gh *api $*", "*gh *api * $*",
-          "*gh *api *\u0027$*", "*gh *api *\"$*", "*gh *api *\t$*", "*gh *api *\n$*"
-        ][]; . as $prefix | $bash[$prefix + $flag + "*"] == "ask"))
+    and $bash["gh api -f*"] == "ask"
+    and $bash["*/gh api -f*"] == "ask"
+    and $bash["gh api * -f*"] == "ask"
+    and $bash["*/gh api * -f*"] == "ask"
+    and all([
+        "*gh *api ", "*gh *api * ", "*gh *api *\u0027", "*gh *api *\"",
+        "*gh *api *\\", "*gh *api *`*", "*gh *api *{", "*gh *api *,", "*gh *api *{$*", "*gh *api *,$*",
+        "*gh *api *\t", "*gh *api *\n", "*gh *api $*", "*gh *api * $*",
+        "*gh *api *\u0027$*", "*gh *api *\"$*", "*gh *api *\t$*", "*gh *api *\n$*"
+      ][]; . as $prefix | $bash[$prefix + "-F*"] == "ask")
     and ($bash | has("*gh *api *-f*") | not)
     and ($bash | has("*gh *api *-F*") | not)
     and $bash["*gh *api *--raw-field*"] == "ask"
@@ -703,8 +710,13 @@ setup() {
     and $bash["*rm / *-*r*"] == "deny"
     and $bash["*rm /* *-*r*"] == "deny"
     and $bash["*rm *-*r* /* *"] == "deny"
-    and $bash["*rm * /*/*"] == "ask"
-    and $bash["*rm /*/* *"] == "ask"
+    and $bash["rm * /*/*"] == "ask"
+    and $bash["rm * /*/* *"] == "ask"
+    and $bash["*/rm * /*/*"] == "ask"
+    and $bash["*/rm * /*/* *"] == "ask"
+    and ($bash | has("*rm * /*/*") | not)
+    and ($bash | has("*rm * /*/* *") | not)
+    and ($bash | has("*rm /*/* *") | not)
   ' "$PERMISSION_CONFIG"
   [ "$status" -eq 0 ]
 }

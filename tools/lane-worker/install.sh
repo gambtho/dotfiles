@@ -454,10 +454,10 @@ find_mise() {
 }
 
 # Lanes do not see mise's shims, so they miss Node and Go that mise installed.
-# Prefer an installed mise Node. Like the Python link, leave any existing file
-# or link alone unless it already points at the selected installation.
+# Prefer an installed mise Node. Move links into mise's Node installs as the
+# selected installation changes; leave files and links outside mise alone.
 converge_node() {
-  local root mise link="$BIN_DIR/node" target found
+  local root mise installs resolved_installs resolved_target relative link="$BIN_DIR/node" target found
   mise=$(find_mise 2>/dev/null) || mise=""
   if [[ -z "$mise" ]] ||
     ! root=$(cd "$HOME" && "$mise" where node 2>/dev/null </dev/null) || [[ ! -x "$root/bin/node" ]]; then
@@ -469,9 +469,27 @@ converge_node() {
     fi
     return 0
   fi
+  installs=${root%/*}
   target=$(readlink "$link" 2>/dev/null) || target=""
+  resolved_installs=$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$installs")
+  if [[ "$target" == /* ]]; then
+    resolved_target=$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$target")
+  else
+    resolved_target=$(python3 -I -c 'import os, sys; print(os.path.realpath(os.path.join(sys.argv[1], sys.argv[2])))' \
+      "$(dirname "$link")" "$target")
+  fi
+  relative=${resolved_target#"$resolved_installs/"}
   if [[ "$target" == "$root/bin/node" ]]; then
     say "node links to $target."
+  elif [[ -L "$link" && "$resolved_installs" == */installs/node &&
+    "$relative" != "$resolved_target" && "$relative" == */bin/node &&
+    "${relative%/bin/node}" != */* && -n "${relative%/bin/node}" ]]; then
+    if [[ "$MODE" == check ]]; then
+      say "[dry-run] Would move $link from $target to $root/bin/node."
+    else
+      link_to "$link" "$root/bin/node"
+      say "Moved $link from $target to $root/bin/node."
+    fi
   elif [[ -e "$link" || -L "$link" ]]; then
     say "$link was not installed by this script; leaving it."
   elif [[ "$MODE" == check ]]; then

@@ -7,6 +7,7 @@ export type RexStateEvent = {
   state: RexState;
   kind?: BlockedKind;
   message?: string;
+  source?: "lane-card";
 };
 
 type RexAgentStateOptions = {
@@ -58,15 +59,34 @@ export default function installRexAgentState(
     isTTY();
   if (!enabled) return;
 
+  let pendingLaneCardReport: ReturnType<typeof setImmediate> | undefined;
+
   pi.events.on("dotfiles:pi-agent-state", (raw) => {
     const event = raw as RexStateEvent | undefined;
     if (!event || !["idle", "working", "done", "blocked"].includes(event.state)) {
       return;
     }
-    try {
-      write(rexProgramStatusReport(event));
-    } catch {
-      // Status is best-effort and must not interrupt Pi or Herdr reporting.
+    const report = () => {
+      try {
+        write(rexProgramStatusReport(event));
+      } catch {
+        // Status is best-effort and must not interrupt Pi or Herdr reporting.
+      }
+    };
+    if (event.source === "lane-card") {
+      if (pendingLaneCardReport) clearImmediate(pendingLaneCardReport);
+      // Pi's TUI writes its native turn-done OSC after agent_settled listeners.
+      // Let that trailing report land first, then publish the card state last.
+      pendingLaneCardReport = setImmediate(() => {
+        pendingLaneCardReport = undefined;
+        report();
+      });
+    } else {
+      if (pendingLaneCardReport) {
+        clearImmediate(pendingLaneCardReport);
+        pendingLaneCardReport = undefined;
+      }
+      report();
     }
   });
 }

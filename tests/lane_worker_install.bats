@@ -526,14 +526,57 @@ mise_node_version() {
   run bash "$INSTALLER" --apply
   [[ "$output" == *"node links to $MISE_NODE/bin/node."* ]]
 
-  # As with the Python link, an existing symlink is not replaced when the
-  # selected runtime moves. Removing a foreign entry is an operator action.
+  # A link to another mise Node version follows the selected runtime. Check
+  # mode reports the move without changing the link.
+  OLD_NODE="$MISE_NODE/bin/node"
   mise_node_version 24.11.2
-  rm -rf "$MISE_NODE"
   export MISE_NODE="$MISE_INSTALLS/node/24.11.2"
+  run bash "$INSTALLER" --check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[dry-run] Would move $HOME/.local/bin/node from $OLD_NODE to $MISE_NODE/bin/node."* ]]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$OLD_NODE" ]
   run bash "$INSTALLER" --apply
   [ "$status" -eq 0 ]
-  [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_INSTALLS/node/24.11.1/bin/node" ]
+  [[ "$output" == *"Moved $HOME/.local/bin/node from $OLD_NODE to $MISE_NODE/bin/node."* ]]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_NODE/bin/node" ]
+}
+
+@test "node replaces a dangling link into mise's Node installs" {
+  system_jq
+  stub_mise_node
+  mise_node_version 24.11.2
+  export MISE_NODE="$MISE_INSTALLS/node/24.11.2"
+  OLD_NODE="$MISE_INSTALLS/node/24.11.1/bin/node"
+  mkdir -p "$HOME/.local/bin"
+  ln -s "$OLD_NODE" "$HOME/.local/bin/node"
+
+  run bash "$INSTALLER" --apply
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Moved $HOME/.local/bin/node from $OLD_NODE to $MISE_NODE/bin/node."* ]]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_NODE/bin/node" ]
+  [ "$("$HOME/.local/bin/node")" = "node 24.11.2" ]
+}
+
+@test "node adopts a relative link into another mise Node version" {
+  system_jq
+  stub_mise_node
+  mise_node_version 24.11.2
+  export MISE_NODE="$MISE_INSTALLS/node/24.11.2"
+  OLD_NODE="$MISE_INSTALLS/node/24.11.1/bin/node"
+  mkdir -p "$(dirname "$OLD_NODE")" "$HOME/.local/bin"
+  printf '#!/bin/sh\necho old node\n' >"$OLD_NODE"
+  chmod +x "$OLD_NODE"
+  RELATIVE_NODE=$(python3 -I -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' \
+    "$OLD_NODE" "$HOME/.local/bin")
+  ln -s "$RELATIVE_NODE" "$HOME/.local/bin/node"
+
+  run bash "$INSTALLER" --apply
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Moved $HOME/.local/bin/node from $RELATIVE_NODE to $MISE_NODE/bin/node."* ]]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_NODE/bin/node" ]
+  [ "$("$HOME/.local/bin/node")" = "node 24.11.2" ]
 }
 
 @test "node publication does not overwrite an entry created concurrently" {
@@ -595,27 +638,45 @@ mise_node_version() {
   [ "$status" -eq 0 ]
   [ "$("$HOME/.local/bin/node")" = "own node" ]
 
-  # A foreign link nested below the mise Node directory is not ours to move;
-  # Bash's `*` spans slashes, so this also proves the ownership match is exact.
+  # A link outside mise remains foreign, even while mise has a selected Node.
   rm "$HOME/.local/bin/node"
-  FOREIGN_NODE="$MISE_INSTALLS/node/scratch/custom/bin/node"
-  mkdir -p "$(dirname "$FOREIGN_NODE")"
+  FOREIGN_NODE="$TEST_ROOT/foreign-node"
   printf '#!/bin/sh\necho foreign node\n' >"$FOREIGN_NODE"
   chmod +x "$FOREIGN_NODE"
   ln -s "$FOREIGN_NODE" "$HOME/.local/bin/node"
   run bash "$INSTALLER" --apply
   [ "$status" -eq 0 ]
+  [[ "$output" == *"$HOME/.local/bin/node was not installed by this script; leaving it."* ]]
   [ "$(readlink "$HOME/.local/bin/node")" = "$FOREIGN_NODE" ]
 
-  # Shape alone cannot prove ownership: a manually linked old mise version is
-  # still foreign and must not be relinked to the currently selected version.
+  # A target with parent segments that escapes the installs directory is foreign.
+  ESCAPED_NODE="$MISE_INSTALLS/node/../../escape/bin/node"
+  mkdir -p "$MISE_INSTALLS/escape/bin"
+  printf '#!/bin/sh\necho escaped node\n' >"$MISE_INSTALLS/escape/bin/node"
+  chmod +x "$MISE_INSTALLS/escape/bin/node"
   rm "$HOME/.local/bin/node"
-  mise_node_version 24.10.0
-  FOREIGN_NODE="$MISE_INSTALLS/node/24.10.0/bin/node"
-  ln -s "$FOREIGN_NODE" "$HOME/.local/bin/node"
+  ln -s "$ESCAPED_NODE" "$HOME/.local/bin/node"
   run bash "$INSTALLER" --apply
   [ "$status" -eq 0 ]
-  [ "$(readlink "$HOME/.local/bin/node")" = "$FOREIGN_NODE" ]
+  [[ "$output" == *"$HOME/.local/bin/node was not installed by this script; leaving it."* ]]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$ESCAPED_NODE" ]
+
+  # A custom mise path is not an installs directory. Links to its siblings are
+  # external and must remain untouched.
+  rm "$HOME/.local/bin/node"
+  export MISE_NODE="$TEST_ROOT/custom-node"
+  mkdir -p "$MISE_NODE/bin"
+  printf '#!/bin/sh\necho custom node\n' >"$MISE_NODE/bin/node"
+  chmod +x "$MISE_NODE/bin/node"
+  CUSTOM_FOREIGN_NODE="$TEST_ROOT/other-node/bin/node"
+  mkdir -p "$(dirname "$CUSTOM_FOREIGN_NODE")"
+  printf '#!/bin/sh\necho custom foreign node\n' >"$CUSTOM_FOREIGN_NODE"
+  chmod +x "$CUSTOM_FOREIGN_NODE"
+  ln -s "$CUSTOM_FOREIGN_NODE" "$HOME/.local/bin/node"
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$HOME/.local/bin/node was not installed by this script; leaving it."* ]]
+  [ "$(readlink "$HOME/.local/bin/node")" = "$CUSTOM_FOREIGN_NODE" ]
 }
 
 # A fake mise whose `mise where go` names $MISE_GO when that has bin/go, as

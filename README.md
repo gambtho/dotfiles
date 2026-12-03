@@ -176,11 +176,12 @@ it by hand, copy the template, replace `IDENTITY_SLUG` with the slug, and fill
 in the real name, email, and absolute signing-key path.
 
 `bin/gh` is a PATH shim (installed ahead of the real `gh`, see the symlink
-table below) that resolves the current repository's remote owner and exports
-`GH_CONFIG_DIR` before exec'ing the real binary — so `gh` behaves correctly
+table below) that resolves `-R`/`--repo` first, then `GH_REPO`, and otherwise
+the current repository's remote owner, then exports `GH_CONFIG_DIR` before
+exec'ing the real binary — so `gh` behaves correctly outside a checkout and
 from scripts, editors, and AI tool shells, not just interactive zsh. It
-refuses to run rather than guess when a repository has remotes under two
-different mapped owners.
+refuses to run rather than guess when the current repository is the source of
+routing and has remotes under two different mapped owners.
 `gh auth setup-git` writes to `~/.gitconfig.local` unless `GIT_CONFIG_GLOBAL` is already set; `auth login` is not redirected because its helper reads influence credential-store selection. Login leaves Git's config alone when it finds gh's own helper, which the tracked config sets; if it changes a tracked global config anyway, the shim says so and how to undo it without losing earlier edits. Only the shim does this: a shell without `~/.dotfiles/bin` first on PATH (such as a plain `ssh host 'gh ...'`) runs the real `gh`, which writes through `~/.gitconfig` into the tracked file.
 
 `GH_CONFIG_DIR` also partitions **non-repo** `gh` state, not just
