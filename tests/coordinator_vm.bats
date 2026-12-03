@@ -608,6 +608,8 @@ make_move_stubs() {
   export FAKE_HERDR_PROCESS="$TEST_ROOT/herdr-process"
   export FAKE_HERDR_PID_FILE="$TEST_ROOT/herdr-test-pid"
   export FAKE_HERDR_NEW_PID_FILE="$TEST_ROOT/herdr-new-test-pid"
+  export FAKE_HERDR_START_GATE="$TEST_ROOT/herdr-start-gate"
+  export FAKE_HERDR_START_SEEN="$TEST_ROOT/herdr-start-seen"
   export FAKE_SESSION_KNOWN=1
   export FAKE_PROJECT_CWD="$TEST_ROOT"
   export FAKE_PROCESS_COPIES=0
@@ -655,6 +657,8 @@ case "$*" in
     printf "{\"result\":{\"workspace\":{\"workspace_id\":\"w8\"},\"root_pane\":{\"pane_id\":\"w8:p1\"}}}\n" ;;
   "agent start "*)
     [ "${FAKE_HERDR_START_FAIL:-0}" != 1 ] || exit 1
+    touch "$FAKE_HERDR_START_SEEN"
+    while [ -e "$FAKE_HERDR_START_GATE" ]; do /bin/sleep 0.05; done
     touch "$FAKE_HERDR_PROCESS"
     /bin/sleep 60 >/dev/null 2>&1 &
     printf "%s\n" "$!" >"$FAKE_HERDR_NEW_PID_FILE"
@@ -753,6 +757,27 @@ if [ "$*" = "--user start rex.service" ]; then rm -f "$FAKE_REX_DOWN_FILE"; fi'
   run bash "$SRC/coordinator-runtime.sh" rollback --project coordinators
   [ "$status" -ne 0 ]
   [[ "$output" == *"no move record exists"* ]]
+}
+
+@test "rollback releases the shared Rex lock before recovering Herdr" {
+  make_move_stubs
+  run bash "$SRC/coordinator-runtime.sh" move --project demo --cwd "$TEST_ROOT" \
+    --herdr-workspace w7 --claude-session 11111111-1111-4111-8111-111111111111 --yes
+  [ "$status" -eq 0 ]
+  touch "$FAKE_HERDR_START_GATE"
+
+  bash "$SRC/coordinator-runtime.sh" rollback --project demo --yes &
+  rollback_pid=$!
+  for _ in {1..100}; do
+    [ -e "$FAKE_HERDR_START_SEEN" ] && break
+    /bin/sleep 0.05
+  done
+  [ -e "$FAKE_HERDR_START_SEEN" ]
+  run flock -n "$XDG_STATE_HOME/dotfiles/coordinator-runtime/.shared-rex-session.lock" true
+  lock_status=$status
+  rm -f "$FAKE_HERDR_START_GATE"
+  wait "$rollback_pid"
+  [ "$lock_status" -eq 0 ]
 }
 
 @test "rollback recovers a legacy coordinators project without locking itself" {

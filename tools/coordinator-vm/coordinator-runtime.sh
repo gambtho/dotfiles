@@ -852,6 +852,7 @@ case "$command" in
       fi
     fi
     wait_for_processes 0 || die 'Rex closed but a resumed Claude process still runs; Herdr was not started'
+    exec 7>&-
 
     if [[ "$reuse_workspace" != true ]]; then
       workspaces=$(herdr_workspaces) || die 'could not verify Herdr restore state'
