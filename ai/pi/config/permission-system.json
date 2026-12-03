@@ -405,7 +405,7 @@
       "dirname *": "allow",
       "readlink *": "allow",
       "realpath *": "allow",
-      "sha256sum *": "allow",
+      "sha256sum *": "ask",
       "md5sum *": "allow",
       "jq *": "allow",
       "yq *": "allow",
