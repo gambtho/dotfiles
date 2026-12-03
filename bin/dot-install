@@ -209,6 +209,7 @@ setup_shell() {
 # ── Phase 4: Git setup ────────────────────────────────────────────────────────
 
 setup_git() {
+  converge_github_credentials "$DOTFILES_ROOT" "$HOME" || return
   bash "$DOTFILES_ROOT/core/git/install.sh"
 }
 

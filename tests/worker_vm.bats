@@ -113,6 +113,9 @@ render_cloud_init() {
   bash -n "$TEST_ROOT/runcmd.sh"
   bash -n "$SRC/install-heavy.sh"
   bash -n "$SRC/install-claude.sh"
+  forge_line=$(grep -nF 'touch "$home/.dotfiles-controller-forge"' "$RENDERED" | cut -d: -f1)
+  bootstrap_line=$(grep -nF 'libexec/bootstrap --non-interactive' "$RENDERED" | cut -d: -f1)
+  [ "$forge_line" -lt "$bootstrap_line" ]
   claude_line=$(grep -nF 'tools/worker-vm/install-claude.sh' "$RENDERED" | cut -d: -f1)
   lane_line=$(grep -nF 'tools/lane-worker/install.sh" --apply' "$RENDERED" | cut -d: -f1)
   sandbox_line=$(grep -nF 'tools/lane-worker/codex-sandbox.sh" --apply' "$RENDERED" | cut -d: -f1)
