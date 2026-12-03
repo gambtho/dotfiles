@@ -947,24 +947,24 @@ function shellExpansionNames(command) {
   }
   return names;
 }
-function validatedLoopVariables(loop) {
-  const variables = new Set([loop.variable]); for (const command of loop.commands) {
+function validatedLoopVariables(loop, beforeIndex) {
+  const variables = new Set([loop.variable]); for (const command of loop.commands.slice(0, beforeIndex)) {
     const assignment = command.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/); if (!assignment) continue; const value = assignment[2];
-    const direct = value.match(/^\$([A-Za-z_][A-Za-z0-9_]*)$/)?.[1] ?? value.match(/^\$\{([A-Za-z_][A-Za-z0-9_]*)[#%]{1,2}[^$`{}]*\}$/)?.[1]; if (direct && variables.has(direct)) variables.add(assignment[1]);
+    const direct = value.match(/^\$([A-Za-z_][A-Za-z0-9_]*)$/)?.[1] ?? value.match(/^\$\{([A-Za-z_][A-Za-z0-9_]*)[#%]{1,2}[^$`{}]*\}$/)?.[1]; if (direct && variables.has(direct)) variables.add(assignment[1]); else variables.delete(assignment[1]);
   }
   return variables;
 }
-function literalizeValidatedLoopCommand(command, loop) {
+function literalizeValidatedLoopCommand(command, loop, commandIndex) {
   const names = shellExpansionNames(command); if (!names.size || hasUnquotedSimpleVariableExpansion(command)) return undefined;
-  const validated = validatedLoopVariables(loop); if ([...names].some((name) => !validated.has(name))) return undefined;
+  const validated = validatedLoopVariables(loop, commandIndex); if ([...names].some((name) => !validated.has(name))) return undefined;
   return literalSafeVariableExpansions(command);
 }
-function commandUnitIsAllowed(command, authorize, cwd, repo, loop) {
+function commandUnitIsAllowed(command, authorize, cwd, repo, loop, commandIndex) {
   if (loop && loopVariableReference(command, loop.variable)) return loop.items.every((item) => {
     const expanded = expandedLoopCommand(command, loop.variable, item); return Boolean(expanded && authorize(expanded).kind === "allow");
   });
   if (command === "exit" || /^exit\s+[01]$/.test(command) || safeVariableAssignment(command, authorize, cwd, repo)) return true;
-  const validatedLoop = loop ? literalizeValidatedLoopCommand(command, loop) : undefined;
+  const validatedLoop = loop ? literalizeValidatedLoopCommand(command, loop, commandIndex) : undefined;
   if (validatedLoop !== undefined) return authorize(validatedLoop).kind === "allow";
   return safeReadOnlyChainUnit(command, cwd, repo) || authorize(command).kind === "allow";
 }
@@ -999,7 +999,7 @@ function chainIsConservative(fullCommand, askingUnits, cwd, repo, authorize) {
       return invocation.words[1] === "branch" && (invocation.words.length !== 3 || invocation.words[2] !== "--show-current");
     })
   ) return false;
-  return normalizedAsking.every((unit) => commands.includes(unit)) && commands.every((command) => commandUnitIsAllowed(command, authorize, cwd, repo, loop));
+  return normalizedAsking.every((unit) => commands.includes(unit)) && commands.every((command, index) => commandUnitIsAllowed(command, authorize, cwd, repo, loop, index));
 }
 function reviewThreadMutationVariable(source) {
   const tokens = graphqlTokens(source); if (!tokens || tokens[0]?.text !== "mutation" || tokens[0]?.kind !== "name") return undefined; const variableStart = tokens[1]?.kind === "name" ? 2 : 1;
