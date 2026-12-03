@@ -25,6 +25,8 @@ GitHub, model or Azure sign-in.
 
 | File | Purpose |
 |---|---|
+| `replacement.bicep` | A new dedicated NAT network and one D8 general worker in a single deployment |
+| `deploy-replacement.sh` | Preview or deploy the bootstrap only in an empty resource group |
 | `worker.bicep` | One VM, NIC and deny-all-inbound NSG in an existing subnet |
 | `network.bicep` | One-time VNet, subnet, NSG, static IP and NAT Gateway |
 | `cloud-init.yaml` | Secret-free, reviewable first boot with profile/revision placeholders |
@@ -69,6 +71,41 @@ already contains the exact reviewed files. Fetch that branch, then compare the
 remote-tracking SHA with the separately approved revision before rendering. Do not
 render a local lane or worktree-only commit. The rendered file is safe to inspect
 and contains no sign-in material.
+
+## Bootstrap a new network with one D8 worker
+
+Use `replacement.bicep` only for a dedicated new network. It uses the existing
+network and worker modules and the `general` cloud-init profile. It creates one
+`Standard_D8as_v5` (32 GiB) VM with a 128-GiB Premium SSD. It does not change the
+default D16 profile or allow the heavy profile on a D8.
+
+Use the worker parameter preparation below, but keep only `location`, `vmName`,
+`ubuntuImageVersion`, `adminUsername`, `adminSshPublicKey` and `cloudInit`.
+Add `vnetName` for the dedicated new network and `addressPrefix` and
+`subnetAddressPrefix` for the approved CIDRs. Optionally set `subnetName`. Do not
+pass IDs for an existing network. Use the operator's public SSH key.
+
+Compile `replacement.bicep` as well as both modules. Azure requires the resource
+group to exist even for what-if; if absent, get approval before creating the
+empty group. Use a group reserved for this deployment with no concurrent changes.
+Run the preview first. Run `create` only after the owner approves the full diff:
+
+```sh
+bash tools/worker-vm/deploy-replacement.sh what-if <SUBSCRIPTION> <WORKER_RG> worker-parameters.json
+bash tools/worker-vm/deploy-replacement.sh create <SUBSCRIPTION> <WORKER_RG> worker-parameters.json
+```
+
+Expect only creates: one VM, one NIC without a public IP, two deny-inbound NSGs,
+and one VNet/subnet with its NAT gateway and one NAT-only public IP. The VM's OS
+disk is created from the pinned image. Both commands check the group is empty.
+Do not bypass that check or retry a partial deployment over existing resources:
+review the existing state and use the existing-network path if keeping it.
+
+Use **First boot** below for verification, manual Tailscale enrollment, host-key
+pinning and pairing. Reboot once when no lanes are active, then check the same
+host key and paired status before the workload trial. Use the existing-network
+worker template for subsequent replacements; the network module treats its
+subnet list as authoritative.
 
 ## Create the shared network once
 
