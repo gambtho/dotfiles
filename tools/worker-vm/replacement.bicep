@@ -3,7 +3,7 @@ targetScope = 'resourceGroup'
 metadata description = 'Create a dedicated NAT network and one general D8 worker in the same resource group.'
 
 param location string = resourceGroup().location
-param vnetName string = 'worker-fleet-vnet'
+param vnetName string
 param subnetName string = 'workers'
 param addressPrefix string
 param subnetAddressPrefix string
