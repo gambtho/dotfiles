@@ -241,10 +241,10 @@ unlock finishes, so never resume coordinator work until the check passes.
 
 ### 7. Pilot and move one project
 
-Keep one Herdr workspace and one Rex session per project. The Rex session is the
-project name and its coordinator tab is `coordinator · claude`. Rex starts
-Claude outside tmux so Claude's native OSC 7501 events show working, blocked and
-done states in the app.
+Keep one Herdr workspace per project until it moves. Moved coordinators share one
+Rex session named `coordinators`, with one project-named Rex window each. The app
+displays that window as a tab. Rex starts Claude outside tmux so Claude's native
+OSC 7501 events show working, blocked and done states in the app.
 
 Push the coordinator folder, finish its current turn, and record the Claude
 session ID and Herdr workspace ID. The workspace ID is visible in
@@ -272,23 +272,26 @@ gh api user --jq .login
 ```
 
 Nothing changes without `--yes`. The dry run verifies that Herdr knows that
-Claude session and shows the close, Rex create and one-process checks. After
-reviewing it, repeat the same command with `--yes`. Before closing Herdr, the
-script writes a recovery record under
+Claude session and shows the close, Rex window create and one-process checks.
+After reviewing it, repeat the same command with `--yes`. Before closing Herdr,
+the script writes a recovery record under
 `~/.local/state/dotfiles/coordinator-runtime`. It then closes the Herdr
-workspace, refuses if its restore record survives, creates the named Rex
-session and tab with `claude --resume`, and checks for one resumed process. It
-refuses if the session ID is unknown or two resumed copies appear. If the move
+workspace, refuses if its restore record survives, and resumes `claude` in a
+window labelled for the project. The first move creates the `coordinators` Rex
+session with that project window as its initial window; later moves add one tab
+to the existing session. It checks for one resumed process and refuses if the
+session or window identity is unknown or two resumed copies appear. If the move
 stops after closing Herdr, do not repeat it: run the rollback command below to
 recover from the saved record.
 
-Tom then opens the Rex app, adds the VM's existing Tailscale address as
-`http://TAILNET_NAME:7297`, and selects the one project session. Run one full
-coordinator cycle: working, a real blocked question or permission, the answer,
-done, state/report persistence and one `lane` command. Check that Herdr has no
-workspace for the project and that the Rex tab holds the same transcript and
-last decision. Pilot only this project until that cycle is accepted; then move
-the next one.
+Open the Rex app, add the VM's existing Tailscale address as
+`http://TAILNET_NAME:7297`, and select the `coordinators` session and the project
+window shown as a tab. Run one full coordinator cycle: working, a real blocked
+question or permission, the answer, done, state/report persistence and one
+`lane` command.
+Check that Herdr has no workspace for the project and that the Rex tab holds the
+same transcript and last decision. Pilot only this project until that cycle is
+accepted; then move the next one.
 
 Rollback keeps the same Claude transcript and requires the same single-owner
 check. If Rex is down, check the keyring first and explicitly start `rex.service`
@@ -300,11 +303,19 @@ other saved sessions. Then:
 ~/.dotfiles/tools/coordinator-vm/coordinator-runtime.sh rollback --project PROJECT --yes
 ```
 
-The first line is a dry run. The applied command kills the Rex session, verifies
-its restore record is gone, recreates one Herdr workspace in the same folder,
-starts `claude --resume` there and updates the local move record. Do not open a
-fresh Claude conversation when resume fails. Keep Herdr installed and enabled
-through the pilot and every rollback.
+The first line is a dry run. The applied command closes only the project's Rex
+window and verifies that window is gone; the `coordinators` session and every
+other project tab stay running. It then recreates one Herdr workspace in the same
+folder, starts `claude --resume` there and updates the local move record. Old
+move records that name a removed per-project session are resolved from the
+project-labelled window in `coordinators`, or refused if that window cannot be
+identified. Do not open a fresh Claude conversation when resume fails. Keep
+Herdr installed and enabled through the pilot and every rollback.
+
+Use this window-aware version to roll back every move whose record has a
+`rex-window` or `rex-window-moving` runtime before replacing the script with an
+older copy. Older scripts refuse those shared-window markers, so a script-only
+downgrade cannot safely recover those moves.
 
 ## Rebuild or remove
 
