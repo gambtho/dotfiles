@@ -312,9 +312,9 @@ project-labelled window in `coordinators`, or refused if that window cannot be
 identified. Do not open a fresh Claude conversation when resume fails. Keep
 Herdr installed and enabled through the pilot and every rollback.
 
-Use this window-aware version to finish or roll back every shared-session move
-before replacing it with an older copy of the script. New recovery records use
-shared-window runtime markers that older scripts refuse, so a script-only
+Use this window-aware version to roll back every move whose record has a
+`rex-window` or `rex-window-moving` runtime before replacing the script with an
+older copy. Older scripts refuse those shared-window markers, so a script-only
 downgrade cannot safely recover those moves.
 
 ## Rebuild or remove

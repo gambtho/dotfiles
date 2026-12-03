@@ -828,7 +828,9 @@ case "$command" in
         write_state rex-window-moving "$rex_session" '' ''
         closed_rex_session=$rex_session
         closed_rex_window=$rex_window
-        rex window close "$closed_rex_window" -s "$closed_rex_session" 9>&- 8>&- 7>&-
+        if ! rex window close "$closed_rex_window" -s "$closed_rex_session" 9>&- 8>&- 7>&-; then
+          die 'Rex did not finish closing the project window; recovery state is saved; run rollback again'
+        fi
         sessions=$(rex_sessions) || die 'could not verify Rex restore state after closing the window'
         present=$(jq -er --arg id "$closed_rex_session" \
           'any(.[]; (.session_id // .id // "") == $id) | tostring' <<<"$sessions")

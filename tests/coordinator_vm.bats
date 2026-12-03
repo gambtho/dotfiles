@@ -768,6 +768,7 @@ if [ "$*" = "--user start rex.service" ]; then rm -f "$FAKE_REX_DOWN_FILE"; fi'
 
   bash "$SRC/coordinator-runtime.sh" rollback --project demo --yes &
   rollback_pid=$!
+  trap 'rm -f "$FAKE_HERDR_START_GATE"; kill "$rollback_pid" 2>/dev/null || true' EXIT
   for _ in {1..100}; do
     [ -e "$FAKE_HERDR_START_SEEN" ] && break
     /bin/sleep 0.05
@@ -777,6 +778,7 @@ if [ "$*" = "--user start rex.service" ]; then rm -f "$FAKE_REX_DOWN_FILE"; fi'
   lock_status=$status
   rm -f "$FAKE_HERDR_START_GATE"
   wait "$rollback_pid"
+  trap - EXIT
   [ "$lock_status" -eq 0 ]
 }
 
@@ -967,6 +969,7 @@ if [ "$*" = "--user start rex.service" ]; then rm -f "$FAKE_REX_DOWN_FILE"; fi'
   FAKE_REX_WINDOW_CLOSE_LOST=1 run bash "$SRC/coordinator-runtime.sh" \
     rollback --project demo --yes
   [ "$status" -ne 0 ]
+  [[ "$output" == *"Rex did not finish closing the project window"* ]]
   [ ! -e "$FAKE_REX_SESSION_PRESENT" ]
 
   run bash "$SRC/coordinator-runtime.sh" rollback --project demo --yes
