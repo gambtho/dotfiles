@@ -21,6 +21,13 @@ param profile string
 @description('Azure VM size. The heavy memory slice is valid for the approved 64-GiB class.')
 param vmSize string = 'Standard_D16as_v5'
 
+@allowed([
+  ''
+  'Standard_D8as_v5'
+])
+@description('Optional 32-GiB size override for the general profile only.')
+param generalVmSize string = ''
+
 @minValue(32)
 @description('OS disk size in GiB.')
 param osDiskSizeGB int = 256
@@ -53,6 +60,7 @@ param subnetId string
 @description('Existing NAT Gateway resource ID, retained in the deployment output for operator verification.')
 param natGatewayId string
 
+var selectedVmSize = empty(generalVmSize) ? vmSize : (profile == 'general' ? generalVmSize : fail('generalVmSize is not supported by the heavy profile'))
 var nsgName = '${vmName}-nsg'
 var nicName = '${vmName}-nic'
 var vnetIdParts = split(vnetId, '/')
@@ -127,7 +135,7 @@ resource vm 'Microsoft.Compute/virtualMachines@2024-07-01' = {
   }
   properties: {
     hardwareProfile: {
-      vmSize: vmSize
+      vmSize: selectedVmSize
     }
     securityProfile: {
       securityType: 'TrustedLaunch'

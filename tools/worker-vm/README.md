@@ -25,6 +25,7 @@ GitHub, model or Azure sign-in.
 
 | File | Purpose |
 |---|---|
+| `replacement.bicep` | A new dedicated NAT network and one D8 general worker in a single deployment |
 | `worker.bicep` | One VM, NIC and deny-all-inbound NSG in an existing subnet |
 | `network.bicep` | One-time VNet, subnet, NSG, static IP and NAT Gateway |
 | `cloud-init.yaml` | Secret-free, reviewable first boot with profile/revision placeholders |
@@ -69,6 +70,34 @@ already contains the exact reviewed files. Fetch that branch, then compare the
 remote-tracking SHA with the separately approved revision before rendering. Do not
 render a local lane or worktree-only commit. The rendered file is safe to inspect
 and contains no sign-in material.
+
+## Bootstrap a new network with one D8 worker
+
+Use `replacement.bicep` only for a dedicated new network. It uses the existing
+network and worker modules and the `general` cloud-init profile. It creates one
+`Standard_D8as_v5` (32 GiB) VM with a 128-GiB Premium SSD. It does not change the
+default D16 profile or allow the heavy profile on a D8.
+
+Use the worker parameter preparation below, but keep only `location`, `vmName`,
+`ubuntuImageVersion`, `adminUsername`, `adminSshPublicKey` and `cloudInit`.
+Add `addressPrefix` and `subnetAddressPrefix` with the approved new network and
+subnet CIDRs. Optionally set `vnetName` and `subnetName`. Do not pass IDs for an
+existing network. The admin SSH key must be the operator's public key.
+
+Compile `replacement.bicep` as well as both modules. Run the group-level preview
+below with `replacement.bicep` in place of `worker.bicep`. Azure requires the
+resource group to exist even for what-if; if absent, creating the empty group is
+itself a cloud change and must be approved first. Review the full diff before
+approval to deploy. Expect one VM, one NIC without a public IP, two deny-inbound
+NSGs, and one VNet/subnet with its NAT gateway and one NAT-only public IP. The
+VM's OS disk is created from the pinned image. Use incremental deployment.
+
+Use **First boot** below for verification, manual Tailscale enrollment, host-key
+pinning and pairing. Reboot once when no lanes are active, then check the same
+host key and paired status before the workload trial. On a rerun, the network
+module treats its subnet list as authoritative. Do not use this entry point
+against a network that has been shared or extended; use the existing-network
+worker template for subsequent replacements.
 
 ## Create the shared network once
 
