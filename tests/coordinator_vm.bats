@@ -11,9 +11,15 @@ setup() {
 }
 
 teardown() {
-  rm -f "${FAKE_HERDR_START_GATE:-}"
+  rm -f "${FAKE_HERDR_START_GATE:-}" "${FAKE_REX_NEW_GATE:-}"
+  if [[ -f "${FAKE_REX_CLIENT_PID_FILE:-}" ]]; then
+    kill "$(cat "$FAKE_REX_CLIENT_PID_FILE")" 2>/dev/null || true
+  fi
   if [[ -n "${rollback_pid:-}" ]]; then
     kill "$rollback_pid" 2>/dev/null || true
+  fi
+  if [[ -n "${move_pid:-}" ]]; then
+    kill "$move_pid" 2>/dev/null || true
   fi
   if [[ -f "${TEST_ROOT:-}/herdr-test-pid" ]]; then
     kill "$(cat "$TEST_ROOT/herdr-test-pid")" 2>/dev/null || true
@@ -614,6 +620,10 @@ make_move_stubs() {
   export FAKE_HERDR_NEW_PID_FILE="$TEST_ROOT/herdr-new-test-pid"
   export FAKE_HERDR_START_GATE="$TEST_ROOT/herdr-start-gate"
   export FAKE_HERDR_START_SEEN="$TEST_ROOT/herdr-start-seen"
+  export FAKE_REX_NEW_GATE="$TEST_ROOT/rex-new-gate"
+  export FAKE_REX_NEW_SEEN="$TEST_ROOT/rex-new-seen"
+  export FAKE_REX_CLIENT_PID_FILE="$TEST_ROOT/rex-client-pid"
+  export FAKE_SESSION_LIST_COUNT_FILE="$TEST_ROOT/rex-session-list-count"
   export FAKE_SESSION_KNOWN=1
   export FAKE_PROJECT_CWD="$TEST_ROOT"
   export FAKE_PROCESS_COPIES=0
@@ -673,7 +683,11 @@ esac'
 printf "rex %s\n" "$*" >>"$FAKE_CALLS"
 case "$*" in
   "session new "*)
-    touch "$FAKE_REX_SHARED_SESSION_PRESENT" "$FAKE_REX_SESSION_PRESENT"
+    if [ -e "$FAKE_REX_NEW_GATE" ]; then
+      printf "%s\n" "$$" >"$FAKE_REX_CLIENT_PID_FILE"
+    fi
+    touch "$FAKE_REX_SHARED_SESSION_PRESENT" "$FAKE_REX_SESSION_PRESENT" "$FAKE_REX_NEW_SEEN"
+    while [ -e "$FAKE_REX_NEW_GATE" ]; do /bin/sleep 0.05; done
     /bin/sleep 60 >/dev/null 2>&1 &
     printf "%s\n" "$!" >"$FAKE_REX_PID_FILE"
     [ "${FAKE_REX_NEW_FAIL:-0}" != 1 ] || exit 1
@@ -716,6 +730,15 @@ case "$*" in
     printf "{\"foreground\":{\"pid\":%s,\"name\":\"%s\",\"cwd\":\"%s\"}}\n" "$(cat "$FAKE_REX_PID_FILE")" "${FAKE_REX_PROCESS_NAME:-claude}" "$FAKE_PROJECT_CWD" ;;
   "session ls --json")
     [ ! -e "$FAKE_REX_DOWN_FILE" ] || exit 1
+    count=0
+    [ ! -f "$FAKE_SESSION_LIST_COUNT_FILE" ] || count=$(cat "$FAKE_SESSION_LIST_COUNT_FILE")
+    count=$((count + 1))
+    printf "%s\n" "$count" >"$FAKE_SESSION_LIST_COUNT_FILE"
+    if [ "${FAKE_PENDING_CREATE_AFTER_LOCK:-0}" = 1 ] && [ "$count" -ge 2 ]; then
+      mkdir -p "$XDG_STATE_HOME/dotfiles/coordinator-runtime"
+      printf "{\"project\":\"other\",\"runtime\":\"rex-window-moving\",\"rex_session\":\"\",\"rex_create_requested\":true}\n" \
+        >"$XDG_STATE_HOME/dotfiles/coordinator-runtime/other.json"
+    fi
     if [ "${FAKE_REX_LIST_MALFORMED:-0}" = 1 ]; then printf "not-json\n"
     elif [ "${FAKE_REX_LEGACY_SESSION:-0}" = 1 ]; then printf "{\"sessions\":[{\"session_id\":\"session:rex-1\",\"label\":\"demo\"}]}\n"
     elif [ "${FAKE_REX_WRONG_SESSION_PRESENT:-0}" = 1 ]; then printf "{\"sessions\":[{\"session_id\":\"session:rex-1\",\"label\":\"coordinators\"},{\"session_id\":\"session:rex-2\",\"label\":\"other\"}]}\n"
@@ -825,6 +848,51 @@ if [ "$*" = "--user start rex.service" ]; then rm -f "$FAKE_REX_DOWN_FILE"; fi'
   [ ! -e "$FAKE_REX_SESSION_PRESENT" ]
   run grep -Eq 'workspace close|session new|session kill' "$FAKE_CALLS"
   [ "$status" -ne 0 ]
+}
+
+@test "move retains the shared Rex lock through session creation" {
+  make_move_stubs
+  touch "$FAKE_REX_NEW_GATE"
+
+  bash "$SRC/coordinator-runtime.sh" move --project demo --cwd "$TEST_ROOT" \
+    --herdr-workspace w7 --claude-session 11111111-1111-4111-8111-111111111111 --yes &
+  move_pid=$!
+  for _ in {1..100}; do
+    [ -e "$FAKE_REX_NEW_SEEN" ] && break
+    /bin/sleep 0.05
+  done
+  [ -e "$FAKE_REX_NEW_SEEN" ]
+  kill "$move_pid" 2>/dev/null || true
+  wait "$move_pid" 2>/dev/null || true
+  move_pid=
+  run flock -n "$XDG_STATE_HOME/dotfiles/coordinator-runtime/.shared-rex-session.lock" true
+  lock_status=$status
+  rm -f "$FAKE_REX_NEW_GATE"
+  [ "$lock_status" -ne 0 ]
+}
+
+@test "move refuses while another project has a pending shared-session create" {
+  make_move_stubs
+
+  FAKE_PENDING_CREATE_AFTER_LOCK=1 run bash "$SRC/coordinator-runtime.sh" \
+    move --project demo --cwd "$TEST_ROOT" --herdr-workspace w7 \
+    --claude-session 11111111-1111-4111-8111-111111111111 --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"pending Rex create for other"* ]]
+  [ -e "$FAKE_WORKSPACE_PRESENT" ]
+  [ ! -e "$FAKE_REX_SESSION_PRESENT" ]
+}
+
+@test "an interrupted window create records its planned session for peers" {
+  make_move_stubs
+  touch "$FAKE_REX_SHARED_SESSION_PRESENT"
+
+  FAKE_REX_NEW_FAIL=1 run bash "$SRC/coordinator-runtime.sh" move \
+    --project demo --cwd "$TEST_ROOT" --herdr-workspace w7 \
+    --claude-session 11111111-1111-4111-8111-111111111111 --yes
+  [ "$status" -ne 0 ]
+  grep -Fq '"rex_session": "session:rex-1"' \
+    "$XDG_STATE_HOME/dotfiles/coordinator-runtime/demo.json"
 }
 
 @test "coordinator move and rollback preserve one owner and the Rex session id" {

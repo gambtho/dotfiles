@@ -235,6 +235,23 @@ rex_windows() {
     then .windows else error("invalid Rex windows array") end' <<<"$data"
 }
 
+refuse_other_pending_rex_create() {
+  local record pending
+  [[ -d "$state_root" ]] || return 0
+  for record in "$state_root"/*.json; do
+    [[ -e "$record" ]] || continue
+    [[ "$record" != "$state_file" ]] || continue
+    jq -e 'type == "object"' "$record" >/dev/null ||
+      die "could not verify recovery record $record before a shared Rex create"
+    pending=$(jq -r '
+      select(.runtime == "rex-window-moving" and .rex_create_requested == true and
+        ((.rex_session // "") == "")) | .project // empty
+    ' "$record")
+    [[ -z "$pending" ]] ||
+      die "another project has a pending Rex create for $pending; roll it back before moving this project"
+  done
+}
+
 require_no_active_project_session() {
   local sessions=$1 unchanged_message=$2 windows
   mapfile -t project_sessions < <(jq -r --arg label "$project" '
@@ -388,6 +405,7 @@ case "$command" in
       [[ "$existing_runtime" == herdr ]] ||
         die 'a previous move is still active; run rollback before moving this project again'
     fi
+    refuse_other_pending_rex_create
     sessions=$(rex_sessions) || die 'Rex server or session state could not be verified; check rex.service before moving this coordinator'
     require_no_active_project_session "$sessions" 'Herdr remains untouched'
     mapfile -t coordinator_sessions < <(jq -r --arg label coordinators '
@@ -447,6 +465,7 @@ case "$command" in
       [[ "$existing_runtime" == herdr ]] ||
         die 'a previous move is still active; run rollback before moving this project again'
     fi
+    refuse_other_pending_rex_create
     mapfile -t resumed_pids < <(pgrep -f -- "claude.*--resume[ =]$claude_session" 2>/dev/null || true)
     for pid in "${resumed_pids[@]}"; do
       [[ "$pid" == "$herdr_pid" ]] || die 'a resumed copy appeared while acquiring the move locks; Herdr remains untouched'
@@ -465,7 +484,7 @@ case "$command" in
     ((copies == 0)) ||
       die 'Herdr closed but a resumed Claude process still runs; Rex was not started; run rollback'
     rex_create_requested=true
-    write_state rex-window-moving '' '' "$herdr_pane"
+    write_state rex-window-moving "$planned_rex_session" '' "$herdr_pane"
     if ! rex_json=$("${rex_command[@]}" 9>&- 8>&- 7>&-); then
       die 'Rex did not finish creating the session; recovery state is saved; run rollback before retrying'
     fi
