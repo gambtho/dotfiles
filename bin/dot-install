@@ -18,10 +18,14 @@ update_homebrew() {
   fi
 
   log_info "Updating Homebrew packages for profile: ${PROFILE:-personal}..."
-  brew update &&
-    brew upgrade &&
-    brew cleanup &&
-    brew bundle --file="$brewfile" || return
+  # Cleanup only reclaims disk space, so it runs once at the end and warns.
+  # A root-owned keg (e.g. one started with `sudo brew services`) must not
+  # fail package installation.
+  HOMEBREW_NO_INSTALL_CLEANUP=1 brew update &&
+    HOMEBREW_NO_INSTALL_CLEANUP=1 brew upgrade &&
+    HOMEBREW_NO_INSTALL_CLEANUP=1 brew bundle --file="$brewfile" || return
+  brew cleanup ||
+    log_warning "brew cleanup failed; packages are installed. Root-owned old kegs need: sudo rm -rf <keg> && brew cleanup"
   # The snapshot only records what is installed, so failing to write it warns
   # instead of failing the phase. Homebrew dumps every package type by default.
   brew bundle dump --force --file="$DOTFILES_ROOT/tmp/brewfile" ||

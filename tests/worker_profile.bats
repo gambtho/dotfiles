@@ -99,6 +99,23 @@ assert_no_github_helpers() {
   [[ "$output" != *brewfile.worker* ]]
 }
 
+@test "macOS package provisioning warns instead of failing when brew cleanup fails" {
+  run env INSTALL_SOURCE_ONLY=1 bash -c '
+    source "$1/bin/dot-install"
+    PROFILE=personal
+    brew() {
+      printf "%s NO_INSTALL_CLEANUP=%s\n" "$*" "${HOMEBREW_NO_INSTALL_CLEANUP:-}"
+      [[ "$1" != cleanup ]]
+    }
+    update_homebrew
+  ' _ "$REPO_ROOT"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"upgrade NO_INSTALL_CLEANUP=1"* ]]
+  [[ "$output" == *"bundle --file=$REPO_ROOT/platforms/macos/brewfile NO_INSTALL_CLEANUP=1"* ]]
+  [[ "$output" == *"brew cleanup failed; packages are installed"* ]]
+  [[ "$output" == *"bundle dump"* ]]
+}
+
 @test "worker Brewfile is the reviewed Mac baseline" {
   run grep -E '^(brew|cask|vscode|mas) ' "$REPO_ROOT/platforms/macos/brewfile.worker"
   [ "$status" -eq 0 ]
