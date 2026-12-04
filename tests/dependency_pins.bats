@@ -27,6 +27,7 @@ setup() {
   [[ "$output" == *"artifact yq v4.45.1"* ]]
   [[ "$output" == *"artifact win32yank v0.1.1"* ]]
   [[ "$output" == *"artifact herdr v0.9.5"* ]]
+  [[ "$output" == *"artifact rex 1.0.1"* ]]
   [[ "$output" == *"artifact uv $UV_VERSION"* ]]
   [[ "$output" == *"artifact neovim $NVIM_VERSION"* ]]
   [[ "$output" == *"artifact tree-sitter-cli $TREE_SITTER_VERSION"* ]]
@@ -64,7 +65,7 @@ setup() {
 }
 
 @test "non-mise pins have one canonical manifest" {
-  run rg -l '^(PREZTO_REF|ZSH_DEFER_REF|KUBERNETES_CHANNEL|HERDR_VERSION|HERDR_RELEASE_BASE|HERDR_LINUX_(X86_64|AARCH64)_SHA256)=' "$REPO_ROOT" \
+  run rg -l '^(PREZTO_REF|ZSH_DEFER_REF|KUBERNETES_CHANNEL|HERDR_VERSION|HERDR_RELEASE_BASE|HERDR_LINUX_(X86_64|AARCH64)_SHA256|REX_VERSION|REX_COMMIT|REX_RELEASE_BASE|REX_LINUX_(AMD64|ARM64)_SHA256)=' "$REPO_ROOT" \
     --glob '!docs/**' --glob '!tests/**'
   [ "$status" -eq 0 ]
   [ "$output" = "$REPO_ROOT/config/versions.env" ]
@@ -371,6 +372,7 @@ case "$url" in
   *equalsraf/win32yank*) printf '{"tag_name":"v0.1.1"}\n' ;;
   *ryanoasis/nerd-fonts*) printf '{"tag_name":"v3.4.0"}\n' ;;
   *herdrdev/herdr*) printf '{"tag_name":"v0.9.5"}\n' ;;
+  *blob.superlogical.com/api/releases/rex/stable*) printf "{\"version\":\"1.0.1\"}\n" ;;
   *astral-sh/uv*) printf '{"tag_name":"0.13.8"}\n' ;;
   *neovim/neovim*) printf '{"tag_name":"v0.12.4"}\n' ;;
   *tree-sitter/tree-sitter*) printf '{"tag_name":"v0.26.11"}\n' ;;
@@ -394,6 +396,7 @@ SCRIPT
   [[ "$output" == *"current artifact yq v4.45.1"* ]]
   [[ "$output" == *"current artifact win32yank v0.1.1"* ]]
   [[ "$output" == *"current artifact herdr v0.9.5"* ]]
+  [[ "$output" == *"current artifact rex 1.0.1"* ]]
   [[ "$output" == *"current artifact uv 0.13.8"* ]]
   [[ "$output" == *"current artifact neovim v0.12.4"* ]]
   [[ "$output" == *"current artifact tree-sitter-cli v0.26.11"* ]]
@@ -429,6 +432,7 @@ SCRIPT
         esac
         ;;
       *dl.k8s.io*) printf "v1.37.0\n" ;;
+      *blob.superlogical.com/api/releases/rex/stable*) printf "{\"version\":\"1.0.1\"}\n" ;;
       *cli.coderabbit.ai*) printf "0.9.7\n" ;;
       *registry.npmjs.org*) exit 92 ;;
       *api.github.com*) printf "{\"tag_name\":\"v0.0.0\"}\n" ;;
@@ -472,6 +476,7 @@ PINS
         esac
         ;;
       *dl.k8s.io*) printf "v1.37.0\n" ;;
+      *blob.superlogical.com/api/releases/rex/stable*) printf "{\"version\":\"1.0.1\"}\n" ;;
       *api.github.com*) printf "{\"tag_name\":\"v0.0.0\"}\n" ;;
       *) exit 91 ;;
     esac

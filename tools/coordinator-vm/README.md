@@ -11,7 +11,6 @@ Everything needed to build it again is in this folder.
 | `provision.sh` | Runs bootstrap and `dot-install` with the `server` profile, installs Claude Code, uv and pinned Rex, then enables Herdr and Rex side by side |
 | `install-lanes.sh` | After the GitHub sign-in, installs lanes from its main branch with the Relay extra (`make coordinator-lanes`) |
 | `coordinator-herdr.service` | User service that starts one Herdr session at boot |
-| `rex-release.conf` | Exact preview build and SHA-256 digests for coordinator-only Rex installs |
 | `rex.service.conf` | Rex drop-in: Herdr's terminal environment plus one owner-only tailnet listener |
 | `coordinator-runtime.sh` | Dry-run-first one-project move and rollback between Herdr and Rex |
 | `dotfiles-keyring-unlock.service` | Template for the system service that unlocks the keyring at boot; `make keyring-seal` installs it |
@@ -82,12 +81,12 @@ cloud-init takes a while (it builds language runtimes). Its log is
 `/var/log/coordinator-provision.log`; `cloud-init status --long` shows the
 result. When it finishes, `~/.local/bin` holds `claude`, `uv` and `rex` as
 well as Herdr. Claude Code comes from its official installer, which is not pinned;
-Claude Code updates itself after that. uv is a pinned, digest-checked release
-from `config/versions.env`. Rex is a separately pinned, digest-checked preview
-archive listed in `rex-release.conf`: there is no stable channel yet, and the
-archive-only install has no package channel or self-update path to move off the
-pin. Full machines and lane workers do not install this Rex build. Full
-machines no longer install Claude Code either (see `ai/README.md`); this VM
+Claude Code updates itself after that. uv and Rex are pinned, digest-checked
+releases from `config/versions.env`. Rex uses a binary-only install, with no
+package channel or self-update path. Every Linux lane worker gets the same Rex
+pin; `dot-install` recognizes the coordinator through its existing Rex service.
+macOS continues to use the Rex app's server. Full machines no longer install
+Claude Code either (see `ai/README.md`); this VM
 does because running Claude Code coordinator sessions is its job, and only this
 recipe does it. Nothing below is automatic. **Lanes** marks a `lane` command; **Manual**
 marks everything else.
@@ -211,8 +210,8 @@ device.
 
 ```sh
 cd ~/.dotfiles
-bash tools/coordinator-vm/provision.sh
-systemctl --user start rex.service
+dot-update
+make rex-restart
 rex version
 rex skill status
 rex server status
@@ -221,12 +220,13 @@ systemctl --user status rex.socket rex.service coordinator-herdr.service
 
 `rex server status` must show the local owner socket and the intended tailnet
 listener with `admission: tailscale_owner`. `rex skill status` must show Claude's
-skill and hook as current. If Rex is already installed, rerunning provision is
-idempotent and does not use a repository channel or updater to replace the pin.
-It does not restart a running Rex service because that would end live sessions;
-when a reviewed pin or drop-in changes, apply the provisioned files during an
-idle maintenance window and restart `rex.service` only after coordinators are
-stopped or moved to Herdr.
+skill and hook as current. `dot-update` replaces only the pinned binary and
+prints one restart-pending line; it never restarts a running Rex service.
+`make rex-restart` refuses while the `lanes` or `coordinators` Rex sessions have
+windows, unless explicitly run with `FORCE=1`. It restarts the user service,
+then verifies the pinned server version and tailnet listener. A changed drop-in
+is still provisioned through the reviewed coordinator recipe; it is never
+rewritten by the normal update path.
 
 **Manual, once:** after `gh auth login`, run `make -C ~/.dotfiles keyring-seal`
 (types the keyring password once, uses sudo), then `sudo reboot` and check
