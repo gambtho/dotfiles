@@ -2422,7 +2422,11 @@ test("lane authorizer permits the eight routine batch-four workflows without wid
     "bash -c 'time make check'",
   ]) assert.deepEqual(laneCommand(command, worktree), { kind: "allow" }, command);
   assert.deepEqual(laneCommand("time node -e 'process.exit(0)'", worktree), { kind: "defer" });
-  for (const command of ["time git push origin main", "/usr/bin/time -v git push origin main"]) assert.deepEqual(
+  for (const command of [
+    "time git push origin main",
+    "/usr/bin/time -v git push origin main",
+    "true; /usr/bin/time -v git push origin main",
+  ]) assert.deepEqual(
     laneCommand(command, worktree), {
       kind: "deny",
       reason: "opaque shell syntax could hide a merge or push",
@@ -2445,6 +2449,10 @@ test("lane authorizer permits the eight routine batch-four workflows without wid
   assert.deepEqual(laneUnits(["gh pr edit 43 --repo example/project --body Done"], worktree, {
     fullCommand: caseCommand.replace("gh pr edit 42", "gh pr edit 43"),
   }), { kind: "defer" });
+  const foreignCase = String.raw`case "$x" in 'z) exit 0;; esac; echo "'|'') cd /tmp/foreign;; esac; true '"'\'; gh pr edit --body Done`;
+  assert.deepEqual(laneUnits(["gh pr edit --body Done"], worktree, {
+    fullCommand: foreignCase,
+  }), { kind: "defer" }, foreignCase);
 
   assert.deepEqual(laneCommand(`npm install --prefix ${join("_output", SESSION_NAME, "check")} --no-save pkg@1.2.3`, worktree), { kind: "allow" });
   for (const command of [
@@ -2452,6 +2460,8 @@ test("lane authorizer permits the eight routine batch-four workflows without wid
     `npm install --prefix ${npmPrefix} --no-save pkg`,
     `npm install --prefix ${npmPrefix} --no-save git+https://example.invalid/pkg.git`,
     `node -e 'process.exit(0)'`,
+    `env node -e 'process.exit(0)'`,
+    `command node --eval 'process.exit(0)'`,
   ]) assert.deepEqual(laneCommand(command, worktree), { kind: "defer" }, command);
 
   const cleanupLoop = `for path in ~/lanes-test/42-*; do rm -rf -- "$path"; done`;
@@ -2561,9 +2571,8 @@ test("explicit ASK policy keeps broad allows from covering risky classes", () =>
     "python -m *",
     "python3 -c *",
     "python3 -m *",
-    "node -e *",
-    "node --eval *",
   ]) assert.equal(bash[pattern], undefined, pattern);
+  for (const pattern of ["node -e *", "node --eval *"]) assert.equal(bash[pattern], "ask", pattern);
   for (const pattern of [
     "python -m pip install*",
     "python -m pip uninstall*",
