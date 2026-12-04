@@ -85,6 +85,7 @@ setup() {
   ' _ "$REPO_ROOT"
   [ "$status" -eq 0 ]
   [[ "$output" == *"required runtimes"* ]]
+  [[ "$output" == *"required rex"* ]]
   [[ "$output" != *"neovim"* ]]
   [[ "$output" != *"fonts"* ]]
   [[ "$output" != *"ai-copilot"* ]]

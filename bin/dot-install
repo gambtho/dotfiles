@@ -190,6 +190,17 @@ install_managed_tools() {
   esac
 }
 
+uses_rex() {
+  [[ "$PROFILE" == worker ]] && return 0
+  local unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+  [[ -e "$unit_dir/rex.service" || -d "$unit_dir/rex.service.d" ]]
+}
+
+setup_rex() {
+  uses_rex || return 0
+  bash "$DOTFILES_ROOT/libexec/rex" install
+}
+
 # ── Phase 2: Runtime tools ────────────────────────────────────────────────────
 
 install_languages() {
@@ -338,6 +349,9 @@ main() {
 
   run_phase required packages install_platform_packages
   run_phase required tools install_managed_tools
+  if uses_rex; then
+    run_phase required rex setup_rex
+  fi
 
   case "$OS" in
     Ubuntu)
