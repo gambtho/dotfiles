@@ -1114,11 +1114,18 @@ function graphqlOwnPullRequestOperation(source) {
   index += 3; let parentheses = 1; while (index < tokens.length && parentheses > 0) {
     if (tokens[index].text === "(") parentheses += 1; else if (tokens[index].text === ")") parentheses -= 1; index += 1;
   }
+  if (parentheses !== 0 || tokens[index]?.text !== "{" || tokens[index + 1]?.text !== "pullRequest" || tokens[index + 2]?.text !== "(") return false;
+  index += 3; parentheses = 1; while (index < tokens.length && parentheses > 0) {
+    if (tokens[index].text === "(") parentheses += 1; else if (tokens[index].text === ")") parentheses -= 1; index += 1;
+  }
   if (parentheses !== 0 || tokens[index]?.text !== "{") return false;
+  const escapingSelections = new Set(["repository", "repositories", "baseRepository", "headRepository", "pullRequest", "pullRequests", "issue", "issues", "search"]);
   let braces = 1; index += 1; while (index < tokens.length && braces > 0) {
+    if (tokens[index].kind === "name" && escapingSelections.has(tokens[index].text)) return false;
     if (tokens[index].text === "{") braces += 1; else if (tokens[index].text === "}") braces -= 1; index += 1;
   }
-  return braces === 0 && tokens[index]?.text === "}" && index === tokens.length - 1;
+  if (braces !== 0 || tokens[index]?.text !== "}") return false;
+  index += 1; return tokens[index]?.text === "}" && index === tokens.length - 1;
 }
 function authorizeGraphql(words, repo, boundOriginUrl, env = process.env) {
   if (!GH_PROGRAMS.has(words[0]) || words[1] !== "api" || words[2] !== "graphql" || (env.GH_HOST && env.GH_HOST.toLowerCase() !== "github.com")) return { kind: "defer" }; let query; const variables = new Map(); for (let i = 3; i < words.length; i += 1) {

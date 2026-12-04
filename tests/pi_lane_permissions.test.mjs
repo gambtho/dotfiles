@@ -2221,6 +2221,8 @@ test("lane authorizer permits scoped read-only GraphQL on the own PR in any boun
   process.env.PATH = `${bin}:${previousPath ?? ""}`;
   t.after(() => { if (previousPath === undefined) delete process.env.PATH; else process.env.PATH = previousPath; });
   const query = "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewThreads(first:100){nodes{id}}}}}";
+  const siblingPullRequests = "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){id} pullRequests(first:1){nodes{number}}}}";
+  const nestedForeignRepository = "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){repository{pullRequests(first:1){nodes{number}}}}}}";
 
   for (const [project, repository] of [["lanes", "kaimahi-agents/lanes"], ["dotfiles", "gambtho/dotfiles"]]) {
     const sessionName = `${project}-42`;
@@ -2240,6 +2242,8 @@ printf '%s\\n' "{\\"number\\":42,\\"headRefName\\":\\"lane/${sessionName}\\",\\"
       allowed.replace("number=42", "number=43"),
       allowed.replace("-F owner=" + owner, "-F owner=@owner.txt"),
       allowed.replace("{reviewThreads(first:100){nodes{id}}}", "{reviewThreads(first:100){nodes{id}}} node(id:\"FOREIGN_PR_ID\"){id}}"),
+      allowed.replace(`-f query='${query}'`, `-f query='${siblingPullRequests}'`),
+      allowed.replace(`-f query='${query}'`, `-f query='${nestedForeignRepository}'`),
       `gh api graphql -f query='query { node(id:"FOREIGN_PR_ID") { ... on PullRequest { id } } }'`,
       `${allowed} --hostname enterprise.example`,
       allowed.replace(`-f query='${query}'`, "-f query='query { repository(owner:\"other\", name:\"foreign\") { pullRequest(number:99) { id } } }'"),
