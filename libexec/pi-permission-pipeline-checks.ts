@@ -752,9 +752,11 @@ const RELAXED_PIPELINE_CASES: PipelineCase[] = [
     pattern: "npm install*",
   },
   {
-    label: "inline JavaScript execution is allowed",
+    label: "inline JavaScript execution asks",
     command: "node -e 'console.log(1)'",
-    expected: "allow",
+    expected: "ask",
+    surface: "bash",
+    pattern: "node -e *",
   },
   {
     label: "live cluster apply asks",
