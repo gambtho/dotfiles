@@ -2,14 +2,15 @@
 
 A lanes worker runs lanes with Claude Code but is not a full dotfiles machine. For a
 lane's review round it needs the `gambtho-skills` plugin and the review CLIs those
-skills call; lanes also use `kubectl` and the Azure CLI. `install.sh` installs only
-those, on Linux or macOS, x86_64 or arm64, without `sudo`:
+skills call; lanes also use Antigravity, `kubectl` and the Azure CLI. `install.sh`
+installs only those, on Linux or macOS, x86_64 or arm64, without `sudo`:
 
 | What | Why | Where |
 |---|---|---|
 | `gambtho-skills` plugin at the pinned tag | the review skills (`pr-closeout`, `adversarial-review`, `codex-review.sh`) | `ai/claude/install.sh`, user scope |
 | `codex` (pinned, whole release package) | cross-family review through `codex-review.sh` | `~/.local/bin/codex` |
 | `coderabbit` (pinned) | the local CodeRabbit review round in `pr-closeout` | `~/.local/bin/coderabbit` |
+| `agy` (pinned) | Antigravity CLI for lanes that use that harness | `~/.local/bin/agy` |
 | `jq` (pinned), only if lanes find none | the plugin installer and `pr_snapshot.sh` | `~/.local/bin/jq` |
 | `git-lfs` (pinned, same version as the mise pin), only if lanes find none | repositories with Git LFS hooks warn on every commit without it | `~/.local/bin/git-lfs` |
 | `kubectl` (pinned, the `KUBERNETES_CHANNEL` minor) | lanes that work with Kubernetes clusters | `~/.local/bin/kubectl` |
@@ -23,6 +24,9 @@ Each tool unpacks into `~/.local/share/lane-worker/<tool>-<version>/`, and
 `bwrap` helper its read-only sandbox uses. Versions and SHA-256 digests live in
 `config/versions.env`, one per OS and architecture; `make pins-check` reports newer
 releases. Every download is checked against its digest before anything is unpacked.
+The `agy` launcher disables the CLI's background self-updater for normal
+invocations. `lane-worker-check` verifies the extracted binary's recorded
+fingerprint and reports drift; `lane-worker` repairs it from the pinned archive.
 On macOS the same pinned versions come from the releases' macOS builds. The script
 avoids Bash 4 features, so the `bash` 3.2 that macOS ships can run it.
 
@@ -150,6 +154,7 @@ need a local account, run the corresponding command as the worker user:
 gh auth status              # GitHub CLI, only when the worker authenticates directly
 codex login --device-auth   # Codex, for codex-review.sh (works without a browser on the box)
 coderabbit auth login       # CodeRabbit, for the local review round
+agy                         # Antigravity, once per worker; complete the interactive sign-in
 az login --use-device-code  # Azure CLI, only if the lanes need Azure
 ```
 

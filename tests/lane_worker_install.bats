@@ -66,6 +66,16 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
         z.write(os.path.join(root, member), member)' \
       "$PAYLOADS/git-lfs-darwin-$arch-v$lfs_version.zip" "$TEST_ROOT/lfs-darwin-$arch" "git-lfs-$lfs_version"
   done
+  for os in linux mac; do
+    for arch in x64 arm64; do
+      mkdir -p "$TEST_ROOT/agy-$os-$arch"
+      printf '#!/bin/sh\necho "agy %s %s auto-update=${AGY_CLI_DISABLE_AUTO_UPDATE:-unset}"\n' \
+        "$os" "$arch" >"$TEST_ROOT/agy-$os-$arch/antigravity"
+      printf 'resource\n' >"$TEST_ROOT/agy-$os-$arch/resource.txt"
+      chmod +x "$TEST_ROOT/agy-$os-$arch/antigravity"
+      tar -czf "$PAYLOADS/agy_cli_${os}_${arch}.tar.gz" -C "$TEST_ROOT/agy-$os-$arch" antigravity resource.txt
+    done
+  done
   for os in linux darwin; do
     for arch in amd64 arm64; do
       mkdir -p "$PAYLOADS/kubectl/$os/$arch"
@@ -166,6 +176,11 @@ KUBECTL_DARWIN_ARM64_SHA256=$(digest "$PAYLOADS/kubectl/darwin/arm64/kubectl")
 UV_RELEASE_BASE=https://example.test/uv
 UV_LINUX_X86_64_SHA256=$(digest "$PAYLOADS/uv-x86_64-unknown-linux-gnu.tar.gz")
 UV_LINUX_AARCH64_SHA256=$(digest "$PAYLOADS/uv-aarch64-unknown-linux-gnu.tar.gz")
+AGY_RELEASE_BASE=https://example.test/agy
+AGY_LINUX_X64_SHA256=$(digest "$PAYLOADS/agy_cli_linux_x64.tar.gz")
+AGY_LINUX_ARM64_SHA256=$(digest "$PAYLOADS/agy_cli_linux_arm64.tar.gz")
+AGY_MAC_X64_SHA256=$(digest "$PAYLOADS/agy_cli_mac_x64.tar.gz")
+AGY_MAC_ARM64_SHA256=$(digest "$PAYLOADS/agy_cli_mac_arm64.tar.gz")
 GIT_LFS_RELEASE_BASE=https://example.test/git-lfs
 GIT_LFS_LINUX_AMD64_SHA256=$(digest "$PAYLOADS/git-lfs-linux-amd64-v$(sed -n 's/^GIT_LFS_VERSION=//p' "$REPO_ROOT/config/versions.env").tar.gz")
 GIT_LFS_LINUX_ARM64_SHA256=$(digest "$PAYLOADS/git-lfs-linux-arm64-v$(sed -n 's/^GIT_LFS_VERSION=//p' "$REPO_ROOT/config/versions.env").tar.gz")
@@ -216,6 +231,7 @@ snapshot_home() {
   [[ "$output" == *"[dry-run] Would add the gambtho-skills marketplace at gambtho/gambtho-skills@$TAG"* ]]
   [[ "$output" == *"[dry-run] Would install codex $CODEX_VERSION."* ]]
   [[ "$output" == *"[dry-run] Would install coderabbit $CODERABBIT_CLI_VERSION."* ]]
+  [[ "$output" == *"[dry-run] Would install agy $AGY_VERSION."* ]]
   [[ "$output" == *"jq is already at $SYSTEM_BIN/jq; leaving it."* ]]
   [[ "$output" == *"codex login --device-auth"* ]]
   [[ "$output" == *"coderabbit auth login"* ]]
@@ -237,8 +253,13 @@ snapshot_home() {
 plugin install gambtho-skills@gambtho-skills --scope user" ]
   [ "$(readlink "$HOME/.local/bin/codex")" = "$SHARE/codex-$CODEX_VERSION/bin/codex" ]
   [ "$(readlink "$HOME/.local/bin/coderabbit")" = "$SHARE/coderabbit-$CODERABBIT_CLI_VERSION/coderabbit" ]
+  [ "$(readlink "$HOME/.local/bin/agy")" = "$SHARE/agy-$AGY_VERSION/agy" ]
   [ "$("$HOME/.local/bin/codex")" = "codex-cli unknown-linux-musl x86_64" ]
   [ "$("$HOME/.local/bin/coderabbit")" = "coderabbit linux x64" ]
+  [ "$("$HOME/.local/bin/agy")" = "agy linux x64 auto-update=true" ]
+  [ "$(cat "$SHARE/agy-$AGY_VERSION/resource.txt")" = resource ]
+  ln -s "$HOME/.local/bin/agy" "$HOME/.local/bin/agy-hop"
+  [ "$("$HOME/.local/bin/agy-hop")" = "agy linux x64 auto-update=true" ]
   # Codex keeps its package layout, so it finds its bundled sandbox helper.
   [ -f "$SHARE/codex-$CODEX_VERSION/codex-resources/bwrap" ]
   [ ! -e "$HOME/.local/bin/jq" ]
@@ -254,6 +275,7 @@ plugin install gambtho-skills@gambtho-skills --scope user" ]
   [ "$status" -eq 0 ]
   [[ "$output" == *"codex $CODEX_VERSION is installed."* ]]
   [[ "$output" == *"coderabbit $CODERABBIT_CLI_VERSION is installed."* ]]
+  [[ "$output" == *"agy $AGY_VERSION is installed."* ]]
   [[ "$output" == *"kubectl $KUBECTL_VERSION is installed."* ]]
   [[ "$output" == *"az (azure-cli $AZURE_CLI_VERSION) is installed."* ]]
   [ ! -e "$PAYLOADS/downloads" ]
@@ -283,7 +305,7 @@ plugin install gambtho-skills@gambtho-skills --scope user" ]
   [[ "$output" == *"> ./.local/bin/codex -> "* ]]
   [ -z "$(grep '^<' <<<"$output")" ]
   [ -z "$(grep '^>' <<<"$output" | grep -v -e '^> ./.local/bin/codex -> ' -e '^> ./.local/bin/coderabbit -> ' \
-    -e '^> ./.local/bin/jq -> ' -e '^> ./.local/bin/git-lfs -> ' -e '^> ./.local/bin/python -> ' \
+    -e '^> ./.local/bin/agy -> ' -e '^> ./.local/bin/jq -> ' -e '^> ./.local/bin/git-lfs -> ' -e '^> ./.local/bin/python -> ' \
     -e '^> ./.local/bin/node -> ' -e '^> ./.local/bin/np[mx] -> ' \
     -e '^> ./.local/bin/kubectl -> ' -e '^> ./.local/bin/az -> ' \
     -e '^> ./.local/share/uv[/ ]' \
@@ -357,6 +379,44 @@ plugin install gambtho-skills@gambtho-skills --scope user" ]
   [ -z "$(find "$SHARE" -mindepth 1 -maxdepth 1 -name '.staging-*')" ]
 }
 
+@test "an agy digest mismatch is refused before its link is published" {
+  system_jq
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  rm -f "$HOME/.local/bin/agy"
+  rm -rf "$SHARE/agy-$AGY_VERSION"
+  rm -f "$PAYLOADS/downloads"
+  printf 'tampered\n' >>"$PAYLOADS/agy_cli_linux_x64.tar.gz"
+
+  run bash "$INSTALLER" --apply
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"checksum mismatch"* ]]
+  [ ! -e "$HOME/.local/bin/agy" ]
+  [ ! -e "$SHARE/agy-$AGY_VERSION" ]
+  grep -qx 'https://example.test/agy/agy_cli_linux_x64.tar.gz' "$PAYLOADS/downloads"
+  [ -z "$(find "$SHARE" -mindepth 1 -maxdepth 1 -name '.staging-*')" ]
+}
+
+@test "an agy binary changed after installation is repaired from the pinned archive" {
+  system_jq
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  printf '#!/bin/sh\necho drifted agy\n' >"$SHARE/agy-$AGY_VERSION/antigravity"
+  chmod +x "$SHARE/agy-$AGY_VERSION/antigravity"
+  rm -f "$PAYLOADS/downloads"
+
+  run bash "$INSTALLER" --check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[dry-run] Would repair agy $AGY_VERSION."* ]]
+  [ ! -e "$PAYLOADS/downloads" ]
+
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [ "$("$HOME/.local/bin/agy")" = "agy linux x64 auto-update=true" ]
+  grep -qx 'https://example.test/agy/agy_cli_linux_x64.tar.gz' "$PAYLOADS/downloads"
+}
+
 @test "a run after an interrupted one clears its staging and installs" {
   system_jq
   mkdir -p "$SHARE/.staging-old/codex"
@@ -375,7 +435,9 @@ plugin install gambtho-skills@gambtho-skills --scope user" ]
   [ "$status" -eq 0 ]
   [ "$("$HOME/.local/bin/codex")" = "codex-cli unknown-linux-musl aarch64" ]
   [ "$("$HOME/.local/bin/coderabbit")" = "coderabbit linux arm64" ]
+  [ "$("$HOME/.local/bin/agy")" = "agy linux arm64 auto-update=true" ]
   grep -qx 'https://example.test/jq/jq-linux-arm64' "$PAYLOADS/downloads"
+  grep -qx 'https://example.test/agy/agy_cli_linux_arm64.tar.gz' "$PAYLOADS/downloads"
 }
 
 @test "--apply stops before any change when claude is missing" {
@@ -842,6 +904,7 @@ stub_darwin() {
   [ "$status" -eq 0 ]
   [ "$("$HOME/.local/bin/codex")" = "codex-cli apple-darwin aarch64" ]
   [ "$("$HOME/.local/bin/coderabbit")" = "coderabbit darwin arm64" ]
+  [ "$("$HOME/.local/bin/agy")" = "agy mac arm64 auto-update=true" ]
   # The macOS git-lfs release is a zip; only the binary is unpacked.
   [ "$("$HOME/.local/bin/git-lfs")" = "git-lfs darwin arm64" ]
   [ "$(find "$SHARE/git-lfs-$GIT_LFS_VERSION" -type f)" = "$SHARE/git-lfs-$GIT_LFS_VERSION/git-lfs-$GIT_LFS_VERSION/git-lfs" ]
@@ -875,6 +938,7 @@ stub_darwin() {
   [ "$status" -eq 0 ]
   [ "$("$HOME/.local/bin/codex")" = "codex-cli apple-darwin x86_64" ]
   [ "$("$HOME/.local/bin/coderabbit")" = "coderabbit darwin x64" ]
+  [ "$("$HOME/.local/bin/agy")" = "agy mac x64 auto-update=true" ]
   [ "$("$HOME/.local/bin/git-lfs")" = "git-lfs darwin amd64" ]
   [ "$("$HOME/.local/bin/kubectl")" = "kubectl darwin amd64" ]
   grep -qx 'https://example.test/jq/jq-macos-amd64' "$PAYLOADS/downloads"

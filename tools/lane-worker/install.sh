@@ -4,6 +4,7 @@
 # review CLIs its skills call, pinned and digest-checked:
 #   codex       cross-family review (lane-coordinator/scripts/codex-review.sh)
 #   coderabbit  local CodeRabbit review round (pr-closeout)
+#   agy         Google Antigravity CLI for agy lanes (sign-in stays manual)
 #   jq          only when missing; the plugin installer and pr_snapshot.sh use it
 #   git-lfs     only when missing; repositories with LFS hooks warn on every commit
 #   kubectl     pinned to the Kubernetes channel
@@ -74,6 +75,8 @@ case "$(uname -s)/$ARCH" in
     CODEX_SHA256=$CODEX_PACKAGE_LINUX_X86_64_SHA256
     CODERABBIT_ASSET=coderabbit-linux-x64.zip
     CODERABBIT_SHA256=$CODERABBIT_LINUX_X64_SHA256
+    AGY_ASSET=agy_cli_linux_x64.tar.gz
+    AGY_SHA256=$AGY_LINUX_X64_SHA256
     JQ_ASSET=jq-linux-amd64
     JQ_SHA256=$JQ_LINUX_AMD64_SHA256
     GIT_LFS_ASSET=git-lfs-linux-amd64-v$GIT_LFS_VERSION.tar.gz
@@ -88,6 +91,8 @@ case "$(uname -s)/$ARCH" in
     CODEX_SHA256=$CODEX_PACKAGE_LINUX_AARCH64_SHA256
     CODERABBIT_ASSET=coderabbit-linux-arm64.zip
     CODERABBIT_SHA256=$CODERABBIT_LINUX_ARM64_SHA256
+    AGY_ASSET=agy_cli_linux_arm64.tar.gz
+    AGY_SHA256=$AGY_LINUX_ARM64_SHA256
     JQ_ASSET=jq-linux-arm64
     JQ_SHA256=$JQ_LINUX_ARM64_SHA256
     GIT_LFS_ASSET=git-lfs-linux-arm64-v$GIT_LFS_VERSION.tar.gz
@@ -102,6 +107,8 @@ case "$(uname -s)/$ARCH" in
     CODEX_SHA256=$CODEX_PACKAGE_DARWIN_X86_64_SHA256
     CODERABBIT_ASSET=coderabbit-darwin-x64.zip
     CODERABBIT_SHA256=$CODERABBIT_DARWIN_X64_SHA256
+    AGY_ASSET=agy_cli_mac_x64.tar.gz
+    AGY_SHA256=$AGY_MAC_X64_SHA256
     JQ_ASSET=jq-macos-amd64
     JQ_SHA256=$JQ_MACOS_AMD64_SHA256
     GIT_LFS_ASSET=git-lfs-darwin-amd64-v$GIT_LFS_VERSION.zip
@@ -114,6 +121,8 @@ case "$(uname -s)/$ARCH" in
     CODEX_SHA256=$CODEX_PACKAGE_DARWIN_AARCH64_SHA256
     CODERABBIT_ASSET=coderabbit-darwin-arm64.zip
     CODERABBIT_SHA256=$CODERABBIT_DARWIN_ARM64_SHA256
+    AGY_ASSET=agy_cli_mac_arm64.tar.gz
+    AGY_SHA256=$AGY_MAC_ARM64_SHA256
     JQ_ASSET=jq-macos-arm64
     JQ_SHA256=$JQ_MACOS_ARM64_SHA256
     GIT_LFS_ASSET=git-lfs-darwin-arm64-v$GIT_LFS_VERSION.zip
@@ -131,12 +140,26 @@ entry() {
   case "$1" in
     codex) echo bin/codex ;;
     git-lfs) echo "git-lfs-$GIT_LFS_VERSION/git-lfs" ;;
+    agy) echo agy ;;
     *) echo "$1" ;;
   esac
 }
 
+# agy's extracted binary is separate from its wrapper. Record its digest after
+# the verified archive is unpacked so --check can detect a self-update or other
+# in-place change while preserving the pinned version directory otherwise.
+agy_binary_current() {
+  local dir="$SHARE_DIR/agy-$1" marker expected
+  marker="$dir/antigravity.sha256"
+  [[ -x "$dir/antigravity" && -f "$marker" ]] || return 1
+  expected=$(cat "$marker")
+  [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || return 1
+  [[ "$(sha256_file "$dir/antigravity")" == "$expected" ]]
+}
+
 # What to do with one tool. Prints one word, then a path for the last two:
 #   current   ~/.local/bin/<name> links to this version's folder
+#   repair    this script installed the pinned path, but its contents drifted
 #   install   no ~/.local/bin/<name>, and lanes find no <name> elsewhere
 #   replace   ~/.local/bin/<name> links to another version this script installed
 #   foreign   ~/.local/bin/<name> is something this script did not link
@@ -153,7 +176,11 @@ tool_state() {
   fi
   target=$(readlink "$link" 2>/dev/null) || target=""
   if [[ "$target" == "$SHARE_DIR/$name-$version/$(entry "$name")" && -x "$target" ]]; then
-    echo current
+    if [[ "$name" == agy ]] && ! agy_binary_current "$version"; then
+      echo repair
+    else
+      echo current
+    fi
   elif [[ "$target" == "$SHARE_DIR/$name-"* ]]; then
     echo replace
   else
@@ -208,6 +235,37 @@ unpack_coderabbit() {
   unzip_member "$STAGE/coderabbit.zip" coderabbit "$1/coderabbit"
 }
 
+unpack_agy() {
+  download_verified_artifact "$AGY_RELEASE_BASE/$AGY_ASSET" "$AGY_SHA256" "$STAGE/agy.tar.gz"
+  tar -xzf "$STAGE/agy.tar.gz" -C "$1"
+  [[ -x "$1/antigravity" ]] || die "agy: antigravity is missing from the download."
+  sha256_file "$1/antigravity" >"$1/antigravity.sha256"
+  # The native CLI self-updates. Keep agy on the digest-pinned release without
+  # changing a shell profile or writing user configuration. Resolve every link
+  # hop so another tool may safely expose this launcher through another symlink.
+  cat >"$1/agy" <<'SCRIPT'
+#!/bin/sh
+AGY_CLI_DISABLE_AUTO_UPDATE=true
+export AGY_CLI_DISABLE_AUTO_UPDATE
+target=$0
+hops=0
+while [ -L "$target" ]; do
+  hops=$((hops + 1))
+  [ "$hops" -le 40 ] || {
+    echo "Too many symlinks while locating agy" >&2
+    exit 1
+  }
+  next=$(readlink "$target") || exit 1
+  case "$next" in
+    /*) target=$next ;;
+    *) target=$(dirname "$target")/$next ;;
+  esac
+done
+exec "$(dirname "$target")/antigravity" "$@"
+SCRIPT
+  chmod 0755 "$1/agy"
+}
+
 # Unpack into a staging folder beside the versioned one, rename it into place,
 # then swap the link in ~/.local/bin with one rename. An interrupted run leaves
 # only staging, which the next run removes. Older versions stay, because a
@@ -215,7 +273,7 @@ unpack_coderabbit() {
 install_tool() {
   local name="$1" version="$2" dir="$SHARE_DIR/$1-$2" tool needed=(curl)
   case "$name/$GIT_LFS_ASSET" in
-    codex/* | git-lfs/*.tar.gz) needed+=(tar) ;;
+    agy/* | codex/* | git-lfs/*.tar.gz) needed+=(tar) ;;
     coderabbit/* | git-lfs/*.zip) needed+=(python3) ;;
   esac
   for tool in "${needed[@]}"; do
@@ -227,11 +285,13 @@ install_tool() {
   mkdir "$STAGE/$name"
   "unpack_$name" "$STAGE/$name"
   [[ -x "$STAGE/$name/$(entry "$name")" ]] || die "$name: $(entry "$name") is missing from the download."
-  # A folder for this version without its binary is broken, so no lane can be
-  # using it; set it aside with the staging, which is removed below.
+  # A folder for this version without the current binary is broken, so no lane
+  # can be using it; set it aside with the staging, which is removed below.
   # publish_staged_file renames the way both GNU and macOS mv support; neither
   # destination exists here.
-  if [[ -d "$dir" && ! -x "$dir/$(entry "$name")" ]]; then
+  if [[ -d "$dir" ]] &&
+    { [[ ! -x "$dir/$(entry "$name")" ]] ||
+      [[ "$name" == agy ]] && ! agy_binary_current "$version"; }; then
     publish_staged_file "$dir" "$STAGE/broken"
   fi
   if [[ ! -d "$dir" ]]; then
@@ -253,7 +313,7 @@ converge_tool() {
       say "${state#foreign } was not installed by this script; leaving it."
       [[ "$name" == jq || "$name" == git-lfs ]] || say "  Move it aside and rerun to use the pinned $name $version."
       ;;
-    install | replace)
+    install | replace | repair)
       if [[ "$MODE" == check ]]; then
         say "[dry-run] Would $state $name $version."
         return 0
@@ -614,6 +674,7 @@ fi
 
 converge_tool codex "$CODEX_VERSION"
 converge_tool coderabbit "$CODERABBIT_CLI_VERSION"
+converge_tool agy "$AGY_VERSION"
 converge_tool git-lfs "$GIT_LFS_VERSION"
 converge_tool kubectl "$KUBECTL_VERSION"
 if [[ "$(uname -s)" == Darwin ]]; then
@@ -636,6 +697,7 @@ Sign in once per box, as the user the lanes run as (this script signs in to noth
   gh auth status                   GitHub CLI, only when the worker authenticates directly
   codex login --device-auth        Codex for codex-review.sh (headless sign-in)
   coderabbit auth login            CodeRabbit for the local review round
+  agy                              Antigravity CLI; complete sign-in once per box
   az login --use-device-code       Azure CLI, if the lanes need Azure
 Then check from inside a lane that coderabbit auth status shows your account.
 If a lane says "Non-interactive environment. Use --api-key", see the README.

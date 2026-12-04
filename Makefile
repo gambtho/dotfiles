@@ -102,7 +102,7 @@ skills-pin: ## Pin the skills package for Pi and Claude Code: make skills-pin VE
 		&& cat ai/claude/install.sh.tmp >ai/claude/install.sh && rm ai/claude/install.sh.tmp
 	@grep -n 'gambtho-skills@\|^SKILLS_TAG=' $(SKILLS_PIN_FILES)
 
-lane-worker: ## Lanes worker box: pinned skills plugin, review CLIs (codex, coderabbit), kubectl and az, no sudo
+lane-worker: ## Lanes worker box: pinned skills, review CLIs, agy, kubectl and az, no sudo
 	bash tools/lane-worker/install.sh --apply
 
 lane-worker-check: ## Dry-run: show what make lane-worker would install
