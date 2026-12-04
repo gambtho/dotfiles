@@ -1936,7 +1936,6 @@ test("lane authorizer permits wrappers and own-PR operations without widening wr
     `git push -u origin ${branch}`,
     `gh pr create --head ${branch} --base main --title Example`,
     `gh pr edit 42 --repo example/project --add-reviewer 'copilot-pull-request-reviewer[bot]'`,
-    `gh api graphql -f query='query Viewer { viewer { login } }'`,
     `gh api repos/example/project/pulls/42/comments/7/replies -f body=Ready`,
     `env -u OLD HOME=/tmp/lane gh pr edit --repo example/project --body Ready`,
     `command gh pr edit --repo example/project --add-reviewer 'copilot-pull-request-reviewer[bot]'`,
@@ -2168,7 +2167,7 @@ test("lane authorizer permits only plain switching, not destructive Git state", 
   assert.deepEqual(laneCommand("git switch main", worktree), { kind: "defer" });
 });
 
-test("lane authorizer allows only parsed read-only GraphQL API commands", (t) => {
+test("lane authorizer defers non-own-PR GraphQL API commands", (t) => {
   const { worktree } = setupLinkedWorktree(t);
   const allows = [
     `gh api graphql -f query='query Viewer { viewer { login } }'`,
@@ -2181,7 +2180,7 @@ test("lane authorizer allows only parsed read-only GraphQL API commands", (t) =>
     `gh api graphql -f query='query { search(query: "😀", type: ISSUE, first: 1) { issueCount } }'`,
     `gh api graphql -f query='query { search(query: "\\u{1F600} mergePullRequest", type: ISSUE, first: 1) { issueCount } }'`,
   ];
-  for (const command of allows) assert.deepEqual(laneCommand(command, worktree), { kind: "allow" }, command);
+  for (const command of allows) assert.deepEqual(laneCommand(command, worktree), { kind: "defer" }, command);
 
   const asks = [
     `gh api graphql -f query='query { repository(owner: "example", name: "project") { issues(filterBy: {}) { totalCount } } }'`,
@@ -2240,6 +2239,8 @@ printf '%s\\n' "{\\"number\\":42,\\"headRefName\\":\\"lane/${sessionName}\\",\\"
       allowed.replace(`repo=${name}`, "repo=foreign"),
       allowed.replace("number=42", "number=43"),
       allowed.replace("-F owner=" + owner, "-F owner=@owner.txt"),
+      allowed.replace("{reviewThreads(first:100){nodes{id}}}", "{reviewThreads(first:100){nodes{id}}} node(id:\"FOREIGN_PR_ID\"){id}}"),
+      `gh api graphql -f query='query { node(id:"FOREIGN_PR_ID") { ... on PullRequest { id } } }'`,
       `${allowed} --hostname enterprise.example`,
       allowed.replace(`-f query='${query}'`, "-f query='query { repository(owner:\"other\", name:\"foreign\") { pullRequest(number:99) { id } } }'"),
       allowed.replace(`-f query='${query}'`, "-f query=@query.graphql"),
@@ -2377,6 +2378,8 @@ test("lane authorizer exposes non-secret lane identity variables only", (t) => {
     `printenv REX_TOKEN`,
     `printenv HERDR_SESSION_SECRET`,
     `printenv REX_CREDENTIAL`,
+    `printenv REX_AUTH_CONFIG`,
+    `echo "$REX_AUTH_CONFIG"`,
     `echo "$LANE_PRIVATE_KEY"`,
     `echo "$REX_PASSWORD"`,
     `echo "$TOKEN"`,

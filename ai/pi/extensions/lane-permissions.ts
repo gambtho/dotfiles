@@ -666,7 +666,7 @@ function authorizeRunRerun(words, cwd, repo, boundOriginUrl, env = process.env) 
   return workflowRunBelongsToLane(cwd, repo, boundOriginUrl, words[3], jobId) ? { kind: "allow" } : { kind: "defer" };
 }
 function laneIdentityVariable(name) { return /^(?:LANE|REX|HERDR)_[A-Z0-9_]+$/.test(name); }
-function secretLikeIdentityVariable(name) { return /(?:TOKEN|SECRET|KEY|PASS|CREDENTIAL|PRIVATE)/i.test(name); }
+function secretLikeIdentityVariable(name) { return /(?:TOKEN|SECRET|KEY|PASS|CREDENTIAL|PRIVATE|AUTH|COOKIE|BEARER)/i.test(name); }
 function authorizeLaneVariableRead(words, cwd) {
   const base = words[0]?.replace(/\\/g, "/").split("/").at(-1); if (!trustedReadOnlyProgram(words[0], base, cwd)) return undefined;
   if (base === "printenv") {
@@ -1101,6 +1101,25 @@ function graphqlOwnPullRequestScope(source) {
   const pullRequest = graphqlCallVariables(source, "pullRequest", new Map([["number", "number"]]));
   return repository.present && repository.valid && pullRequest.present && pullRequest.valid;
 }
+function graphqlOwnPullRequestOperation(source) {
+  const tokens = graphqlTokens(source); if (!tokens || tokens[0]?.text !== "query") return false;
+  let index = 1; if (tokens[index]?.kind === "name") index += 1;
+  if (tokens[index]?.text === "(") {
+    let depth = 1; index += 1; while (index < tokens.length && depth > 0) {
+      if (tokens[index].text === "(") depth += 1; else if (tokens[index].text === ")") depth -= 1; index += 1;
+    }
+    if (depth !== 0) return false;
+  }
+  if (tokens[index]?.text !== "{" || tokens[index + 1]?.text !== "repository" || tokens[index + 2]?.text !== "(") return false;
+  index += 3; let parentheses = 1; while (index < tokens.length && parentheses > 0) {
+    if (tokens[index].text === "(") parentheses += 1; else if (tokens[index].text === ")") parentheses -= 1; index += 1;
+  }
+  if (parentheses !== 0 || tokens[index]?.text !== "{") return false;
+  let braces = 1; index += 1; while (index < tokens.length && braces > 0) {
+    if (tokens[index].text === "{") braces += 1; else if (tokens[index].text === "}") braces -= 1; index += 1;
+  }
+  return braces === 0 && tokens[index]?.text === "}" && index === tokens.length - 1;
+}
 function authorizeGraphql(words, repo, boundOriginUrl, env = process.env) {
   if (!GH_PROGRAMS.has(words[0]) || words[1] !== "api" || words[2] !== "graphql" || (env.GH_HOST && env.GH_HOST.toLowerCase() !== "github.com")) return { kind: "defer" }; let query; const variables = new Map(); for (let i = 3; i < words.length; i += 1) {
     const option = words[i]; let field; let typed = false;
@@ -1123,12 +1142,8 @@ function authorizeGraphql(words, repo, boundOriginUrl, env = process.env) {
     }
   }
   if (query === undefined || !graphqlDocumentIsReadOnly(query)) return { kind: "defer" };
-  const tokens = graphqlTokens(query); const scopedField = tokens?.some((token) => token.kind === "name" && (token.text === "repository" || token.text === "pullRequest"));
-  const scopedVariables = variables.has("owner") || variables.has("repo") || variables.has("number");
-  if (scopedField || scopedVariables) {
-    const bound = boundOriginUrl ? githubRepository(boundOriginUrl) : undefined; const [owner, name] = bound?.split("/") ?? [];
-    if (!owner || !name || !repo || !originIsBound(repo, boundOriginUrl) || !graphqlOwnPullRequestScope(query) || variables.size !== 3 || variables.get("owner")?.toLowerCase() !== owner || variables.get("repo")?.toLowerCase() !== name || !/^\d+$/.test(variables.get("number") ?? "") || Number(variables.get("number")) !== ownPullRequestNumber(repo.root, repo, boundOriginUrl)) return { kind: "defer" };
-  }
+  const bound = boundOriginUrl ? githubRepository(boundOriginUrl) : undefined; const [owner, name] = bound?.split("/") ?? [];
+  if (!owner || !name || !repo || !originIsBound(repo, boundOriginUrl) || !graphqlOwnPullRequestOperation(query) || !graphqlOwnPullRequestScope(query) || variables.size !== 3 || variables.get("owner")?.toLowerCase() !== owner || variables.get("repo")?.toLowerCase() !== name || !/^\d+$/.test(variables.get("number") ?? "") || Number(variables.get("number")) !== ownPullRequestNumber(repo.root, repo, boundOriginUrl)) return { kind: "defer" };
   return { kind: "allow" }; }
 function singleShellWords(command) {
   const segments = shellTokens(command); return segments.length === 1 ? segments[0] : undefined; }
