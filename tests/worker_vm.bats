@@ -128,6 +128,46 @@ render_cloud_init() {
   [ "$status" -eq 2 ]
 }
 
+@test "both VM profiles provision Rex as the worker after its user manager starts" {
+  local profile runcmd manager_line rex_line
+  for profile in general heavy; do
+    render_cloud_init "$profile"
+    runcmd=$(yq -r '.runcmd[0][2]' "$RENDERED")
+    manager_line=$(grep -nFx 'systemctl start "user@$(id -u "$user").service"' <<<"$runcmd" | cut -d: -f1)
+    rex_line=$(grep -nFx 'sudo -H -u "$user" XDG_RUNTIME_DIR="/run/user/$uid" bash "$home/.dotfiles/tools/worker-vm/install-rex.sh"' <<<"$runcmd" | cut -d: -f1)
+    [[ -n "$manager_line" && -n "$rex_line" && "$manager_line" -lt "$rex_line" ]]
+  done
+}
+
+@test "worker Rex setup uses the pinned installer and starts both native units with the tailnet drop-in" {
+  local checkout="$TEST_ROOT/checkout"
+  export CALLS="$TEST_ROOT/rex-calls"
+  export UNIT_DIR="$HOME/.config/systemd/user"
+  mkdir -p "$checkout/libexec" "$checkout/tools/worker-vm" "$HOME/.local/bin"
+  cp "$SRC/install-rex.sh" "$checkout/tools/worker-vm/"
+  printf '%s\n' '[[ "$*" == install ]] || exit 1' 'echo pinned-install >>"$CALLS"' >"$checkout/libexec/rex"
+  cat >"$HOME/.local/bin/rex" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+[[ "$*" == 'server install' ]]
+grep -Fxq 'ExecStart=' "$UNIT_DIR/rex.service.d/tailnet.conf"
+grep -Fxq 'ExecStart=%h/.local/bin/rex server run --log-format text --tailscale --tailscale-hostname %l-rex --extra-listen tailnet://:7297' "$UNIT_DIR/rex.service.d/tailnet.conf"
+echo 'rex server install' >>"$CALLS"
+touch "$UNIT_DIR/rex.service" "$UNIT_DIR/rex.socket"
+EOF
+  chmod +x "$HOME/.local/bin/rex"
+  stub_command systemctl 'printf "systemctl %s\n" "$*" >>"$CALLS"'
+
+  run bash "$checkout/tools/worker-vm/install-rex.sh"
+  [ "$status" -eq 0 ]
+  [ "$(<"$CALLS")" = "$(printf '%s\n' 'pinned-install' 'rex server install' 'systemctl --user daemon-reload' 'systemctl --user enable --now rex.socket rex.service')" ]
+
+  : >"$CALLS"
+  run bash "$checkout/tools/worker-vm/install-rex.sh"
+  [ "$status" -eq 0 ]
+  [ "$(<"$CALLS")" = "$(printf '%s\n' 'pinned-install' 'systemctl --user daemon-reload' 'systemctl --user enable --now rex.socket rex.service')" ]
+}
+
 @test "rendered cloud-init passes its schema validator" {
   require_cloud_init
   render_cloud_init heavy
@@ -242,7 +282,9 @@ render_cloud_init() {
   grep -Fq 'command -v lane' "$SRC/README.md"
   grep -Fq 'Stop dispatch to the old worker' "$SRC/README.md"
   grep -Fq 'first lane try (coordinator)' "$SRC/README.md"
-  private_pattern=$(printf 'W%s|worker-%s|worker-%s|cluster-%s|coordinator-%s|subscription id [^P<]|tailnet|private project' 680 1 2 1 1)
+  grep -Fq 'journalctl --user -u rex.service' "$SRC/README.md"
+  grep -Fq 'lane machine backend rex --server unix:///run/user/1000/rex/server.sock --yes' "$SRC/README.md"
+  private_pattern=$(printf 'W%s|worker-%s|worker-%s|cluster-%s|coordinator-%s|subscription id [^P<]|[.]ts[.]net|private project' 680 1 2 1 1)
   run grep -Ein "$private_pattern" "$SRC/README.md" "$SRC"/*.sh "$SRC"/*.yaml "$SRC"/*.bicep
   [ "$status" -eq 1 ]
 }

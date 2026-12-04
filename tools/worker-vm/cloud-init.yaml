@@ -63,3 +63,4 @@ runcmd:
       uid="$(id -u "$user")"
       sudo -H -u "$user" XDG_RUNTIME_DIR="/run/user/$uid" systemctl --user daemon-reload
       sudo -H -u "$user" XDG_RUNTIME_DIR="/run/user/$uid" systemctl --user enable --now worker-vm-maintenance.timer
+      sudo -H -u "$user" XDG_RUNTIME_DIR="/run/user/$uid" bash "$home/.dotfiles/tools/worker-vm/install-rex.sh"
