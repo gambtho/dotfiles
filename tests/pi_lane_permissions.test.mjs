@@ -510,8 +510,6 @@ test("lane authorizer distinguishes safe prior commands from push state changes"
     "git log -1",
     "git show HEAD",
     "git rev-parse HEAD",
-    "sha256sum tracked.txt",
-    "shasum tracked.txt",
     "test -f tracked.txt",
     "[ -f tracked.txt ]",
     "printf '%s' ready",
@@ -529,6 +527,9 @@ test("lane authorizer distinguishes safe prior commands from push state changes"
     blockLaneForbiddenBash(`sha256sum tracked.txt; ${push}`, worktree, LANE_CONTEXT),
     undefined,
   );
+  assert.deepEqual(laneUnits([push], worktree, {
+    fullCommand: `sha256sum tracked.txt && ${push}`,
+  }), { kind: "defer" });
   assert.equal(blockLaneForbiddenBash(`${push} 2>&1`, worktree, LANE_CONTEXT), undefined);
   assert.deepEqual(blockLaneForbiddenBash(`git push origin ${branch} &> .git/config`, worktree, LANE_CONTEXT), {
     block: true, reason: "lanes may push only lane/<project>-<n> or lane/<project>-<n>-<32 lowercase hex>; push an own branch instead",
@@ -1282,13 +1283,13 @@ test("lane authorizer handles literal environment prefixes and conservative Bash
       `git push origin ${branch}`,
     ], worktree, {
       fullCommand: `shasum tracked.txt ${separator} git status --short ${separator} git log -1 ${separator} git push origin ${branch}`,
-    }), { kind: "allow_units", units: [`git push origin ${branch}`] });
+    }), { kind: "defer" });
   }
   assert.deepEqual(laneUnits([
     `git push origin ${branch}`,
   ], worktree, {
     fullCommand: `shasum tracked.txt ; git push origin ${branch}`,
-  }), { kind: "allow_units", units: [`git push origin ${branch}`] });
+  }), { kind: "defer" });
   assert.deepEqual(laneUnits([
     `git push origin main`,
   ], worktree, {
@@ -1936,7 +1937,6 @@ test("lane authorizer permits wrappers and own-PR operations without widening wr
     `git push -u origin ${branch}`,
     `gh pr create --head ${branch} --base main --title Example`,
     `gh pr edit 42 --repo example/project --add-reviewer 'copilot-pull-request-reviewer[bot]'`,
-    `gh api graphql -f query='query Viewer { viewer { login } }'`,
     `gh api repos/example/project/pulls/42/comments/7/replies -f body=Ready`,
     `env -u OLD HOME=/tmp/lane gh pr edit --repo example/project --body Ready`,
     `command gh pr edit --repo example/project --add-reviewer 'copilot-pull-request-reviewer[bot]'`,
@@ -1951,7 +1951,6 @@ test("lane authorizer permits wrappers and own-PR operations without widening wr
     `command git push origin ${branch}`,
     `command pwd`,
     `builtin printf '%s' routine`,
-    `env | grep '^HERDR_'`,
     `printenv | grep '^PI_PROVIDER$'`,
     `rg -n 'git branch -m renamed' tests`,
     `export PI_TEST_HOST_ROOT=/tmp/pi`,
@@ -2027,14 +2026,14 @@ test("lane authorizer permits wrappers and own-PR operations without widening wr
     fullCommand: `command git switch other && env gh pr comment --repo example/project --body Ready`,
   }), { kind: "defer" });
   assert.deepEqual(laneCommand(`git push origin ${branch}`, worktree), { kind: "allow" });
-  for (const prefix of ["sha256sum tracked.txt", "gh pr view 42"]) for (const separator of ["&&", ";"]) assert.deepEqual(laneUnits([
+  for (const separator of ["&&", ";"]) assert.deepEqual(laneUnits([
     "gh pr edit 42 --repo example/project --add-reviewer 'copilot-pull-request-reviewer[bot]'",
   ], worktree, {
-    fullCommand: `${prefix} ${separator} gh pr edit 42 --repo example/project --add-reviewer 'copilot-pull-request-reviewer[bot]'`,
+    fullCommand: `gh pr view 42 ${separator} gh pr edit 42 --repo example/project --add-reviewer 'copilot-pull-request-reviewer[bot]'`,
   }), {
     kind: "allow_units",
     units: ["gh pr edit 42 --repo example/project --add-reviewer 'copilot-pull-request-reviewer[bot]'"],
-  }, prefix);
+  });
 });
 
 test("lane authorizer permits resolving only review threads owned by the lane PR", (t) => {
@@ -2168,7 +2167,7 @@ test("lane authorizer permits only plain switching, not destructive Git state", 
   assert.deepEqual(laneCommand("git switch main", worktree), { kind: "defer" });
 });
 
-test("lane authorizer allows only parsed read-only GraphQL API commands", (t) => {
+test("lane authorizer defers non-own-PR GraphQL API commands", (t) => {
   const { worktree } = setupLinkedWorktree(t);
   const allows = [
     `gh api graphql -f query='query Viewer { viewer { login } }'`,
@@ -2178,13 +2177,13 @@ test("lane authorizer allows only parsed read-only GraphQL API commands", (t) =>
     `gh api graphql -f query='query Viewer { viewer { login } } fragment User on User { name }'`,
     `gh api graphql -f query='query { search(query: """hello""", type: ISSUE, first: 1) { issueCount } }'`,
     `gh api graphql -f query='query { search(query: """mergePullRequest""", type: ISSUE, first: 1) { issueCount } }'`,
-    `gh api graphql -f query='query { repository(owner: "example", name: "project") { issues(filterBy: {}) { totalCount } } }'`,
     `gh api graphql -f query='query { search(query: "😀", type: ISSUE, first: 1) { issueCount } }'`,
     `gh api graphql -f query='query { search(query: "\\u{1F600} mergePullRequest", type: ISSUE, first: 1) { issueCount } }'`,
   ];
-  for (const command of allows) assert.deepEqual(laneCommand(command, worktree), { kind: "allow" }, command);
+  for (const command of allows) assert.deepEqual(laneCommand(command, worktree), { kind: "defer" }, command);
 
   const asks = [
+    `gh api graphql -f query='query { repository(owner: "example", name: "project") { issues(filterBy: {}) { totalCount } } }'`,
     `gh api graphql -f query='mutation Rename { updateIssue(input: {}) { issue { id } } }'`,
     `gh api graphql -f query='subscription Updates { issueUpdated { issue { id } } }'`,
     `gh api graphql -f query='query Safe { viewer { login } } mutation Unsafe { deleteIssue(input: {}) { clientMutationId } }'`,
@@ -2214,22 +2213,46 @@ test("lane authorizer allows only parsed read-only GraphQL API commands", (t) =>
   for (const command of asks) assert.deepEqual(laneCommand(command, worktree), { kind: "defer" }, command);
 });
 
-test("lane authorizer permits scoped read-only GraphQL variables", (t) => {
-  const { worktree } = setupLinkedWorktree(t);
-  const githubOrigin = "https://github.com/example/project.git";
-  git(worktree, "remote", "set-url", "origin", githubOrigin);
-  BOUND_ORIGINS.set(worktree, githubOrigin);
+test("lane authorizer permits scoped read-only GraphQL on the own PR in any bound repo", (t) => {
+  const { root, worktree } = setupLinkedWorktree(t);
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${bin}:${previousPath ?? ""}`;
+  t.after(() => { if (previousPath === undefined) delete process.env.PATH; else process.env.PATH = previousPath; });
   const query = "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewThreads(first:100){nodes{id}}}}}";
-  const allowed = `gh api graphql -f query='${query}' -F owner=example -F repo=project -F number=42 --jq '.data.repository.pullRequest.reviewThreads.nodes'`;
-  assert.deepEqual(laneCommand(allowed, worktree), { kind: "allow" });
-  for (const command of [
-    allowed.replace("owner=example", "owner=other"),
-    allowed.replace("repo=project", "repo=foreign"),
-    allowed.replace("-F owner=example", "-F owner=@owner.txt"),
-    `${allowed} --hostname enterprise.example`,
-    allowed.replace(`-f query='${query}'`, "-f query=@query.graphql"),
-    allowed.replace(`-f query='${query}'`, "-F query='mutation($id:ID!){updateIssue(input:{id:$id}){issue{id}}}'"),
-  ]) assert.deepEqual(laneCommand(command, worktree), { kind: "defer" }, command);
+  const siblingPullRequests = "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){id} pullRequests(first:1){nodes{number}}}}";
+  const nestedForeignRepository = "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){repository{pullRequests(first:1){nodes{number}}}}}}";
+  const crossReferencedPullRequest = "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){timelineItems(first:10){nodes{... on CrossReferencedEvent{source{... on PullRequest{number}}}}}}}}";
+
+  for (const [project, repository] of [["lanes", "kaimahi-agents/lanes"], ["dotfiles", "gambtho/dotfiles"]]) {
+    const sessionName = `${project}-42`;
+    git(worktree, "branch", "-m", `lane/${sessionName}`);
+    const githubOrigin = `https://github.com/${repository}.git`;
+    git(worktree, "remote", "set-url", "origin", githubOrigin);
+    BOUND_ORIGINS.set(worktree, githubOrigin);
+    const [owner, name] = repository.split("/");
+    writeFileSync(join(bin, "gh"), `#!/bin/sh
+printf '%s\\n' "{\\"number\\":42,\\"headRefName\\":\\"lane/${sessionName}\\",\\"headRepository\\":{\\"nameWithOwner\\":\\"${repository}\\"}}"
+`, { mode: 0o755 });
+    const allowed = `gh api graphql -f query='${query}' -F owner=${owner} -F repo=${name} -F number=42 --jq '.data.repository.pullRequest.reviewThreads.nodes'`;
+    assert.deepEqual(laneCommand(allowed, worktree, { sessionName }), { kind: "allow" }, project);
+    for (const command of [
+      allowed.replace(`owner=${owner}`, "owner=other"),
+      allowed.replace(`repo=${name}`, "repo=foreign"),
+      allowed.replace("number=42", "number=43"),
+      allowed.replace("-F owner=" + owner, "-F owner=@owner.txt"),
+      allowed.replace("{reviewThreads(first:100){nodes{id}}}", "{reviewThreads(first:100){nodes{id}}} node(id:\"FOREIGN_PR_ID\"){id}}"),
+      allowed.replace(`-f query='${query}'`, `-f query='${siblingPullRequests}'`),
+      allowed.replace(`-f query='${query}'`, `-f query='${nestedForeignRepository}'`),
+      allowed.replace(`-f query='${query}'`, `-f query='${crossReferencedPullRequest}'`),
+      `gh api graphql -f query='query { node(id:"FOREIGN_PR_ID") { ... on PullRequest { id } } }'`,
+      `${allowed} --hostname enterprise.example`,
+      allowed.replace(`-f query='${query}'`, "-f query='query { repository(owner:\"other\", name:\"foreign\") { pullRequest(number:99) { id } } }'"),
+      allowed.replace(`-f query='${query}'`, "-f query=@query.graphql"),
+      allowed.replace(`-f query='${query}'`, "-F query='mutation($id:ID!){updateIssue(input:{id:$id}){issue{id}}}'"),
+    ]) assert.deepEqual(laneCommand(command, worktree, { sessionName }), { kind: "defer" }, `${project}: ${command}`);
+  }
 });
 
 test("lane authorizer permits own-PR replies through conservative loops", (t) => {
@@ -2344,22 +2367,33 @@ test("lane authorizer permits merging only the unshadowed default branch", (t) =
   ]) assert.deepEqual(laneCommand(command, worktree), { kind: "defer" }, command);
 });
 
-test("lane authorizer exposes non-secret lane variables only", (t) => {
+test("lane authorizer exposes non-secret lane identity variables only", (t) => {
   const { worktree } = setupLinkedWorktree(t);
-  writeFileSync(join(worktree, "LANE_API_TOKEN"), "name only\n");
+  writeFileSync(join(worktree, "REX_TOKEN"), "name only\n");
   for (const command of [
     `printenv LANE_PUSH_BRANCH`,
     `printenv 'LANE_*'`,
-    `echo "$LANE_PUSH_BRANCH"`,
+    `printenv REX_BLOCK REX_SERVER`,
+    `printenv 'REX_*' 'HERDR_*'`,
+    `echo "$REX_BLOCK"`,
+    `echo "$HERDR_PANE_ID"`,
   ]) assert.deepEqual(laneCommand(command, worktree), { kind: "allow" }, command);
   for (const command of [
     `printenv LANE_SECRET`,
     `printenv LANE_API_TOKEN`,
+    `printenv REX_TOKEN`,
+    `printenv HERDR_SESSION_SECRET`,
+    `printenv REX_CREDENTIAL`,
+    `printenv REX_AUTH_CONFIG`,
+    `echo "$REX_AUTH_CONFIG"`,
     `echo "$LANE_PRIVATE_KEY"`,
+    `echo "$REX_PASSWORD"`,
     `echo "$TOKEN"`,
-    `echo "$LANE_API_TOKEN x"`,
-    `echo "$TOKEN" "$LANE_PUSH_BRANCH"`,
-    `printenv LANE_*`,
+    `echo "$REX_TOKEN x"`,
+    `echo "$TOKEN" "$REX_BLOCK"`,
+    `printenv REX_*`,
+    `env | grep '^HERDR_'`,
+    `printenv | grep '^REX_'`,
   ]) assert.deepEqual(laneCommand(command, worktree), { kind: "defer" }, command);
   const rgLoop = `for option in --pre; do rg $option pattern; done`;
   assert.deepEqual(laneUnits(["rg $option pattern"], worktree, { fullCommand: rgLoop }), { kind: "defer" });
@@ -2382,10 +2416,15 @@ test("lane authorizer permits the eight routine batch-four workflows without wid
   const laneHome = join(testHome, "lanes-test", `${SESSION_NAME}-venv`);
   mkdirSync(join(laneHome, "bin"), { recursive: true });
   writeFileSync(join(laneHome, "bin", "python"), "#!/bin/sh\n", { mode: 0o755 });
-  const promptDir = join(testHome, ".developerlanes", "dotfiles", "lanes", "prompts");
+  const laneRoot = join(testHome, ".developerlanes", "test", "lanes");
+  const promptDir = join(laneRoot, "prompts");
   mkdirSync(promptDir, { recursive: true });
-  const prompt = join(promptDir, `${"a".repeat(64)}.md`);
+  const promptHash = "a".repeat(64);
+  const prompt = join(promptDir, `${promptHash}.md`);
   writeFileSync(prompt, "lane prompt\n");
+  writeFileSync(join(laneRoot, "42-launch.json"), JSON.stringify({
+    project: "test", lane: 42, name: SESSION_NAME, branch, worktree, prompt_sha256: promptHash,
+  }));
   const npmPrefix = join(worktree, "_output", SESSION_NAME, "check");
   mkdirSync(npmPrefix, { recursive: true });
   for (const name of [`${SESSION_NAME}-one`, `${SESSION_NAME}-two`, "other-42-foreign"]) mkdirSync(join(testHome, "lanes-test", name), { recursive: true });
@@ -2494,16 +2533,49 @@ test("lane authorizer permits the eight routine batch-four workflows without wid
   assert.deepEqual(laneCommand(`git push origin ${branch}`, join(root, "foreign")), { kind: "defer" });
 });
 
-test("lane authorizer permits checksums of readable non-secret files", (t) => {
-  const { worktree } = setupLinkedWorktree(t);
-  writeFileSync(join(worktree, ".env"), "TOKEN=secret\n");
-  writeFileSync(join(worktree, "tracked.pem"), "secret\n");
-  for (const file of ["tracked.txt", join(worktree, "tracked.txt")]) assert.deepEqual(laneCommand(`sha256sum ${file}`, worktree), { kind: "allow" }, file);
-  writeFileSync(join(worktree, "prod.env"), "TOKEN=secret\n");
-  writeFileSync(join(worktree, "config.env.local"), "TOKEN=secret\n");
-  writeFileSync(join(worktree, ".env.example"), "TOKEN=example\n");
-  assert.deepEqual(laneCommand("sha256sum .env.example", worktree), { kind: "allow" });
-  for (const file of [".env", "prod.env", "config.env.local", "tracked.pem", join(homedir(), ".ssh/id_rsa"), "missing.txt"]) assert.deepEqual(laneCommand(`sha256sum ${file}`, worktree), { kind: "defer" }, file);
+test("lane authorizer permits checksums only for the lane's prompt and launch receipt", (t) => {
+  const { root, worktree } = setupLinkedWorktree(t);
+  const testHome = join(root, "home");
+  mkdirSync(testHome);
+  const previousHome = process.env.HOME;
+  process.env.HOME = testHome;
+  t.after(() => { if (previousHome === undefined) delete process.env.HOME; else process.env.HOME = previousHome; });
+
+  for (const project of ["lanes", "dotfiles"]) {
+    const sessionName = `${project}-42`;
+    git(worktree, "branch", "-m", `lane/${sessionName}`);
+    const laneRoot = join(testHome, ".developerlanes", project, "lanes");
+    mkdirSync(join(laneRoot, "prompts"), { recursive: true });
+    const promptHash = project === "lanes" ? "a".repeat(64) : "b".repeat(64);
+    const prompt = join(laneRoot, "prompts", `${promptHash}.md`);
+    const launch = join(laneRoot, "42-launch.json");
+    writeFileSync(prompt, "# own prompt\n");
+    writeFileSync(launch, JSON.stringify({
+      project, lane: 42, name: sessionName, branch: `lane/${sessionName}`, worktree, prompt_sha256: promptHash,
+    }));
+    for (const command of [`sha256sum ${prompt}`, `shasum -a 256 ${prompt}`, `sha256sum ${launch}`]) {
+      assert.deepEqual(laneCommand(command, worktree, { sessionName }), { kind: "allow" }, `${project}: ${command}`);
+    }
+    const foreignChecksum = "sha256sum tracked.txt";
+    assert.deepEqual(laneUnits([foreignChecksum], worktree, {
+      fullCommand: `true && ${foreignChecksum}`,
+    }), { kind: "defer" }, `${project}: chained foreign checksum`);
+    const receipt = JSON.parse(readFileSync(launch, "utf8"));
+    writeFileSync(launch, JSON.stringify({ ...receipt, padding: "x".repeat(70_000) }));
+    assert.deepEqual(laneCommand(`sha256sum ${prompt}`, worktree, { sessionName }), { kind: "defer" }, `${project}: oversized receipt`);
+    writeFileSync(launch, JSON.stringify(receipt));
+    for (const file of [
+      "tracked.txt",
+      join(testHome, ".developerlanes", project, "lanes", "prompts", `${"c".repeat(64)}.md`),
+      join(testHome, ".developerlanes", `${project}-other`, "lanes", "prompts", `${promptHash}.md`),
+    ]) {
+      if (file.includes("-other")) {
+        mkdirSync(join(testHome, ".developerlanes", `${project}-other`, "lanes", "prompts"), { recursive: true });
+        writeFileSync(file, "# foreign prompt\n");
+      } else if (file.endsWith(`${"c".repeat(64)}.md`)) writeFileSync(file, "# another prompt\n");
+      assert.deepEqual(laneCommand(`sha256sum ${file}`, worktree, { sessionName }), { kind: "defer" }, `${project}: ${file}`);
+    }
+  }
 });
 
 test("explicit ASK policy keeps broad allows from covering risky classes", () => {
