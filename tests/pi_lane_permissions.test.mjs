@@ -1464,7 +1464,7 @@ test("lane authorizer allows canonical existing deletion only in registered root
   const numericScratch = join(numericScratchRoot, "artifact.txt");
   writeFileSync(numericScratch, "other lane\n");
   t.after(() => rmSync(numericScratchRoot, { recursive: true, force: true }));
-  assert.deepEqual(laneCommand(`rm ${numericScratch}`, worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand(`rm ${numericScratch}`, worktree), { kind: "defer" });
   const prefixScratchRoot = join(scratchParent, `${SESSION_NAME}-other-project`);
   mkdirSync(prefixScratchRoot, { recursive: true });
   const prefixScratch = join(prefixScratchRoot, "artifact.txt");
@@ -1604,11 +1604,9 @@ test("lane authorizer allows routine operations in its three owned temp roots", 
     `rm -rf ${sessionRoot}`,
     `rm -rf ${sessionRoot}-missing`,
     `uv venv ${sessionRoot}`,
-    `python -m venv ${numberedHomeRoot}`,
     "uv venv .venv",
     "python -m venv .venv",
     `${sessionRoot}/bin/python -m pip install .`,
-    `${numberedHomeRoot}/bin/python -m pip install '.[relay,teams]'`,
     `uv pip install --python ${sessionRoot}/bin/python -e '.[relay,teams]' playwright`,
   ]) assert.deepEqual(laneCommand(command, worktree), { kind: "allow" }, command);
 
@@ -1619,6 +1617,8 @@ test("lane authorizer allows routine operations in its three owned temp roots", 
     `mkdir -p ${numberedRoot}/nested`,
     `uv venv ${foreignProjectRoot}`,
     `python -m venv ${foreignProjectHomeRoot}`,
+    `python -m venv ${numberedHomeRoot}`,
+    `${numberedHomeRoot}/bin/python -m pip install '.[relay,teams]'`,
     `python -m venv ${join(tmpdir(), `${SESSION_NAME}0-${process.pid}`)}`,
     `${sessionRoot}/bin/python -m pip install /tmp/outside-${process.pid}`,
     `${sessionRoot}/bin/python -m pip install --report /tmp/outside-${process.pid}.json .`,
@@ -1724,8 +1724,8 @@ test("lane authorizer permits fully owned command chains and rejects risky segme
   process.env.HOME = testHome;
   const homeTemp = join(testHome, "lanes-test");
   mkdirSync(homeTemp, { recursive: true });
-  const ownVenv = join(homeTemp, "42-venv");
-  const ownLive = join(homeTemp, "42-live");
+  const ownVenv = join(homeTemp, `${SESSION_NAME}-venv`);
+  const ownLive = join(homeTemp, `${SESSION_NAME}-live`);
   mkdirSync(ownVenv);
   mkdirSync(ownLive);
   mkdirSync(join(worktree, "tools", "x"), { recursive: true });
@@ -1779,10 +1779,10 @@ test("lane authorizer permits fully owned command chains and rejects risky segme
   assert.deepEqual(laneCommand("cp tools/x/a.conf tools/x/a.copy", worktree), { kind: "allow" });
   assert.deepEqual(laneCommand("cp tools/x/a.conf .git", worktree), { kind: "defer" });
   assert.deepEqual(laneCommand("mv .git tools/x/git-metadata", worktree), { kind: "defer" });
-  writeFileSync(join(homeTemp, "42-venv", "unused"), "source\n");
-  assert.deepEqual(laneCommand(`mv ${homeTemp}/42-venv/unused ${homeTemp}/42-venv/moved`, worktree), { kind: "allow" });
-  writeFileSync(join(homeTemp, "42-venv", "tilde-source"), "source\n");
-  assert.deepEqual(laneCommand("mv ~/lanes-test/42-venv/tilde-source ~/lanes-test/42-venv/tilde-moved", worktree), { kind: "allow" });
+  writeFileSync(join(ownVenv, "unused"), "source\n");
+  assert.deepEqual(laneCommand(`mv ${ownVenv}/unused ${ownVenv}/moved`, worktree), { kind: "allow" });
+  writeFileSync(join(ownVenv, "tilde-source"), "source\n");
+  assert.deepEqual(laneCommand(`mv ~/lanes-test/${SESSION_NAME}-venv/tilde-source ~/lanes-test/${SESSION_NAME}-venv/tilde-moved`, worktree), { kind: "allow" });
   assert.deepEqual(laneCommand(`cp tools/x/a.conf ${join(homeTemp, "43-venv")}`, worktree), { kind: "defer" });
 
   const cleanup = `realpath ${ownLive} && test -d ${ownLive} && rm -rf ${ownLive}`;
@@ -2388,7 +2388,7 @@ test("lane authorizer permits the eight routine batch-four workflows without wid
   writeFileSync(prompt, "lane prompt\n");
   const npmPrefix = join(worktree, "_output", SESSION_NAME, "check");
   mkdirSync(npmPrefix, { recursive: true });
-  for (const name of ["42-one", "42-two", "43-foreign"]) mkdirSync(join(testHome, "lanes-test", name), { recursive: true });
+  for (const name of [`${SESSION_NAME}-one`, `${SESSION_NAME}-two`, "other-42-foreign"]) mkdirSync(join(testHome, "lanes-test", name), { recursive: true });
   t.after(() => {
     if (previousPath === undefined) delete process.env.PATH;
     else process.env.PATH = previousPath;
@@ -2421,6 +2421,11 @@ test("lane authorizer permits the eight routine batch-four workflows without wid
     "/usr/bin/time -v make check",
     "bash -c 'time make check'",
   ]) assert.deepEqual(laneCommand(command, worktree), { kind: "allow" }, command);
+  for (const command of [
+    "make check -C /tmp/foreign",
+    "time make check -C /tmp/foreign",
+    "/usr/bin/time -v /usr/bin/make check",
+  ]) assert.deepEqual(laneCommand(command, worktree), { kind: "defer" }, command);
   assert.deepEqual(laneCommand("time node -e 'process.exit(0)'", worktree), { kind: "defer" });
   for (const command of [
     "time git push origin main",
@@ -2436,9 +2441,9 @@ test("lane authorizer permits the eight routine batch-four workflows without wid
   const ownVenv = `~/lanes-test/${SESSION_NAME}-venv`;
   assert.deepEqual(laneCommand(`python -m venv ${ownVenv}`, worktree), { kind: "allow" });
   assert.deepEqual(laneCommand(`${ownVenv}/bin/python -m pip install -q .`, worktree), { kind: "allow" });
-  assert.deepEqual(laneCommand(`python -m venv ~/lanes-test/w42-venv`, worktree), { kind: "allow" });
-  assert.deepEqual(laneCommand(`python -m venv ~/lanes-test/${SESSION_NAME}0-venv`, worktree), { kind: "defer" });
-  assert.deepEqual(laneCommand(`python -m venv ~/lanes-test/w420-venv`, worktree), { kind: "defer" });
+  for (const foreignVenv of ["42-venv", "w42-venv", `${SESSION_NAME}0-venv`, "w420-venv"]) assert.deepEqual(
+    laneCommand(`python -m venv ~/lanes-test/${foreignVenv}`, worktree), { kind: "defer" }, foreignVenv,
+  );
 
   const caseCommand = `body=$(gh pr view 42 --json body --jq .body); case "$body" in *checkpoint*) exit 0;; esac; gh pr edit 42 --repo example/project --body Done`;
   assert.deepEqual(laneUnits([
@@ -2464,21 +2469,25 @@ test("lane authorizer permits the eight routine batch-four workflows without wid
     `command node --eval 'process.exit(0)'`,
   ]) assert.deepEqual(laneCommand(command, worktree), { kind: "defer" }, command);
 
-  const cleanupLoop = `for path in ~/lanes-test/42-*; do rm -rf -- "$path"; done`;
+  const cleanupLoop = `for path in ~/lanes-test/${SESSION_NAME}-*; do rm -rf -- "$path"; done`;
   assert.deepEqual(laneUnits([`rm -rf -- "$path"`], worktree, {
     fullCommand: cleanupLoop,
   }), { kind: "allow_units", units: [`rm -rf -- "$path"`] });
   const loopOutside = join(testHome, "loop-outside");
   mkdirSync(loopOutside);
-  symlinkSync(loopOutside, join(testHome, "lanes-test", "42-link"));
+  symlinkSync(loopOutside, join(testHome, "lanes-test", `${SESSION_NAME}-link`));
   assert.deepEqual(laneUnits([`rm -rf -- "$path"`], worktree, {
     fullCommand: cleanupLoop,
   }), { kind: "defer" });
-  rmSync(join(testHome, "lanes-test", "42-link"));
+  rmSync(join(testHome, "lanes-test", `${SESSION_NAME}-link`));
   assert.deepEqual(laneUnits([`rm -rf -- "$path"`], worktree, {
     fullCommand: `for path in ~/lanes-test/*; do rm -rf -- "$path"; done`,
   }), { kind: "defer" });
-  assert.equal(blockLaneForbiddenBash(`for path in ~/lanes-test/42-*; do git push origin main; done`, worktree, LANE_CONTEXT).reason,
+  const reassignedLoop = `for path in ~/lanes-test/${SESSION_NAME}-*; do path=$HOME; rm -rf -- "$path"; done`;
+  assert.deepEqual(laneUnits([`rm -rf -- "$path"`], worktree, {
+    fullCommand: reassignedLoop,
+  }), { kind: "defer" });
+  assert.equal(blockLaneForbiddenBash(`for path in ~/lanes-test/${SESSION_NAME}-*; do git push origin main; done`, worktree, LANE_CONTEXT).reason,
     "lanes may push only lane/<project>-<n> or lane/<project>-<n>-<32 lowercase hex>; push an own branch instead");
 
   assert.deepEqual(laneCommand(`git checkout -B other`, worktree), { kind: "defer" });
@@ -2539,6 +2548,14 @@ test("explicit ASK policy keeps broad allows from covering risky classes", () =>
     "terraform apply*",
     "sha256sum *",
   ]) assert.equal(bash[pattern], "ask", pattern);
+  for (const target of ["check", "test", "lint", "validate", "build"]) {
+    assert.equal(bash[`make ${target}*`], "allow");
+    assert.equal(bash[`make ${target} *`], "ask");
+    assert.equal(bash[`*/make ${target} *`], "ask");
+    assert.equal(bash[`make ${target}`], "allow");
+  }
+  assert.equal(bash["make -*"], "ask");
+  assert.equal(bash["*/make -*"], "ask");
   assert.equal(bash["gh pr create*"], "ask");
   assert.equal(bash["*rm * /*/*"], undefined);
   assert.equal(bash["*rm * /*/* *"], undefined);
