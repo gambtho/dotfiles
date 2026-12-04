@@ -12,7 +12,8 @@ The two profiles are:
 
 The template gives every VM a system-assigned identity, Trusted Launch, Secure
 Boot, vTPM, managed boot diagnostics and no public IP. The custom data installs
-Tailscale but does not join it. It contains no Tailscale key and performs no
+Tailscale and starts Rex with its own tailnet listener. Neither is enrolled
+by cloud-init. The custom data contains no Tailscale key and performs no
 GitHub, model or Azure sign-in.
 
 | Role | Authority and work |
@@ -32,6 +33,7 @@ GitHub, model or Azure sign-in.
 | `cloud-init.yaml` | Secret-free, reviewable first boot with profile/revision placeholders |
 | `render-cloud-init.sh` | Validates and renders the profile, admin and revision placeholders |
 | `configure-system.sh` | Idempotent journal, maintenance timer and heavy slice setup |
+| `install-rex.sh` | Installs pinned Rex and enables its user units with a tailnet listener |
 | `disk-guard.sh` | Warns at 70%; refuses heavy work at 80% and all new work at 85% |
 | `prune.sh` | Weekly native cache cleanup and active-aware test-folder pruning |
 
@@ -225,7 +227,11 @@ review tools, Azure CLI and the lane-worker commands.
 ## First boot
 
 cloud-init clones the public repository at the selected revision, runs the
-headless `server` profile and enables weekly maintenance. It marks the account
+headless `server` profile and enables weekly maintenance. Both VM profiles
+install the pinned Rex binary and start its user service with a local Unix
+socket and a separate `<VM_NAME>-rex` tailnet listener on port 7297. The service
+starts on reboot without an interactive login. Its tailnet listener needs the
+owner to approve the Rex device the first time. Cloud-init marks the account
 for controller GitHub mode before bootstrap, so dotfiles do not add GitHub or
 Gist credential helpers. The lane-worker installer exposes mise's `node`, `npm`,
 and `npx` in `~/.local/bin`, where worker enrollment can find them without mise's
@@ -279,14 +285,33 @@ Required post-boot steps, in order:
    fingerprint exactly matches Azure; that writes the verified entry to the
    coordinator's standard `~/.ssh/known_hosts`. Then run `ssh-keygen -F <VM_NAME>`
    and record the match. Never reuse the replaced machine's pin.
-3. **lane machine add and join (coordinator):** the dotfiles lane-worker installer
+3. **Rex device approval (Tom):** after the worker's host key is pinned, read
+   the Rex service journal over SSH as `<ADMIN_USER>`:
+
+   ```sh
+   journalctl --user -u rex.service --boot --no-pager
+   ```
+
+   Open the Tailscale login link printed by Rex and approve `<VM_NAME>-rex`
+   as a separate device from `<VM_NAME>`. Don't share the login link. Confirm
+   the exact device name and check `rex server status` as the worker user.
+4. **lane machine add and join (coordinator):** the dotfiles lane-worker installer
    does not install the private `lane` executable. The coordinator must provision
    the approved lane package through its established worker-delivery channel, then
    run `command -v lane` on the worker before continuing. Use the project's
    `lane machine add` flow on the controller and `lane machine join` flow on the
    worker for this distinct VM. Confirm the fresh worker UUID, host pin and Tailscale
    reachability before publishing work.
-4. **controller GitHub mode (coordinator):** verify the controller supplies Git and
+5. **Rex backend (coordinator):** after pairing, run this on the worker as
+   `<ADMIN_USER>` to select Rex for new lanes:
+
+   ```sh
+   lane machine backend rex --server unix:///run/user/1000/rex/server.sock --yes
+   ```
+
+   If the worker user's UID isn't 1000, substitute the output of `id -u` for
+   `1000` in the path.
+6. **controller GitHub mode (coordinator):** verify the controller supplies Git and
    publication (controller forge mode in the pairing tooling). The worker must have
    no GitHub, model or Azure user sign-in. On the worker, `gh auth status` and
    `az account show` must report no authenticated user; installed Pi/model clients
@@ -297,12 +322,14 @@ Required post-boot steps, in order:
    removes the dotfiles-managed GitHub and Gist helpers without changing any
    credentials or helpers configured separately. Then run
    `make -C ~/.dotfiles lane-worker` to refresh the worker's tool links.
-5. **first lane try (coordinator):** choose one approved low-risk `<PROJECT>` lane,
+7. **first lane try (coordinator):** choose one approved low-risk `<PROJECT>` lane,
    as named in the private handoff, run `lane --host <VM_NAME> status <PROJECT>`
    before and after it, and read its report.
    Record `works`, `doesn't`, or `not tried` with the reason. Reboot once and repeat
-   the read-only health/status check. A heavy profile also needs one representative
-   Docker/kind operation after reboot; a network hello-world is not enough.
+   the read-only health/status check. Check `systemctl --user is-active rex.socket
+   rex.service` before running `rex server status`. A heavy profile also needs one
+   representative Docker/kind operation after reboot; a network hello-world is
+   not enough.
 
 Before the first real lane, check Tailscale, the exact project status command, the
 pinned Git clone path, package mirrors and every required model or registry
