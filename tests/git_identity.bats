@@ -98,14 +98,15 @@ EOF
   [ "$status" -ne 0 ]
 }
 
-@test "gitconfig declares exactly one github credential block" {
-  run grep -c '^\[credential "https://github.com"\]' "$REPO_ROOT/core/git/gitconfig.symlink"
+@test "the GitHub credentials include declares exactly one github credential block" {
+  run grep -c '^\[credential "https://github.com"\]' "$REPO_ROOT/core/git/github-credentials.gitconfig"
   [ "$status" -eq 0 ]
   [ "$output" -eq 1 ]
 }
 
 @test "tracked gitconfig pins no absolute gh path" {
-  run grep -n 'helper = !/.*gh auth git-credential' "$REPO_ROOT/core/git/gitconfig.symlink"
+  run grep -n 'helper = !/.*gh auth git-credential' \
+    "$REPO_ROOT/core/git/gitconfig.symlink" "$REPO_ROOT/core/git/github-credentials.gitconfig"
   [ "$status" -ne 0 ]
 }
 
@@ -1571,6 +1572,7 @@ EOF
   cp "$REPO_ROOT/core/git/gitconfig.symlink" "$DOTFILES/core/git/"
   cp "$DOTFILES/core/git/gitconfig.symlink" "$TEST_ROOT/tracked.before"
   ln -s "$DOTFILES/core/git/gitconfig.symlink" "$HOME/.gitconfig"
+  ln -s "$REPO_ROOT/core/git/github-credentials.gitconfig" "$HOME/.gitconfig.github-credentials"
   printf '[user]\n email = default@example.invalid\n' >"$DOTFILES/core/git/gitconfig.local.symlink"
   ln -s "$DOTFILES/core/git/gitconfig.local.symlink" "$HOME/.gitconfig.local"
   cat >"$HOME/.gitconfig.identity-routes" <<'EOF'

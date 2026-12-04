@@ -37,6 +37,8 @@ runcmd:
         sudo -H -u "$user" git clone --quiet https://github.com/gambtho/dotfiles.git "$home/.dotfiles"
       fi
       sudo -H -u "$user" git -C "$home/.dotfiles" checkout --detach "$revision"
+      # The VM uses controller GitHub mode independently of its package profile.
+      sudo -H -u "$user" touch "$home/.dotfiles-controller-forge"
       provision_identity="$home/.worker-provision-gitconfig"
       sudo -H -u "$user" git config --file "$provision_identity" user.name 'Worker Provisioning'
       sudo -H -u "$user" git config --file "$provision_identity" user.email 'worker@localhost'

@@ -17,6 +17,66 @@ setup() {
   [ "$output" = worker ]
 }
 
+git_setup_fixture() {
+  unset GIT_CONFIG GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_COUNT \
+    GIT_CONFIG_PARAMETERS GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE
+  export GIT_CONFIG_NOSYSTEM=1
+  git init -q "$TEST_ROOT/project"
+  git -C "$TEST_ROOT/project" remote add origin https://github.com/example/project.git
+}
+
+assert_no_github_helpers() {
+  run git config --global --get-regexp '^credential\..*\.helper$'
+  [ "$status" -eq 1 ]
+  run git -C "$TEST_ROOT/project" config --get-regexp '^credential\..*\.helper$'
+  [ "$status" -eq 1 ]
+}
+
+@test "bootstrap omits GitHub helpers on a fresh controller-forge worker" {
+  git_setup_fixture
+  touch "$HOME/.dotfiles-controller-forge"
+  run env BOOTSTRAP_SOURCE_ONLY=1 bash -c '
+    source "$1/libexec/bootstrap"
+    DOTFILES_ROOT=$1
+    NON_INTERACTIVE=true
+    install_dotfiles
+  ' _ "$REPO_ROOT"
+  [ "$status" -eq 0 ]
+  [ ! -L "$HOME/.gitconfig.github-credentials" ]
+  [ "$(git -C "$TEST_ROOT/project" config --get core.hooksPath)" = '~/.git-hooks' ]
+  assert_no_github_helpers
+}
+
+@test "dot-install keeps owner GitHub and gist helpers and drops them when switching modes" {
+  git_setup_fixture
+  ln -s "$REPO_ROOT/core/git/gitconfig.symlink" "$HOME/.gitconfig"
+  run_git_phase() {
+    env INSTALL_SOURCE_ONLY=1 bash -c '
+      source "$1/bin/dot-install"
+      # Skip the git package installer, not Git config convergence.
+      bash() { [[ "$1" == "$DOTFILES_ROOT/core/git/install.sh" ]]; }
+      setup_git
+    ' _ "$REPO_ROOT"
+  }
+
+  run run_git_phase
+  [ "$status" -eq 0 ]
+  local host
+  for host in github.com gist.github.com; do
+    run git -C "$TEST_ROOT/project" config --get-all "credential.https://$host.helper"
+    [ "$status" -eq 0 ]
+    [ "$output" = $'\n!gh auth git-credential' ]
+  done
+
+  printf '[alias]\n  st = status\n' >"$HOME/.gitconfig.local"
+  touch "$HOME/.dotfiles-controller-forge"
+  run run_git_phase
+  [ "$status" -eq 0 ]
+  [ ! -L "$HOME/.gitconfig.github-credentials" ]
+  assert_no_github_helpers
+  [ "$(git -C "$TEST_ROOT/project" config --get alias.st)" = status ]
+}
+
 @test "macOS package provisioning selects the worker Brewfile by profile" {
   run env INSTALL_SOURCE_ONLY=1 bash -c '
     source "$1/bin/dot-install"

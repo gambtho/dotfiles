@@ -196,6 +196,22 @@ link_managed_file() {
   fi
 }
 
+# Controller-forge workers get GitHub access from the controller, not Git's
+# local credential setup. Only manage our own include, never other Git config.
+converge_github_credentials() {
+  local root=$1 home=$2
+  local source="$root/core/git/github-credentials.gitconfig"
+  local destination="$home/.gitconfig.github-credentials"
+
+  if [[ -f "$home/.dotfiles-controller-forge" ]]; then
+    if [[ -L "$destination" && "$(readlink "$destination")" == "$source" ]]; then
+      rm -- "$destination"
+    fi
+  elif [[ -f "$source" ]]; then
+    reconcile_link "$source" "$destination" 'GitHub credential include' skip apply
+  fi
+}
+
 # Walk every managed pair for $root into $home under one conflict mode. This is
 # the single link loop bootstrap and relink share; a change to the link
 # contract (a new exclusion, a new destination shape) lands here once instead
@@ -208,6 +224,7 @@ link_managed_pairs() {
     mkdir -p "$home/.config"
   fi
 
+  converge_github_credentials "$root" "$home" || return
   while IFS= read -r -d '' src && IFS= read -r -d '' dst; do
     link_managed_file "$src" "$dst" "$mode"
   done < <(managed_link_pairs "$root" "$home")
