@@ -71,8 +71,9 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
       mkdir -p "$TEST_ROOT/agy-$os-$arch"
       printf '#!/bin/sh\necho "agy %s %s auto-update=${AGY_CLI_DISABLE_AUTO_UPDATE:-unset}"\n' \
         "$os" "$arch" >"$TEST_ROOT/agy-$os-$arch/antigravity"
+      printf 'resource\n' >"$TEST_ROOT/agy-$os-$arch/resource.txt"
       chmod +x "$TEST_ROOT/agy-$os-$arch/antigravity"
-      tar -czf "$PAYLOADS/agy_cli_${os}_${arch}.tar.gz" -C "$TEST_ROOT/agy-$os-$arch" antigravity
+      tar -czf "$PAYLOADS/agy_cli_${os}_${arch}.tar.gz" -C "$TEST_ROOT/agy-$os-$arch" antigravity resource.txt
     done
   done
   for os in linux darwin; do
@@ -256,6 +257,9 @@ plugin install gambtho-skills@gambtho-skills --scope user" ]
   [ "$("$HOME/.local/bin/codex")" = "codex-cli unknown-linux-musl x86_64" ]
   [ "$("$HOME/.local/bin/coderabbit")" = "coderabbit linux x64" ]
   [ "$("$HOME/.local/bin/agy")" = "agy linux x64 auto-update=true" ]
+  [ "$(cat "$SHARE/agy-$AGY_VERSION/resource.txt")" = resource ]
+  ln -s "$HOME/.local/bin/agy" "$HOME/.local/bin/agy-hop"
+  [ "$("$HOME/.local/bin/agy-hop")" = "agy linux x64 auto-update=true" ]
   # Codex keeps its package layout, so it finds its bundled sandbox helper.
   [ -f "$SHARE/codex-$CODEX_VERSION/codex-resources/bwrap" ]
   [ ! -e "$HOME/.local/bin/jq" ]
@@ -392,6 +396,25 @@ plugin install gambtho-skills@gambtho-skills --scope user" ]
   [ ! -e "$SHARE/agy-$AGY_VERSION" ]
   grep -qx 'https://example.test/agy/agy_cli_linux_x64.tar.gz' "$PAYLOADS/downloads"
   [ -z "$(find "$SHARE" -mindepth 1 -maxdepth 1 -name '.staging-*')" ]
+}
+
+@test "an agy binary changed after installation is repaired from the pinned archive" {
+  system_jq
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  printf '#!/bin/sh\necho drifted agy\n' >"$SHARE/agy-$AGY_VERSION/antigravity"
+  chmod +x "$SHARE/agy-$AGY_VERSION/antigravity"
+  rm -f "$PAYLOADS/downloads"
+
+  run bash "$INSTALLER" --check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[dry-run] Would repair agy $AGY_VERSION."* ]]
+  [ ! -e "$PAYLOADS/downloads" ]
+
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [ "$("$HOME/.local/bin/agy")" = "agy linux x64 auto-update=true" ]
+  grep -qx 'https://example.test/agy/agy_cli_linux_x64.tar.gz' "$PAYLOADS/downloads"
 }
 
 @test "a run after an interrupted one clears its staging and installs" {

@@ -24,8 +24,9 @@ Each tool unpacks into `~/.local/share/lane-worker/<tool>-<version>/`, and
 `bwrap` helper its read-only sandbox uses. Versions and SHA-256 digests live in
 `config/versions.env`, one per OS and architecture; `make pins-check` reports newer
 releases. Every download is checked against its digest before anything is unpacked.
-The `agy` launcher disables the CLI's background self-updater, so the installed
-binary stays at the pinned digest until the next worker install.
+The `agy` launcher disables the CLI's background self-updater for normal
+invocations. `lane-worker-check` verifies the extracted binary's recorded
+fingerprint and reports drift; `lane-worker` repairs it from the pinned archive.
 On macOS the same pinned versions come from the releases' macOS builds. The script
 avoids Bash 4 features, so the `bash` 3.2 that macOS ships can run it.
 

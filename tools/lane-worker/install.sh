@@ -145,8 +145,21 @@ entry() {
   esac
 }
 
+# agy's extracted binary is separate from its wrapper. Record its digest after
+# the verified archive is unpacked so --check can detect a self-update or other
+# in-place change while preserving the pinned version directory otherwise.
+agy_binary_current() {
+  local dir="$SHARE_DIR/agy-$1" marker expected
+  marker="$dir/antigravity.sha256"
+  [[ -x "$dir/antigravity" && -f "$marker" ]] || return 1
+  expected=$(cat "$marker")
+  [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || return 1
+  [[ "$(sha256_file "$dir/antigravity")" == "$expected" ]]
+}
+
 # What to do with one tool. Prints one word, then a path for the last two:
 #   current   ~/.local/bin/<name> links to this version's folder
+#   repair    this script installed the pinned path, but its contents drifted
 #   install   no ~/.local/bin/<name>, and lanes find no <name> elsewhere
 #   replace   ~/.local/bin/<name> links to another version this script installed
 #   foreign   ~/.local/bin/<name> is something this script did not link
@@ -163,7 +176,11 @@ tool_state() {
   fi
   target=$(readlink "$link" 2>/dev/null) || target=""
   if [[ "$target" == "$SHARE_DIR/$name-$version/$(entry "$name")" && -x "$target" ]]; then
-    echo current
+    if [[ "$name" == agy ]] && ! agy_binary_current "$version"; then
+      echo repair
+    else
+      echo current
+    fi
   elif [[ "$target" == "$SHARE_DIR/$name-"* ]]; then
     echo replace
   else
@@ -220,19 +237,30 @@ unpack_coderabbit() {
 
 unpack_agy() {
   download_verified_artifact "$AGY_RELEASE_BASE/$AGY_ASSET" "$AGY_SHA256" "$STAGE/agy.tar.gz"
-  tar -xzf "$STAGE/agy.tar.gz" -C "$1" antigravity
+  tar -xzf "$STAGE/agy.tar.gz" -C "$1"
+  [[ -x "$1/antigravity" ]] || die "agy: antigravity is missing from the download."
+  sha256_file "$1/antigravity" >"$1/antigravity.sha256"
   # The native CLI self-updates. Keep agy on the digest-pinned release without
-  # changing a shell profile or writing user configuration. The wrapper also
-  # works when the public link was installed at a symlinked XDG data path.
+  # changing a shell profile or writing user configuration. Resolve every link
+  # hop so another tool may safely expose this launcher through another symlink.
   cat >"$1/agy" <<'SCRIPT'
 #!/bin/sh
 AGY_CLI_DISABLE_AUTO_UPDATE=true
 export AGY_CLI_DISABLE_AUTO_UPDATE
-target=$(readlink "$0" 2>/dev/null) || target=$0
-case "$target" in
-  /*) ;;
-  *) target="$(dirname "$0")/$target" ;;
-esac
+target=$0
+hops=0
+while [ -L "$target" ]; do
+  hops=$((hops + 1))
+  [ "$hops" -le 40 ] || {
+    echo "Too many symlinks while locating agy" >&2
+    exit 1
+  }
+  next=$(readlink "$target") || exit 1
+  case "$next" in
+    /*) target=$next ;;
+    *) target=$(dirname "$target")/$next ;;
+  esac
+done
 exec "$(dirname "$target")/antigravity" "$@"
 SCRIPT
   chmod 0755 "$1/agy"
@@ -257,11 +285,13 @@ install_tool() {
   mkdir "$STAGE/$name"
   "unpack_$name" "$STAGE/$name"
   [[ -x "$STAGE/$name/$(entry "$name")" ]] || die "$name: $(entry "$name") is missing from the download."
-  # A folder for this version without its binary is broken, so no lane can be
-  # using it; set it aside with the staging, which is removed below.
+  # A folder for this version without the current binary is broken, so no lane
+  # can be using it; set it aside with the staging, which is removed below.
   # publish_staged_file renames the way both GNU and macOS mv support; neither
   # destination exists here.
-  if [[ -d "$dir" && ! -x "$dir/$(entry "$name")" ]]; then
+  if [[ -d "$dir" ]] &&
+    { [[ ! -x "$dir/$(entry "$name")" ]] ||
+      [[ "$name" == agy ]] && ! agy_binary_current "$version"; }; then
     publish_staged_file "$dir" "$STAGE/broken"
   fi
   if [[ ! -d "$dir" ]]; then
@@ -283,7 +313,7 @@ converge_tool() {
       say "${state#foreign } was not installed by this script; leaving it."
       [[ "$name" == jq || "$name" == git-lfs ]] || say "  Move it aside and rerun to use the pinned $name $version."
       ;;
-    install | replace)
+    install | replace | repair)
       if [[ "$MODE" == check ]]; then
         say "[dry-run] Would $state $name $version."
         return 0
