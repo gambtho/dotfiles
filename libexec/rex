@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# Install the reviewed Rex binary without restarting it, or restart it only
+# after verifying that Rex's lane-bearing sessions have no open windows.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+source "$ROOT/libexec/lib/artifacts.sh"
+# shellcheck source=config/versions.env
+source "$ROOT/config/versions.env"
+
+usage() {
+  printf 'Usage: %s {install|restart}\n' "${0##*/}" >&2
+}
+
+die() {
+  printf 'rex: %s\n' "$*" >&2
+  exit 1
+}
+
+rex_os() { printf '%s\n' "${REX_TEST_OS:-$(uname -s)}"; }
+rex_arch() { printf '%s\n' "${ARTIFACT_ARCH:-${REX_TEST_ARCH:-$(uname -m)}}"; }
+installed_rex_version() {
+  [[ -x "$HOME/.local/bin/rex" ]] || return 1
+  "$HOME/.local/bin/rex" version 2>/dev/null | sed -n 's/^rex //p' | head -n 1
+}
+
+install_rex() {
+  local current asset digest stage
+  [[ "$(rex_os)" == Linux ]] || {
+    printf 'rex: macOS is skipped; the Rex app manages its server.\n'
+    return 0
+  }
+  case "$(rex_arch)" in
+    x86_64)
+      asset=rex-linux-amd64.tar.gz
+      digest=$REX_LINUX_AMD64_SHA256
+      ;;
+    aarch64 | arm64)
+      asset=rex-linux-arm64.tar.gz
+      digest=$REX_LINUX_ARM64_SHA256
+      ;;
+    *) die "no Linux Rex build for $(rex_arch)." ;;
+  esac
+  current=$(installed_rex_version || true)
+  if [[ "$current" == "$REX_VERSION" ]]; then
+    printf 'Rex %s is installed.\n' "$REX_VERSION"
+    return 0
+  fi
+  for tool in curl tar gzip; do
+    command -v "$tool" >/dev/null 2>&1 || die "$tool is needed to install Rex."
+  done
+  mkdir -p "$HOME/.local/bin"
+  stage=$(mktemp -d)
+  trap 'rm -rf -- "$stage"' RETURN
+  download_verified_artifact "$REX_RELEASE_BASE/$asset" "$digest" "$stage/rex.tar.gz"
+  tar -xzf "$stage/rex.tar.gz" -C "$stage"
+  [[ -x "$stage/rex" ]] || die 'the Rex archive did not contain an executable rex binary.'
+  chmod 0755 "$stage/rex"
+  publish_staged_file "$stage/rex" "$HOME/.local/bin/rex"
+  rm -rf -- "$stage"
+  trap - RETURN
+  [[ "$(installed_rex_version || true)" == "$REX_VERSION" ]] ||
+    die "installed Rex did not report version $REX_VERSION."
+  printf 'Installed Rex %s into %s.\n' "$REX_VERSION" "$HOME/.local/bin/rex"
+  printf 'Rex restart pending: run make -C %s rex-restart when lane windows are idle.\n' "$ROOT"
+}
+
+session_rows() {
+  jq -r '
+    (if type == "array" then . else .sessions end)[]
+    | select((.label // "") == "lanes" or (.label // "") == "coordinators")
+    | [(.session_id // .id // ""), (.label // "")] | @tsv
+  ' <<<"$1"
+}
+
+valid_session_state() {
+  jq -e '
+    (if type == "array" then . elif type == "object" and (.sessions | type == "array") then .sessions else null end) as $sessions
+    | $sessions != null and all($sessions[];
+        type == "object" and
+        ((.session_id // .id // "") | type == "string" and length > 0) and
+        ((.label == null) or (.label | type == "string")))
+  ' <<<"$1" >/dev/null 2>&1
+}
+
+valid_window_state() {
+  jq -e '
+    (if type == "array" then . elif type == "object" and (.windows | type == "array") then .windows else null end) as $windows
+    | $windows != null and all($windows[]; type == "object")
+  ' <<<"$1" >/dev/null 2>&1
+}
+
+restart_rex() {
+  local sessions session_id label windows count status server_version ready=false
+  for tool in jq systemctl; do
+    command -v "$tool" >/dev/null 2>&1 || die "$tool is needed to restart Rex."
+  done
+  [[ -x "$HOME/.local/bin/rex" ]] || die "$HOME/.local/bin/rex is missing; run dot-update first."
+  if [[ "${FORCE:-0}" != 1 ]]; then
+    sessions=$(env -u REX_SERVER "$HOME/.local/bin/rex" session ls --json) ||
+      die 'could not read Rex sessions; refusing to restart.'
+    valid_session_state "$sessions" || die 'invalid Rex session state; refusing to restart.'
+    while IFS=$'\t' read -r session_id label; do
+      [[ -n "$session_id" ]] || die "could not identify the $label Rex session; refusing to restart."
+      windows=$(env -u REX_SERVER "$HOME/.local/bin/rex" window ls -s "$session_id" --json) ||
+        die "could not inspect the $label Rex session; refusing to restart."
+      valid_window_state "$windows" || die "invalid Rex window state for $label; refusing to restart."
+      count=$(jq -r '(if type == "array" then . else .windows end) | length' <<<"$windows")
+      [[ "$count" == 0 ]] || die "open windows in the $label Rex session; stop or move them before restarting (or use FORCE=1)."
+    done < <(session_rows "$sessions")
+    env -u REX_SERVER "$HOME/.local/bin/rex" server stop --if-idle ||
+      die 'Rex became active after the guard check; refusing to restart.'
+  fi
+
+  systemctl --user restart rex.service
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if server_version=$(env -u REX_SERVER "$HOME/.local/bin/rex" api call server.version 2>/dev/null) &&
+      jq -e --arg version "$REX_VERSION" '.version == $version' <<<"$server_version" >/dev/null 2>&1 &&
+      status=$(env -u REX_SERVER "$HOME/.local/bin/rex" server status --json 2>/dev/null) &&
+      jq -e '
+        ( [.. | strings | select(test("tailnet[^[:space:]]*:7297($|[/?#])"))] | length > 0 ) or
+        (.tailscale.https.state? == "available")
+      ' <<<"$status" >/dev/null 2>&1; then
+      ready=true
+      break
+    fi
+    sleep 1
+  done
+  [[ "$ready" == true ]] || die "Rex restarted but server version $REX_VERSION or its tailnet listener did not answer."
+  printf 'Rex restarted on %s; server and tailnet listener are ready.\n' "$REX_VERSION"
+}
+
+case "${1:-}" in
+  install)
+    [[ $# -eq 1 ]] || {
+      usage
+      exit 2
+    }
+    install_rex
+    ;;
+  restart)
+    [[ $# -eq 1 ]] || {
+      usage
+      exit 2
+    }
+    restart_rex
+    ;;
+  *)
+    usage
+    exit 2
+    ;;
+esac

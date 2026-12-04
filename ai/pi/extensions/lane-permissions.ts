@@ -496,7 +496,7 @@ function pushesAwayFromLaneBranch(tokens, cwd, context, fallbackRepo, priorMayCh
       return gitReadFirst(merge) !== `refs/heads/${laneBranch}`; }
     return mode !== "current"; }
   for (const token of refspecs) {
-    if (token.startsWith("+") || token.startsWith(":")) return true; const refspec = token; if (refspec.includes(":")) { const [source, destination] = [refspec.slice(0, refspec.indexOf(":")), refspec.slice(refspec.indexOf(":") + 1)]; if (repo && !destination.startsWith("refs/heads/") && !sourceResolvesToBranch(repo, source)) return true; } if (!refspec.includes(":")) { if (repo && (refspec === pushBranch || refspec === laneBranch) && !barePushBranchIsSafe(repo, refspec)) return true;
+    if (token.startsWith("+") || token.startsWith(":")) return true; const refspec = token === "HEAD" ? repo?.branch : token; if (refspec === undefined) return true; if (refspec.includes(":")) { const [source, destination] = [refspec.slice(0, refspec.indexOf(":")), refspec.slice(refspec.indexOf(":") + 1)]; if (repo && !destination.startsWith("refs/heads/") && !sourceResolvesToBranch(repo, source)) return true; } if (!refspec.includes(":")) { if (repo && (refspec === pushBranch || refspec === laneBranch) && !barePushBranchIsSafe(repo, refspec)) return true;
       if (repo && laneBranch && explicitRemote && /^[A-Za-z0-9_.-]+$/.test(explicitRemote)) {
         const remotePolicy = remotePushPolicy(repo, explicitRemote, laneBranch, refspec, pushBranch); if (remotePolicy.failed || remotePolicy.escapes) return true; }
       if (repo && laneBranch && gitReadFirst(configRead(repo.root, "push.default")) === "upstream") {
@@ -557,16 +557,17 @@ function forbiddenGhMutation(tokens) {
     return true; }
   const lowerEndpoint = decodedEndpoint.toLowerCase(); if (method !== undefined && method.toLowerCase() !== "get" && lowerEndpoint.includes("/pulls/") && /\/merge(?:[/?#]|$)/.test(lowerEndpoint)) return true;
   return (lowerEndpoint === "graphql" || /(?:^|\/)graphql(?:[/?#]|$)/.test(lowerEndpoint)) && graphqlPayloadMayMerge(values); }
-const GIT_STATE_READ_COMMANDS = new Set(["add", "commit", "status", "diff", "grep", "log", "show", "rev-parse"]); const SAFE_PRE_PUSH_COMMANDS = new Set(["sha256sum", "shasum", "test", "[", "printf", "echo", "true"]); function gitGrepMayExecuteExternal(words) { if (!GIT_PROGRAMS.has(words[0] ?? "") || words[1] !== "grep" && !(words[1] === "-C" && words[3] === "grep")) return false; const args = words.slice(words[1] === "-C" ? 4 : 2); for (const arg of args) { if (arg === "--") return false; if (arg === "--textconv" || arg.startsWith("--open") || arg.startsWith("-") && !arg.startsWith("--") && arg.slice(1).includes("O")) return true; } return false; } function mayChangePushState(tokens, cwd, repo) {
+const GIT_STATE_READ_COMMANDS = new Set(["add", "commit", "status", "diff", "grep", "log", "show", "rev-parse", "worktree"]); const SAFE_PRE_PUSH_COMMANDS = new Set(["sha256sum", "shasum", "test", "[", "printf", "echo", "true"]); function gitGrepMayExecuteExternal(words) { if (!GIT_PROGRAMS.has(words[0] ?? "") || words[1] !== "grep" && !(words[1] === "-C" && words[3] === "grep")) return false; const args = words.slice(words[1] === "-C" ? 4 : 2); for (const arg of args) { if (arg === "--") return false; if (arg === "--textconv" || arg.startsWith("--open") || arg.startsWith("-") && !arg.startsWith("--") && arg.slice(1).includes("O")) return true; } return false; } function mayChangePushState(tokens, cwd, repo) {
   if (gitGrepMayExecuteExternal(tokens)) return true; if (SAFE_PRE_PUSH_COMMANDS.has(tokens[0])) { const args = tokens.slice(1); if (args.some((arg, index) => /[$`*?{}~]|\[|\]/.test(literalSafeParameterOperations(arg)) && !(tokens[0] === "[" && index === args.length - 1 && arg === "]"))) return true; return tokens[0] === "printf" ? args.some((arg) => arg === "-v" || arg.startsWith("-v") || /%[-+ 0#']*(?:\d+|\*)?(?:\.(?:\d+|\*)?)?[hlLjztL]*n/.test(arg)) : ["test", "["].includes(tokens[0]) && args.includes("-v"); } if (!GIT_PROGRAMS.has(tokens[0] ?? "")) return true; try { if (repo && !insideOrEqual(repo.root, realpathSync(cwd))) return true; } catch { return true; } for (let i = 1; i < tokens.length; i += 1) {
     const token = tokens[i]; if (token === "-C") {
       const directory = tokens[i + 1]; try { if (!directory || realpathSync(resolve(cwd, directory)) !== realpathSync(cwd)) return true; } catch { return true; } i += 1; continue; }
-    if (token.startsWith("-")) return true; if (!GIT_STATE_READ_COMMANDS.has(token)) return true; if (["status", "diff", "add", "commit"].includes(token) && repo?.externalStatusHelper) return true; return !["add", "commit"].includes(token) && tokens.slice(i + 1).some((arg) => /[$`*?{}~]|\[|\]/.test(arg) || arg === "--output" || arg.startsWith("--output=") || arg === "-o" || arg.startsWith("-o")); }
+    if (token.startsWith("-")) return true; if (!GIT_STATE_READ_COMMANDS.has(token)) return true; if (token === "worktree") return tokens[i + 1] !== "list" || tokens.length !== i + 2;
+    if (["status", "diff", "add", "commit"].includes(token) && repo?.externalStatusHelper) return true; return !["add", "commit"].includes(token) && tokens.slice(i + 1).some((arg) => /[$`*?{}~]|\[|\]/.test(arg) || arg === "--output" || arg.startsWith("--output=") || arg === "-o" || arg.startsWith("-o")); }
   return true; }
 function laneForbiddenMutationReason(command, cwd, context) {
   const executions = executedShellCommands(command, cwd); const hasPublication = executions.some((execution) =>
     execution.kind === "command" ? commandProgram(execution.tokens[0] ?? "", "gh") || commandProgram(execution.tokens[0] ?? "", "git") : execution.publicationRelevant,
-  ); if (!isLaneDenialSession(cwd, context)) return undefined; if (!hasPublication) { const first = executions.find((execution) => execution.kind === "command")?.tokens[0] ?? ""; const hiddenPublisherWrapper = ["time", "timeout", "nice", "xargs"].includes(first) || commandProgram(first, "git-push"); return hiddenPublisherWrapper && publicationText(command) ? OPAQUE_SHELL_DENIAL_REASON : undefined; } if (/(?:^|[;&|]\s*)(?:while|until|function)\b|[A-Za-z_]\w*\s*\(\s*\)\s*\{/.test(command) || /(?:^|[;&|]\s*)for\b/.test(command) && !conservativeForLoop(command)) return OPAQUE_SHELL_DENIAL_REASON; const repo = linkedRepoInfo(cwd, true);
+  ); if (!isLaneDenialSession(cwd, context)) return undefined; if (!hasPublication) { const hiddenPublisherWrapper = executions.some((execution) => execution.kind === "command" && ["time", "timeout", "nice", "xargs"].some((program) => commandProgram(execution.tokens[0] ?? "", program) || execution.tokens[0] === program) || execution.kind === "command" && commandProgram(execution.tokens[0] ?? "", "git-push")); return hiddenPublisherWrapper && publicationText(command) ? OPAQUE_SHELL_DENIAL_REASON : undefined; } if (/(?:^|[;&|]\s*)(?:while|until|function)\b|[A-Za-z_]\w*\s*\(\s*\)\s*\{/.test(command) || /(?:^|[;&|]\s*)for\b/.test(command) && !conservativeForLoop(command, cwd, context)) return OPAQUE_SHELL_DENIAL_REASON; const repo = linkedRepoInfo(cwd, true);
   const inheritedUnsafeEnv = inheritedGitEnvironment(context.env ?? process.env) || inheritedGitEnvironment(process.env); let priorMayChangeState = false; let opaquePublicationExpansion = false; for (const execution of executions) {
     if (execution.kind === "opaque") {
       if (execution.publicationRelevant) return OPAQUE_SHELL_DENIAL_REASON; priorMayChangeState = true; continue; }
@@ -585,6 +586,12 @@ function laneRepo(cwd, context) {
     return repo;
   } catch {
     return undefined; }
+}
+export function authorizeLanePathAccess(path, surface, cwd, context = {}) {
+  if (!["path_read", "path_write"].includes(surface)) return { kind: "defer" };
+  const repo = laneRepo(cwd, context); if (!repo || typeof path !== "string" || path.length === 0) return { kind: "defer" };
+  const target = resolve(cwd, path); const pins = join(repo.root, "config", "versions.env");
+  return canonicalPath(target) === target && target === pins ? { kind: "allow" } : { kind: "defer" };
 }
 function originIsBound(repo, boundOriginUrl) {
   if (!boundOriginUrl) return false; const fetchUrls = gitLines(repo.root, "remote", "get-url", "--all", "origin"); const pushUrls = gitLines(repo.root, "remote", "get-url", "--push", "--all", "origin");
@@ -674,7 +681,7 @@ function secretChecksumPath(value, cwd) {
   const basename = canonical.replace(/\\/g, "/").split("/").at(-1)?.toLowerCase() ?? ""; if (basename === ".env.example" || basename.endsWith(".env.example")) return false;
   return homeRoots.some((root) => relativeHome === root || relativeHome.startsWith(`${root}/`)) || /\.env(?:\.|$)/i.test(basename) || /\.(?:pem|key)$/i.test(basename) || ["auth.json", ".netrc", ".git-credentials"].includes(basename) || relativeHome.startsWith(".config/gh/");
 }
-function ownLaneFiles(cwd, repo, context) {
+function ownLaneFiles(repo, context) {
   const match = context.sessionName?.match(/^([a-z0-9][a-z0-9-]*)-(\d+)$/); if (!match) return undefined;
   const project = match[1]; const number = Number(match[2]); const laneRoot = join(homedir(), ".developerlanes", project, "lanes"); const launchPath = join(laneRoot, `${number}-launch.json`);
   try {
@@ -688,9 +695,10 @@ function ownLaneFiles(cwd, repo, context) {
   }
 }
 function authorizeChecksum(words, cwd, repo, context) {
-  const base = words[0]?.replace(/\\/g, "/").split("/").at(-1); if (base !== "sha256sum" || !trustedReadOnlyProgram(words[0], base, cwd)) return undefined;
-  let operands = words.slice(1); if (operands[0] === "--") operands.shift(); if (!operands.length || operands.some((operand) => operand.startsWith("-"))) return { kind: "defer" };
-  const owned = ownLaneFiles(cwd, repo, context); if (!owned) return { kind: "defer" };
+  const base = words[0]?.replace(/\\/g, "/").split("/").at(-1); if (!["sha256sum", "shasum"].includes(base) || !trustedReadOnlyProgram(words[0], base, cwd)) return undefined;
+  let operands = words.slice(1); if (base === "shasum") { if (operands[0] === "-a" && operands[1] === "256") operands = operands.slice(2); else if (operands[0] === "-a256") operands = operands.slice(1); else return { kind: "defer" }; }
+  if (operands[0] === "--") operands.shift(); if (!operands.length || operands.some((operand) => operand.startsWith("-"))) return { kind: "defer" };
+  const owned = ownLaneFiles(repo, context); if (!owned) return { kind: "defer" };
   for (const operand of operands) {
     const target = operand.startsWith("~/") ? join(homedir(), operand.slice(2)) : resolve(cwd, operand); if (![owned.promptPath, owned.launchPath].includes(target)) return { kind: "defer" };
     try { accessSync(target, constants.R_OK); if (lstatSync(target).isSymbolicLink() || !statSync(target).isFile()) return { kind: "defer" }; } catch { return { kind: "defer" }; }
@@ -712,13 +720,14 @@ function authorizePush(words, repo, boundOriginUrl, pushBranchValue) {
       };
     const upstream = git(repo.root, "rev-parse", "--verify", `refs/remotes/origin/${branch}`); return upstream ? { kind: "allow" } : { kind: "defer" }; }
   let refspec; const setsUpstream = args.length === 3 && (args[0] === "-u" || args[0] === "--set-upstream") && args[1] === "origin"; if (args.length === 2 && args[0] === "origin") refspec = args[1]; if (setsUpstream) refspec = args[2];
+  if (refspec === "HEAD") refspec = branch;
   if (refspec === safeRefspec) return { kind: "allow" }; if (setsUpstream && pushBranch && laneDestination(refspec?.includes(":") ? refspec.slice(refspec.indexOf(":") + 1) : refspec, undefined, pushBranch)) return { kind: "defer" }; if (pushBranch && refspec === pushBranch && barePushBranchIsSafe(repo, pushBranch) && remotePushRefspec.length === 0 && (gitReadFirst(configRead(repo.root, "push.default")) !== "upstream" || laneDestination(gitReadFirst(configRead(repo.root, `branch.${pushBranch}.merge`)), branch, pushBranch))) return { kind: "allow" }; if (pushBranch && [`${branch}:${pushBranch}`, `${branch}:refs/heads/${pushBranch}`, `HEAD:${pushBranch}`, `HEAD:refs/heads/${pushBranch}`, `${pushBranch}:refs/heads/${pushBranch}`].includes(refspec)) return { kind: "allow" }; return refspec === branch && remotePushRefspec.length === 0 ? { kind: "allow" } : { kind: "defer" }; }
 function scratchIdentityKey(context, repo) {
   const backendKey = laneSessionBackendKey(context.env ?? process.env); if (!context.sessionId || !context.sessionName || !backendKey) return undefined;
   return JSON.stringify([context.sessionId, context.sessionName, backendKey, repo.root]); }
 function ownLaneTempPath(value, cwd, context) {
   if (!LANE_SESSION_NAME.test(context.sessionName ?? "") || /[\0\r\n*?\[\]{}$`!]/.test(value) || value.split(/[\\/]/).includes("..") || (value.startsWith("~") && !value.startsWith("~/"))) return false; const target = value.startsWith("~/") ? join(homedir(), value.slice(2)) : resolve(cwd, value);
-  for (const base of [resolve(tmpdir()), resolve(homedir(), "lanes-test")]) { const baseRelative = relative(base, target); if (!baseRelative || baseRelative === ".." || baseRelative.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) || isAbsolute(baseRelative)) continue; const parts = baseRelative.split(/[\\/]/); const number = context.sessionName.split("-").at(-1); const name = parts[0]; const owned = base === resolve(tmpdir()) ? name === context.sessionName || name.startsWith(`${context.sessionName}-`) : name === number || name.startsWith(`${number}-`); if (!owned) continue;
+  for (const base of [resolve(tmpdir()), resolve(homedir(), "lanes-test")]) { const baseRelative = relative(base, target); if (!baseRelative || baseRelative === ".." || baseRelative.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) || isAbsolute(baseRelative)) continue; const parts = baseRelative.split(/[\\/]/); const name = parts[0]; const owned = name === context.sessionName || name.startsWith(`${context.sessionName}-`); if (!owned) continue;
     if (parts.some((part) => part.toLowerCase() === ".git") || (base !== resolve(tmpdir()) && (() => { try { return lstatSync(base).isSymbolicLink(); } catch { return false; } })())) return false; let cursor = target; let found; for (;;) { try { const stat = lstatSync(cursor); if (stat.isSymbolicLink()) return false; found = { cursor: cursor, canonical: realpathSync(cursor), stat: stat }; break; } catch { const parent = resolve(cursor, ".."); if (parent === cursor) return false; cursor = parent; } } let canonicalBase; try { canonicalBase = realpathSync(base); } catch { return false; } const canonicalRelative = relative(canonicalBase, found.canonical); const lexicalRelative = relative(base, found.cursor);
     if (canonicalRelative !== lexicalRelative || canonicalRelative.split(/[\\/]/).includes("..") || isAbsolute(canonicalRelative)) return false; for (let component = found.cursor; component !== base; component = resolve(component, "..")) { const stat = lstatSync(component); if (stat.isSymbolicLink() || (typeof process.getuid === "function" && stat.uid !== process.getuid())) return false; } return true; } return false; }
 function venvCommandTarget(words) {
@@ -758,7 +767,7 @@ function ownedVenvInterpreter(value, cwd, repo) {
   try { return statSync(target).isFile(); } catch { return false; }
 }
 function localInstallPathAllowed(value, cwd, repo, context) { const base = value.includes("@") && /^(?:git\+|https?:|ssh:)/.test(value) ? "" : value.replace(/\[.*$/, ""); if (!base.startsWith(".") && !base.startsWith("/") && !base.startsWith("~")) return !base.includes("/") || /^(?:git\+|https?:|ssh:)/.test(value); try { const target = resolve(cwd, base); const canonical = canonicalPath(target); return Boolean(canonical && insideOrEqual(repo.root, canonical)) || ownLaneTempPath(base, cwd, context); } catch { return false; } } function trustedRoutineProgram(token, base, cwd, context, allowOwned = false) { return token === base || token === `/usr/bin/${base}` || token === `/bin/${base}` || allowOwned && ownLaneTempPath(token, cwd, context); } function authorizeTempRoutine(command, cwd, repo, context, forms) {
-  const words = forms.strictShell ? stripLiteralEnvironment(forms.strictShell) : undefined; if (!words || words.includes(OUTPUT_REDIRECT_TOKEN)) return undefined; const base = words[0]?.replace(/\\/g, "/").split("/").at(-1); const target = venvCommandTarget(words); if (target !== undefined) return target && (ownLaneTempPath(target, cwd, context) || ownedVenvTarget(target, cwd, repo)) ? { kind: "allow" } : { kind: "defer" }; if (base === "mkdir") { if (!trustedRoutineProgram(words[0], "mkdir", cwd, context)) return { kind: "defer" }; let operands = words.slice(1); while (["-p", "--parents"].includes(operands[0])) operands.shift(); if (operands[0] === "--") operands.shift(); return operands.length > 0 && operands.every((word) => !word.startsWith("-") && ownLaneTempPath(word, cwd, context)) ? { kind: "allow" } : { kind: "defer" }; }
+  const words = forms.strictShell ? stripLiteralEnvironment(forms.strictShell) : forms.simpleWithHome ? stripLiteralEnvironment(forms.simpleWithHome) : undefined; if (!words || words.includes(OUTPUT_REDIRECT_TOKEN)) return undefined; const base = words[0]?.replace(/\\/g, "/").split("/").at(-1); const target = venvCommandTarget(words); if (target !== undefined) return target && (ownLaneTempPath(target, cwd, context) || ownedVenvTarget(target, cwd, repo)) ? { kind: "allow" } : { kind: "defer" }; if (base === "mkdir") { if (!trustedRoutineProgram(words[0], "mkdir", cwd, context)) return { kind: "defer" }; let operands = words.slice(1); while (["-p", "--parents"].includes(operands[0])) operands.shift(); if (operands[0] === "--") operands.shift(); return operands.length > 0 && operands.every((word) => !word.startsWith("-") && ownLaneTempPath(word, cwd, context)) ? { kind: "allow" } : { kind: "defer" }; }
   let install = -1; let interpreter; if ((base === "python" || base === "python3") && words[1] === "-m" && words[2] === "pip" && words[3] === "install") { install = 4; interpreter = trustedRoutineProgram(words[0], base, cwd, context, true) ? words[0] : ownedVenvInterpreter(words[0], cwd, repo) ? words[0] : undefined; } else if (["pip", "pip3"].includes(base) && words[1] === "install") { install = 2; interpreter = ownLaneTempPath(words[0], cwd, context) || ownedVenvInterpreter(words[0], cwd, repo) ? words[0] : activeVenvPip(words[0], cwd, repo, context); } else if (base === "uv" && words[1] === "pip" && words[2] === "install" && trustedRoutineProgram(words[0], "uv", cwd, context)) { if (context.env?.UV_PYTHON || context.env?.UV_SYSTEM_PYTHON) return { kind: "defer" }; install = 3; for (let i = install; i < words.length; i += 1) { if (words[i] === "--python" && words[i + 1]) interpreter = words[++i]; else if (words[i].startsWith("--python=")) interpreter = words[i].slice(9); } interpreter ||= context.env?.VIRTUAL_ENV; } else return undefined;
   const interpreterPath = base === "uv" && interpreter && !interpreter.includes("bin/") ? `${interpreter.replace(/\/$/, "")}/bin/python` : interpreter; if (!interpreterPath || !(ownLaneTempPath(interpreterPath, cwd, context) || ownedVenvInterpreter(interpreterPath, cwd, repo))) return { kind: "defer" }; const writeOptions = new Set(["--target", "-t", "--prefix", "--root", "--cache-dir", "--log", "--report", "--log-file"]); const readOptions = new Set(["-e", "--editable", "-r", "--requirement", "-c", "--constraint"]); const flags = new Set(["-q", "-qq", "-v", "-vv", "-U", "--upgrade", "--pre", "--no-deps", "--no-cache", "--no-build-isolation", "--no-compile", "--compile", "--prefer-binary", "--refresh", "--strict"]);
   for (let i = install; i < words.length; i += 1) { const word = words[i]; if (word === "--python" || word.startsWith("--python=")) { if (word === "--python") i += 1; continue; } const attachedWrite = [...writeOptions].find((option) => option.startsWith("--") ? word.startsWith(`${option}=`) : word.length > option.length && word.startsWith(option)); const attachedRead = [...readOptions].find((option) => option.startsWith("--") ? word.startsWith(`${option}=`) : word.length > option.length && word.startsWith(option)); if (writeOptions.has(word) || attachedWrite) { const value = writeOptions.has(word) ? words[++i] : word.slice(attachedWrite.length + (word[attachedWrite.length] === "=" ? 1 : 0)); if (!value || !ownLaneTempPath(value, cwd, context)) return { kind: "defer" }; continue; } if (readOptions.has(word) || attachedRead) { const value = readOptions.has(word) ? words[++i] : word.slice(attachedRead.length + (word[attachedRead.length] === "=" ? 1 : 0)); if (!value || !localInstallPathAllowed(value, cwd, repo, context)) return { kind: "defer" }; continue; } if (flags.has(word) || /^-(?:q+|v+)$/.test(word)) continue; if (word.startsWith("-")) return { kind: "defer" }; if (!localInstallPathAllowed(word, cwd, repo, context)) return { kind: "defer" }; } return { kind: "allow" }; }
@@ -855,7 +864,7 @@ function authorizeRemove(words, cwd, repo, context, restrictRecursiveToOwnedRoot
       if (lexicalInsideWorktree && canonicalWorktreePath.split(/[\\/]/).some((component) => component.toLowerCase() === ".git")) return { kind: "defer" };
       const inWorktree = lexicalInsideWorktree && inside(repo.root, canonical); const configuredScratchRoot = resolve(homedir(), "lanes-test"); const canonicalScratchRoot = canonicalPath(configuredScratchRoot);
       const laneScratchRoot = canonicalScratchRoot === configuredScratchRoot ? canonicalScratchRoot : undefined; const scratchRelative = laneScratchRoot ? relative(laneScratchRoot, target) : "";
-      const scratchName = scratchRelative.split(/[\\/]/, 1)[0]; const laneNumber = context.sessionName.split("-").at(-1); const conventionalScratch = Boolean(laneScratchRoot && scratchName && (scratchName === laneNumber || scratchName.startsWith(`${laneNumber}-`)) && inside(laneScratchRoot, target));
+      const scratchName = scratchRelative.split(/[\\/]/, 1)[0]; const conventionalScratch = Boolean(laneScratchRoot && scratchName && (scratchName === context.sessionName || scratchName.startsWith(`${context.sessionName}-`)) && inside(laneScratchRoot, target));
       const conventionalRoot = conventionalScratch ? resolve(laneScratchRoot, scratchName) : undefined; const conventionalCanonical = conventionalRoot ? realpathSync(conventionalRoot) : undefined;
       const conventionalStats = conventionalRoot ? statSync(conventionalRoot) : undefined; const conventionalPath = conventionalRoot ? relative(conventionalRoot, target) : "";
       const conventionalCanonicalPath = conventionalRoot ? relative(conventionalRoot, canonical) : ""; const inConventionalScratch = Boolean( conventionalRoot && conventionalCanonical === conventionalRoot &&
@@ -888,7 +897,7 @@ function stripLiteralEnvironment(words) {
   }; if (remaining[0] && ENV_PROGRAMS.has(remaining[0])) {
     remaining.shift(); if (consumeAssignments() === 0) return undefined;
   } else consumeAssignments(); return remaining.length > 0 && !assignment.test(remaining[0]) ? remaining : undefined; }
-function unwrapRoutineWrapper(words) { let remaining = [...words], wrapped = false; for (let count = 0; count < 8; count += 1) { const program = remaining[0]; if (program && ENV_PROGRAMS.has(program)) { wrapped = true; remaining.shift(); let option = false; while (remaining[0]) { const assignment = remaining[0].match(/^([A-Za-z_][A-Za-z0-9_]*)=/); if (assignment) { if (/^(?:PATH|GIT_|GH_|LD_|DYLD_|NODE_OPTIONS$|PYTHONPATH$)/.test(assignment[1])) return undefined; remaining.shift(); option = true; continue; } if (remaining[0] === "-u" || remaining[0] === "--unset") { if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(remaining[1] ?? "")) return undefined; remaining.splice(0, 2); option = true; continue; } if (remaining[0] === "--" ) { remaining.shift(); break; } if (remaining[0].startsWith("-")) return undefined; break; } if (!remaining[0] || !option) continue; continue; } if (program === "command" || program === "builtin") { wrapped = true; if (remaining[1]?.startsWith("-")) return remaining[1] === "--" ? remaining.slice(2) : undefined; remaining.shift(); continue; } break; } return wrapped && remaining.length > 0 ? remaining : undefined; } function authorizeRoutineWrapped(words, cwd, repo) { const wrapped = unwrapRoutineWrapper(words); if (!wrapped) return undefined; const program = wrapped[0], base = program.replace(/\\/g, "/").split("/").at(-1); if ((base === "python" || base === "python3") && (wrapped[1] === "-c" || (wrapped[1] === "-m" && !(wrapped[2] === "pip" && ["install", "uninstall"].includes(wrapped[3])))) || base === "node" && ["-e", "--eval"].includes(wrapped[1])) return { kind: "allow" }; if (["herdr", "echo", "printf", "true", "false", "pwd", "date", "ls", "cat", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "basename", "dirname", "readlink", "realpath", "sha256sum", "md5sum", "jq", "grep"].includes(base) || base === "rg" && !wrapped.some((word) => word.startsWith("--pre"))) return { kind: "allow" }; try { const canonical = canonicalPath(resolve(cwd, program)); if (canonical && insideOrEqual(repo.root, canonical)) return { kind: "allow" }; } catch {} return undefined; }
+function unwrapRoutineWrapper(words) { let remaining = [...words], wrapped = false; for (let count = 0; count < 8; count += 1) { const program = remaining[0]; if (program && ENV_PROGRAMS.has(program)) { wrapped = true; remaining.shift(); let option = false; while (remaining[0]) { const assignment = remaining[0].match(/^([A-Za-z_][A-Za-z0-9_]*)=/); if (assignment) { if (/^(?:PATH|GIT_|GH_|LD_|DYLD_|NODE_OPTIONS$|PYTHONPATH$)/.test(assignment[1])) return undefined; remaining.shift(); option = true; continue; } if (remaining[0] === "-u" || remaining[0] === "--unset") { if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(remaining[1] ?? "")) return undefined; remaining.splice(0, 2); option = true; continue; } if (remaining[0] === "--" ) { remaining.shift(); break; } if (remaining[0].startsWith("-")) return undefined; break; } if (!remaining[0] || !option) continue; continue; } if (program === "command" || program === "builtin") { wrapped = true; if (remaining[1]?.startsWith("-")) return remaining[1] === "--" ? remaining.slice(2) : undefined; remaining.shift(); continue; } break; } return wrapped && remaining.length > 0 ? remaining : undefined; } function authorizeRoutineWrapped(words, cwd, repo) { const wrapped = unwrapRoutineWrapper(words); if (!wrapped) return undefined; const program = wrapped[0], base = program.replace(/\\/g, "/").split("/").at(-1); if ((base === "python" || base === "python3") && (wrapped[1] === "-c" || (wrapped[1] === "-m" && !(wrapped[2] === "pip" && ["install", "uninstall"].includes(wrapped[3]))))) return { kind: "allow" }; if (["herdr", "echo", "printf", "true", "false", "pwd", "date", "ls", "cat", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "basename", "dirname", "readlink", "realpath", "sha256sum", "md5sum", "jq", "grep"].includes(base) || base === "rg" && !wrapped.some((word) => word.startsWith("--pre"))) return { kind: "allow" }; try { const canonical = canonicalPath(resolve(cwd, program)); if (canonical && insideOrEqual(repo.root, canonical)) return { kind: "allow" }; } catch {} return undefined; }
 function parseGitC(words, baseCwd, repo) {
   if (!GIT_PROGRAMS.has(words[0])) return undefined; if (words[1] !== "-C") return { words: words, cwd: baseCwd };
   if (!words[2] || words[2].startsWith("-") || words[2].startsWith("~") || words[2].split(/[\\/]/).includes("..") || words.length < 4) return undefined; try {
@@ -907,7 +916,12 @@ function sortIsReadOnly(words) {
     return word === "-o" || word === "-T" || word.length > 2 && word.startsWith("-") && /[oT]/.test(word.slice(1));
   });
 }
-function safeReadOnlyChainUnit(command, cwd, repo) {
+function safeChecksumTest(command, cwd, repo, context) {
+  const match = command.match(/^test\s+"\$\(([^)]+)\s*\|\s*awk '\{print \$1\}'\)"\s*=\s*([0-9A-Fa-f]{64})$/);
+  if (!match) return false; const words = shellWords(match[1]); return Boolean(words && authorizeChecksum(words, cwd, repo, context)?.kind === "allow");
+}
+function safeReadOnlyChainUnit(command, cwd, repo, context) {
+  if (safeChecksumTest(command, cwd, repo, context)) return true;
   if (hasUnquotedShellExpansion(command, true)) return false;
   const withoutNullRedirects = command.replace(/(?:^|\s)(?:(?:&?\d*)>?\s*>?\s*|\d*)&?\s*\/dev\/null|\s+\d*>&\d+/g, " ").trim();
   if (/[<>]/.test(withoutNullRedirects)) return false;
@@ -921,8 +935,28 @@ function safeReadOnlyChainUnit(command, cwd, repo) {
   if (SAFE_PRE_PUSH_COMMANDS.has(words[0])) { const args = words.slice(1); if (args.some((arg, index) => /[$`*?{}~]|\[|\]/.test(literalSafeParameterOperations(arg)) && !(words[0] === "[" && index === args.length - 1 && arg === "]"))) return false; return words[0] === "printf" ? !args.some((arg) => arg === "-v" || arg.startsWith("-v") || /%[-+ 0#']*(?:\d+|\*)?(?:\.(?:\d+|\*)?)?[hlLjztL]*n/.test(arg)) : !["test", "["].includes(words[0]) || !args.includes("-v"); }
   if (GH_PROGRAMS.has(words[0])) return false; const invocation = GIT_PROGRAMS.has(words[0]) ? parseGitC(words, cwd, repo) : undefined; if (!invocation || !GIT_STATE_READ_COMMANDS.has(invocation.words[1])) return false;
   const subcommand = invocation.words[1]; const args = invocation.words.slice(2); if (subcommand === "commit" && args.includes("--amend")) return false;
+  if (subcommand === "worktree") return args.length === 1 && args[0] === "list";
   return !gitGrepMayExecuteExternal(invocation.words) && (subcommand === "add" || subcommand === "commit" || !args.some((arg) => /[$`*?{}~]|\[|\]/.test(arg) || arg === "--output" || arg.startsWith("--output=") || arg === "-o" || arg.startsWith("-o"))) && (!["status", "diff", "add", "commit"].includes(subcommand) || !repo.externalStatusHelper); }
+function conservativeCaseBlock(command) {
+  const block = command.match(/^case\s+"?\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?"?\s+in\s+([\s\S]*?)\s+esac$/); if (!block) return false;
+  let arms = block[2].trim(); let count = 0; while (arms) {
+    const arm = arms.match(/^([^)]*)\)\s*(exit\s+[01])\s*;;(?:\s*|$)([\s\S]*)$/);
+    if (!arm || /[$`();|&<>'"\\\r\n]/.test(arm[1]) || !arm[1].trim()) return false; count += 1; arms = arm[3].trim();
+  }
+  return count > 0;
+}
+function splitCaseShellChain(command) {
+  const found = command.match(/(^|;)\s*case\s+"?\$\{?[A-Za-z_][A-Za-z0-9_]*\}?"?\s+in\b/);
+  if (!found || found.index === undefined) return undefined;
+  const keyword = command.indexOf("case", found.index); const end = command.indexOf("esac", keyword + 4); if (end < 0) return [];
+  if (/[A-Za-z0-9_]/.test(command[end + 4] ?? "")) return [];
+  const blockEnd = end + 4; const prefix = command.slice(0, keyword).replace(/;\s*$/, "").trim(); const suffix = command.slice(blockEnd).replace(/^\s*;\s*/, "").trim();
+  const block = command.slice(keyword, blockEnd).trim(); if (!conservativeCaseBlock(block)) return [];
+  const onePart = (part) => part ? splitShellChain(part) ?? [part] : [];
+  return [...onePart(prefix), block, ...onePart(suffix)];
+}
 function splitShellChain(command) {
+  const caseChain = splitCaseShellChain(command); if (caseChain) return caseChain.length > 1 ? caseChain : undefined;
   const commands = []; let start = 0; let quote; let parameterDepth = 0; let substitutionDepth = 0;
   for (let i = 0; i < command.length; i += 1) {
     const char = command[i]; const next = command[i + 1];
@@ -945,17 +979,26 @@ function splitShellChain(command) {
   const unit = command.slice(start).trim(); if (unit) commands.push(unit);
   return commands.length > 1 ? commands : undefined;
 }
-function conservativeForLoopParts(command) {
+function conservativeLoopItems(source, cwd, context) {
+  const literal = shellWords(source); if (literal && !/[$`]/.test(source)) return literal;
+  const session = context?.sessionName; if (!session || !LANE_SESSION_NAME.test(session) || /[\0\r\n$`]/.test(source)) return undefined;
+  const pattern = source.trim(); const expected = `~/lanes-test/${session}-*`; if (pattern !== expected) return undefined;
+  const root = resolve(homedir(), "lanes-test"); let names; try { names = readdirSync(root).sort(); } catch { return undefined; }
+  const prefix = `${session}-`; const items = names.filter((name) => name.startsWith(prefix)).map((name) => join(root, name));
+  return items.length > 0 && items.every((item) => ownLaneTempPath(item, cwd, context)) ? items : undefined;
+}
+function conservativeForLoopParts(command, cwd, context) {
   const match = command.replace(/\\\r?\n/g, " ").match(/^\s*for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([\s\S]*?)\s*;\s*do\s+([\s\S]*?)\s*;\s*done\s*$/);
-  if (!match) return undefined; const items = shellWords(match[2]); if (!items || /[$`]/.test(match[2])) return undefined;
+  if (!match) return undefined; const items = conservativeLoopItems(match[2], cwd, context); if (!items || /[$`]/.test(match[2])) return undefined;
   const body = match[3].trim(); const commands = splitShellChain(body) ?? (body && shellTokens(body).length === 1 ? [body] : undefined);
   return commands ? { variable: match[1], items: items, commands: commands } : undefined;
 }
-function conservativeForLoop(command) { return conservativeForLoopParts(command)?.commands; }
+function conservativeForLoop(command, cwd, context) { return conservativeForLoopParts(command, cwd, context)?.commands; }
 function loopVariableReference(command, variable) { return new RegExp(`\\$${variable}\\b|\\$\\{${variable}\\}`).test(command); }
 function expandedLoopCommand(command, variable, item) {
   if (!SIMPLE_TOKEN.test(item) || item === "-" || item === "--") return undefined;
-  return command.replace(new RegExp(`\\$${variable}\\b|\\$\\{${variable}\\}`, "g"), item);
+  const quoted = new RegExp(`["']\\$\\{?${variable}\\}?["']`, "g"); const unquoted = new RegExp(`\\$${variable}\\b|\\$\\{${variable}\\}`, "g");
+  return command.replace(quoted, item).replace(unquoted, item);
 }
 function shellExpansionNames(command) {
   const names = new Set(); let quote; for (let index = 0; index < command.length; index += 1) {
@@ -980,14 +1023,16 @@ function literalizeValidatedLoopCommand(command, loop, commandIndex) {
   const validated = validatedLoopVariables(loop, commandIndex); if ([...names].some((name) => !validated.has(name))) return undefined;
   return literalSafeVariableExpansions(command);
 }
-function commandUnitIsAllowed(command, authorize, cwd, repo, loop, commandIndex) {
+function commandUnitIsAllowed(command, authorize, cwd, repo, context, loop, commandIndex) {
+  if (loop && new RegExp(`^${loop.variable}=`).test(command)) return false;
+  if (conservativeCaseBlock(command)) return true;
   if (loop && loopVariableReference(command, loop.variable)) return loop.items.every((item) => {
     const expanded = expandedLoopCommand(command, loop.variable, item); return Boolean(expanded && authorize(expanded).kind === "allow");
   });
   if (command === "exit" || /^exit\s+[01]$/.test(command) || safeVariableAssignment(command, authorize, cwd, repo)) return true;
   const validatedLoop = loop ? literalizeValidatedLoopCommand(command, loop, commandIndex) : undefined;
   if (validatedLoop !== undefined) return authorize(validatedLoop).kind === "allow";
-  return safeReadOnlyChainUnit(command, cwd, repo) || authorize(command).kind === "allow";
+  return safeReadOnlyChainUnit(command, cwd, repo, context) || authorize(command).kind === "allow";
 }
 function safeVariableAssignment(command, authorize, cwd, repo) {
   const simple = command.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/); if (!simple || /[\0\r\n;]/.test(simple[2])) return false; const value = simple[2];
@@ -998,9 +1043,9 @@ function safeVariableAssignment(command, authorize, cwd, repo) {
 function stripSafeNullRedirect(command) {
   return command.replace(/\s*(?:[12])?>\s*\/dev\/null(?:\s+2>&1)?/g, "");
 }
-function chainIsConservative(fullCommand, askingUnits, cwd, repo, authorize) {
+function chainIsConservative(fullCommand, askingUnits, cwd, repo, context, authorize) {
   const normalizedFull = stripSafeNullRedirect(fullCommand); const normalizedAsking = askingUnits.map(stripSafeNullRedirect);
-  const loop = conservativeForLoopParts(normalizedFull); const commands = loop?.commands ?? splitShellChain(normalizedFull); if (!commands) return false; const ordered = loop && loop.items.length > 1 ? [...commands, ...commands] : commands;
+  const loop = conservativeForLoopParts(normalizedFull, cwd, context); const commands = loop?.commands ?? splitShellChain(normalizedFull); if (!commands) return false; const ordered = loop && loop.items.length > 1 ? [...commands, ...commands] : commands;
   let priorMayChangeWorktree = false; let priorMayPublishOrChangeHead = false; for (const command of ordered) {
     const parsed = shellTokens(command); const words = parsed.length === 1 ? unwrapRoutineWrapper(parsed[0]) ?? stripLiteralEnvironment(parsed[0]) : undefined; if (!words) continue;
     const base = words[0].replace(/\\/g, "/").split("/").at(-1);
@@ -1020,7 +1065,7 @@ function chainIsConservative(fullCommand, askingUnits, cwd, repo, authorize) {
       return invocation.words[1] === "branch" && (invocation.words.length !== 3 || invocation.words[2] !== "--show-current");
     })
   ) return false;
-  return normalizedAsking.every((unit) => commands.includes(unit)) && commands.every((command, index) => commandUnitIsAllowed(command, authorize, cwd, repo, loop, index));
+  return normalizedAsking.every((unit) => commands.includes(unit)) && commands.every((command, index) => commandUnitIsAllowed(command, authorize, cwd, repo, context, loop, index));
 }
 function reviewThreadMutationVariable(source) {
   const tokens = graphqlTokens(source); if (!tokens || tokens[0]?.text !== "mutation" || tokens[0]?.kind !== "name") return undefined; const variableStart = tokens[1]?.kind === "name" ? 2 : 1;
@@ -1098,17 +1143,30 @@ function authorizeReadOnlyGh(words) {
     : {
         kind: "defer",
       }; }
-function authorizeReadOnlyWrapper(words, cwd, repo) {
+function authorizeReadOnlyWrapper(words, cwd, repo, context) {
   if (words.length !== 3 || !trustedShellProgram(words[0], cwd) || words[1] !== "-c") return { kind: "defer" }; const parsedWords = simpleWords(words[2]);
-  const parsed = parsedWords ? stripLiteralEnvironment(parsedWords) : undefined; if (!parsed) return { kind: "defer" }; if (GH_PROGRAMS.has(parsed[0])) {
+  const parsed = parsedWords ? stripLiteralEnvironment(parsedWords) : undefined; if (!parsed) return { kind: "defer" }; const timed = transparentTimeWords(parsed); if (timed) return authorizeExactCommand(timed.join(" "), cwd, context, repo);
+  if (GH_PROGRAMS.has(parsed[0])) {
     if (parsed[1] === "api" && parsed[2] === "graphql") {
       const conservative = shellWords(words[2]); const conservativeWords = conservative ? stripLiteralEnvironment(conservative) : undefined;
       return conservativeWords ? authorizeGraphql(conservativeWords) : { kind: "defer" }; }
     return authorizeReadOnlyGh(parsed); }
-  return safeReadOnlyChainUnit(words[2], cwd, repo) ? { kind: "allow" }
+  return safeReadOnlyChainUnit(words[2], cwd, repo, context) ? { kind: "allow" }
     : {
         kind: "defer",
       }; }
+function transparentTimeWords(words) {
+  const base = words[0]?.replace(/\\/g, "/").split("/").at(-1); if (base !== "time" || !["time", "/usr/bin/time", "/bin/time"].includes(words[0])) return undefined;
+  let index = 1; while (["-v", "--verbose", "-p", "--portability"].includes(words[index] ?? "")) index += 1;
+  return index > 1 && words.length > index ? words.slice(index) : index === 1 && words.length > 1 ? words.slice(1) : undefined;
+}
+function authorizeNpmInstall(words, cwd, repo, context) {
+  if (!commandMatches(words[0] ?? "", ["npm"]) || words[1] !== "install") return undefined;
+  let prefix; let noSave = false; const packages = []; for (let i = 2; i < words.length; i += 1) { const word = words[i]; if (word === "--prefix") { if (prefix !== undefined || !words[i + 1]) return { kind: "defer" }; prefix = words[++i]; continue; } if (word.startsWith("--prefix=")) { if (prefix !== undefined || word.length === 9) return { kind: "defer" }; prefix = word.slice(9); continue; } if (word === "--no-save") { if (noSave) return { kind: "defer" }; noSave = true; continue; } if (word.startsWith("-")) return { kind: "defer" }; packages.push(word); }
+  const pinned = (value) => /^(?:@[A-Za-z0-9_.-]+\/)?[A-Za-z0-9_.-]+@(?!latest$|next$)[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(value);
+  if (!prefix || !noSave || packages.length === 0 || !packages.every(pinned)) return { kind: "defer" };
+  return ownedTransferPath(prefix, cwd, repo, context) ? { kind: "allow" } : { kind: "defer" };
+}
 function authorizeInstalledSkillScript(words, rawCommand, cwd, repo) {
   if (words.length < 2 || !trustedShellProgram(words[0], cwd) || words[1].startsWith("~") || /["'\\]~\//.test(rawCommand)) return { kind: "defer" };
   const scriptPath = words[1].startsWith("~/") ? join(homedir(), words[1].slice(2)) : resolve(cwd, words[1]); let canonical; try {
@@ -1199,7 +1257,7 @@ function authorizeBoundReadOnlyGh(words, repo, boundOriginUrl, env = process.env
   const segments = decoded.split("/"); if (segments.some((part) => !part || part === "." || part === ".." || part.includes("\\"))) return { kind: "defer" };
   return decoded.toLowerCase().startsWith(`repos/${origin}/`) ? { kind: "allow" } : { kind: "defer" };
 }
-function authorizeObservedRoutine(command, forms, cwd, repo, context) { const echoVariable = command.match(/^\s*(?:(?:\/usr\/bin|\/bin)\/)?echo\s+["']?\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?["']?\s*$/); if (echoVariable) return laneIdentityVariable(echoVariable[1]) && !secretLikeIdentityVariable(echoVariable[1]) ? { kind: "allow" } : { kind: "defer" }; const filter = command.match(/^\s*(?:(?:\/usr\/bin|\/bin)\/)?(?:env|printenv)\s+\|\s+(?:(?:\/usr\/bin|\/bin)\/)?grep\s+(['"])(.*?)\1\s*$/); if (filter && ["^HERDR_", "^PI_PROVIDER$", "^PI_MODEL$", "^PI_REASONING_LEVEL$", "^PI_CODING_AGENT_DIR$", "^PI_CODING_AGENT_SESSION_DIR$", "^PI_TEST_"].includes(filter[2])) return { kind: "allow" }; const words = forms.allowWords ?? forms.shell ?? forms.simple; if (!words || words.includes(OUTPUT_REDIRECT_TOKEN)) return undefined; const base = words[0].replace(/\\/g, "/").split("/").at(-1); if (["python", "python3"].includes(base) && words[0] === base && words[1] === "-m" && words[2] === "pip" && words[3] === "show" && words.slice(4).every((word) => ["-f", "--files"].includes(word) || /^[A-Za-z0-9_.-]+$/.test(word))) return { kind: "allow" }; if (GH_PROGRAMS.has(words[0]) && ["-h", "--help"].includes(words.at(-1))) return { kind: "allow" }; if (base === "printenv" && trustedReadOnlyProgram(words[0], base, cwd) && words.length === 2 && /^(?:HOME|PATH|PWD|USER|SHELL|LANG|LC_[A-Z0-9_]+)$/.test(words[1])) return { kind: "allow" }; if (["head", "tail", "wc", "cut", "grep", "which", "realpath", "true", "echo", "test", "["].includes(base)) { if (forms.hasLiteralExpansion || !trustedReadOnlyProgram(words[0], base, cwd) || base === "[" && words.at(-1) !== "]") return { kind: "defer" }; return { kind: "allow" }; } if (base === "sort") return !forms.hasLiteralExpansion && trustedReadOnlyProgram(words[0], base, cwd) && sortIsReadOnly(words) ? { kind: "allow" } : { kind: "defer" }; if (base === "uniq") { if (forms.hasLiteralExpansion || !trustedReadOnlyProgram(words[0], base, cwd)) return { kind: "defer" }; let operands = 0; for (let i = 1; i < words.length; i += 1) { const word = words[i]; if (word === "--") { operands += words.length - i - 1; break; } if (!word.startsWith("-")) operands += 1; } return operands <= 1 ? { kind: "allow" } : { kind: "defer" }; } if (base === "rg" && !forms.hasLiteralExpansion && trustedReadOnlyProgram(words[0], base, cwd) && !words.some((word) => /^(?:--pre(?:-glob)?(?:=|$)|-[^-]*x(?:$|[^a-z])|--exec(?:=|$))/.test(word))) return { kind: "allow" }; const laneVariables = authorizeLaneVariableRead(words, cwd); if (laneVariables) return laneVariables; const checksum = authorizeChecksum(words, cwd, repo, context); if (checksum) return checksum; const ghRead = authorizeBoundReadOnlyGh(words, repo, context.boundOriginUrl, context.env ?? process.env); if (ghRead) return ghRead; return words[0] === "export" && words.length > 1 && words.slice(1).every((word) => /^PI_TEST_[A-Za-z0-9_]+=[A-Za-z0-9_./:+,@~-]+$/.test(word)) ? { kind: "allow" } : undefined; } const COMMAND_MATCHERS = [ (_command, cwd, repo, context, forms) => authorizeObservedRoutine(_command, forms, cwd, repo, context), (command, cwd, repo, context, forms) => {
+function authorizeObservedRoutine(command, forms, cwd, repo, context) { const echoVariable = command.match(/^\s*(?:(?:\/usr\/bin|\/bin)\/)?echo\s+["']?\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?["']?\s*$/); if (echoVariable) return laneIdentityVariable(echoVariable[1]) && !secretLikeIdentityVariable(echoVariable[1]) ? { kind: "allow" } : { kind: "defer" }; const filter = command.match(/^\s*(?:(?:\/usr\/bin|\/bin)\/)?(?:env|printenv)\s+\|\s+(?:(?:\/usr\/bin|\/bin)\/)?grep\s+(['"])(.*?)\1\s*$/); if (filter && ["^HERDR_", "^PI_PROVIDER$", "^PI_MODEL$", "^PI_REASONING_LEVEL$", "^PI_CODING_AGENT_DIR$", "^PI_CODING_AGENT_SESSION_DIR$", "^PI_TEST_"].includes(filter[2])) return { kind: "allow" }; const words = forms.allowWords ?? forms.shell ?? forms.simple; if (!words || words.includes(OUTPUT_REDIRECT_TOKEN)) return undefined; const base = words[0].replace(/\\/g, "/").split("/").at(-1); if (base === "make" && words[0] === base) return words.length === 2 && ["check", "test", "lint", "validate", "build", "ai-check"].includes(words[1]) ? { kind: "allow" } : { kind: "defer" }; if (["python", "python3"].includes(base) && words[0] === base && words[1] === "-m" && words[2] === "pip" && words[3] === "show" && words.slice(4).every((word) => ["-f", "--files"].includes(word) || /^[A-Za-z0-9_.-]+$/.test(word))) return { kind: "allow" }; if (GH_PROGRAMS.has(words[0]) && ["-h", "--help"].includes(words.at(-1))) return { kind: "allow" }; if (base === "printenv" && trustedReadOnlyProgram(words[0], base, cwd) && words.length === 2 && /^(?:HOME|PATH|PWD|USER|SHELL|LANG|LC_[A-Z0-9_]+)$/.test(words[1])) return { kind: "allow" }; if (["head", "tail", "wc", "cut", "grep", "which", "realpath", "true", "echo", "test", "["].includes(base)) { if (forms.hasLiteralExpansion || !trustedReadOnlyProgram(words[0], base, cwd) || base === "[" && words.at(-1) !== "]") return { kind: "defer" }; return { kind: "allow" }; } if (base === "sort") return !forms.hasLiteralExpansion && trustedReadOnlyProgram(words[0], base, cwd) && sortIsReadOnly(words) ? { kind: "allow" } : { kind: "defer" }; if (base === "uniq") { if (forms.hasLiteralExpansion || !trustedReadOnlyProgram(words[0], base, cwd)) return { kind: "defer" }; let operands = 0; for (let i = 1; i < words.length; i += 1) { const word = words[i]; if (word === "--") { operands += words.length - i - 1; break; } if (!word.startsWith("-")) operands += 1; } return operands <= 1 ? { kind: "allow" } : { kind: "defer" }; } if (base === "rg" && !forms.hasLiteralExpansion && trustedReadOnlyProgram(words[0], base, cwd) && !words.some((word) => /^(?:--pre(?:-glob)?(?:=|$)|-[^-]*x(?:$|[^a-z])|--exec(?:=|$))/.test(word))) return { kind: "allow" }; const laneVariables = authorizeLaneVariableRead(words, cwd); if (laneVariables) return laneVariables; const checksum = authorizeChecksum(words, cwd, repo, context); if (checksum) return checksum; const ghRead = authorizeBoundReadOnlyGh(words, repo, context.boundOriginUrl, context.env ?? process.env); if (ghRead) return ghRead; return words[0] === "export" && words.length > 1 && words.slice(1).every((word) => /^PI_TEST_[A-Za-z0-9_]+=[A-Za-z0-9_./:+,@~-]+$/.test(word)) ? { kind: "allow" } : undefined; } const COMMAND_MATCHERS = [ (_command, cwd, repo, context, forms) => authorizeObservedRoutine(_command, forms, cwd, repo, context), (command, cwd, repo, context, forms) => {
     const loose = forms.allowWords; const isLooseGraphql = loose && GH_PROGRAMS.has(loose[0]) && loose[1] === "api" && loose[2] === "graphql";
     const words = forms.strictShell ? stripLiteralEnvironment(forms.strictShell) : undefined;
     if (!words || !GH_PROGRAMS.has(words[0]) || words[1] !== "api" || words[2] !== "graphql") return isLooseGraphql ? { kind: "defer" } : undefined; if (forms.hasLiteralExpansion) return { kind: "defer" };
@@ -1242,8 +1300,13 @@ function authorizeObservedRoutine(command, forms, cwd, repo, context) { const ec
   }, (_command, cwd, repo, context, forms) => {
     const words = forms.simpleWithHome ? stripLiteralEnvironment(forms.simpleWithHome) : undefined; if (!words) return undefined; const transfer = authorizeOwnedTransfer(words, cwd, repo, context); if (transfer) return transfer;
     const amend = authorizeUnpushedAmend(words, cwd, repo, context); return amend;
-  }, (command, cwd, repo, context, forms) => authorizeTempRoutine(command, cwd, repo, context, forms), (_command, cwd, repo, _context, forms) => {
-    const words = forms.allowWords; if (!words || words.length !== 3 || !trustedShellProgram(words[0], cwd) || words[1] !== "-c") return undefined; return authorizeReadOnlyWrapper(words, cwd, repo);
+  }, (_command, cwd, repo, context, forms) => {
+    const words = forms.simple; const timed = words ? transparentTimeWords(words) : undefined; if (!timed) return undefined;
+    return authorizeExactCommand(timed.join(" "), cwd, context, repo);
+  }, (_command, cwd, repo, context, forms) => {
+    const words = forms.simpleWithHome ? stripLiteralEnvironment(forms.simpleWithHome) : undefined; if (!words) return undefined; return authorizeNpmInstall(words, cwd, repo, context);
+  }, (command, cwd, repo, context, forms) => authorizeTempRoutine(command, cwd, repo, context, forms), (_command, cwd, repo, context, forms) => {
+    const words = forms.allowWords; if (!words || words.length !== 3 || !trustedShellProgram(words[0], cwd) || words[1] !== "-c") return undefined; return authorizeReadOnlyWrapper(words, cwd, repo, context);
   }, (_command, cwd, repo, _context, forms) => {
     if (!forms.wrapperShell || forms.hasLiteralExpansion) return forms.wrapperShell ? { kind: "defer" } : undefined; return authorizeRoutineWrapped(forms.wrapperShell, cwd, repo);
   },
@@ -1286,7 +1349,7 @@ export function authorizeLaneBashUnits(units, cwd, context = {}) {
   if (!repo || units.length === 0) return { kind: "defer" }; const canonicalCwd = canonicalPath(cwd); if (!canonicalCwd) return { kind: "defer" }; const fullCommand = context.fullCommand;
   if (units.length === 1 && (!fullCommand || !splitShellChain(fullCommand))) {
     const verdict = authorizeExactCommand(fullCommand ?? units[0], canonicalCwd, context, repo); return verdict.kind === "allow" ? { kind: "allow_units", units: [units[0]] } : { kind: "defer" }; }
-  if (fullCommand === undefined || !chainIsConservative(fullCommand, units, canonicalCwd, repo, (command) => authorizeExactCommand(command, canonicalCwd, context, repo))) return { kind: "defer" };
+  if (fullCommand === undefined || !chainIsConservative(fullCommand, units, canonicalCwd, repo, context, (command) => authorizeExactCommand(command, canonicalCwd, context, repo))) return { kind: "defer" };
   return units.every((unit) => typeof unit === "string") ? { kind: "allow_units", units: units } : { kind: "defer" }; }
 export default function installLanePermissions(pi) {
   const sessions = new Map(); const registered = new Set(); const rememberSession = (_event, ctx) => {
@@ -1308,7 +1371,15 @@ export default function installLanePermissions(pi) {
       try {
         const agentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"); const moduleUrl = pathToFileURL(permissionServiceModulePath(agentDir)).href; const loaded = await import(moduleUrl);
         const permissions = loaded.getPermissionsService(sessionId); if (!permissions) return; permissions.registerAuthorizer(AUTHORIZER_NAME, async (details, _query, log) => {
-          const current = sessions.get(sessionId) ?? session; const fullCommand = details.payload.evidence.find((entry) => entry.label === "full command" && typeof entry.text === "string")?.text;
+          const current = sessions.get(sessionId) ?? session; const surface = details.accessIntent?.surface;
+          const pathVerdict = ["path_read", "path_write"].includes(surface ?? "") ? authorizeLanePathAccess(
+            details.path ?? details.accessIntent?.boundaryValue ?? details.accessIntent?.matchValues?.[0], surface, current.cwd, {
+              forwarded: details.forwarding !== undefined, sessionId: sessionId, sessionName: current.sessionName, env: current.env,
+              boundOriginUrl: current.boundOriginUrl, laneBranch: current.laneBranch, pushBranch: current.pushBranch,
+            },
+          ) : undefined;
+          if (pathVerdict) { if (pathVerdict.kind === "allow") log.review("lane_permission.authorized", { requestId: details.requestId }); return pathVerdict; }
+          const fullCommand = details.payload.evidence.find((entry) => entry.label === "full command" && typeof entry.text === "string")?.text;
           const askingUnits = details.accessIntent?.askingUnits?.map((unit) => unit.command); const verdict = askingUnits && askingUnits.length > 0 ? authorizeLaneBashUnits(askingUnits, current.cwd, {
                   forwarded: details.forwarding !== undefined, sessionId: sessionId, sessionName: current.sessionName, env: current.env, boundOriginUrl: current.boundOriginUrl, laneBranch: current.laneBranch, pushBranch: current.pushBranch,
                   fullCommand: fullCommand,

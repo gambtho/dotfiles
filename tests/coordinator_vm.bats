@@ -300,10 +300,18 @@ esac'
 make_provision_checkout() {
   local checkout="$HOME/.dotfiles"
   mkdir -p "$checkout/tools/coordinator-vm" "$checkout/libexec/lib" "$checkout/bin" "$checkout/core/git" "$checkout/config" "$checkout/ai/claude"
-  cp "$SRC/provision.sh" "$SRC/coordinator-herdr.service" "$SRC/rex-release.conf" \
+  cp "$SRC/provision.sh" "$SRC/coordinator-herdr.service" \
     "$SRC/rex.service.conf" "$checkout/tools/coordinator-vm/"
+  cp "$REPO_ROOT/libexec/rex" "$checkout/libexec/"
   cp "$REPO_ROOT/libexec/lib/artifacts.sh" "$checkout/libexec/lib/"
   cp "$REPO_ROOT/config/versions.env" "$checkout/config/"
+  cat >>"$checkout/config/versions.env" <<'EOF'
+REX_VERSION=1.0.1
+REX_COMMIT=fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0
+REX_RELEASE_BASE=https://example.test/rex/stable
+REX_LINUX_AMD64_SHA256=placeholder
+REX_LINUX_ARM64_SHA256=placeholder
+EOF
   printf '#!/usr/bin/env bash\nprintf "bootstrap %%s global=%%s\\n" "$*" "${GIT_CONFIG_GLOBAL:-}" >>"$CALLS"\n' >"$checkout/libexec/bootstrap"
   printf '#!/usr/bin/env bash\nprintf "dot-install\\n" >>"$CALLS"\n' >"$checkout/bin/dot-install"
   printf '#!/usr/bin/env bash\nprintf "claude-skills\\n" >>"$CALLS"\n' >"$checkout/ai/claude/install.sh"
@@ -321,7 +329,7 @@ if [ "${1:-} ${2:-}" = 'server install' ]; then
   [ -n "${XDG_RUNTIME_DIR:-}" ] || exit 98
   cmp "$HOME/.dotfiles/tools/coordinator-vm/rex.service.conf" "$XDG_CONFIG_HOME/systemd/user/rex.service.d/50-coordinator-vm.conf" >/dev/null 2>&1 || exit 99
 fi
-[ "${1:-}" != version ] || printf 'rex 0.1.0-preview.27\n'
+[ "${1:-}" != version ] || printf 'rex 1.0.1\n'
 exit 0
 EOF
   chmod +x "$HOME/.local/bin/rex"
@@ -354,9 +362,8 @@ dot-install
 claude-skills
 systemctl --user daemon-reload
 systemctl --user enable --now coordinator-herdr.service
+rex version
 systemctl --user is-active --quiet rex.service
-rex version
-rex version
 rex server install
 systemctl --user daemon-reload
 systemctl --user enable rex.service
@@ -453,7 +460,7 @@ esac'
   cat >"$TEST_ROOT/rex-src/rex" <<'EOF'
 #!/usr/bin/env bash
 printf 'rex %s\n' "$*" >>"$CALLS"
-[ "${1:-}" != version ] || printf 'rex 0.1.0-preview.27\n'
+[ "${1:-}" != version ] || printf 'rex 1.0.1\n'
 exit 0
 EOF
   chmod +x "$TEST_ROOT/rex-src/rex"
@@ -469,7 +476,7 @@ EOF
       ;;
   esac
   digest=$(sha256sum "$tarball" | cut -d' ' -f1)
-  sed -i -E "s/^(REX_LINUX_${pin_arch}_SHA256)=.*/\\1=$digest/" "$checkout/tools/coordinator-vm/rex-release.conf"
+  sed -i -E "s/^(REX_LINUX_${pin_arch}_SHA256)=.*/\\1=$digest/" "$checkout/config/versions.env"
   export TARBALL="$tarball"
   stub_command curl '
 url=""; out=""
@@ -478,12 +485,12 @@ while [ $# -gt 0 ]; do
   shift
 done
 printf "curl %s\n" "$url" >>"$CALLS"
-case "$url" in https://blob.superlogical.com/download/rex/preview/*/rex-linux-*.tar.gz) cp "$TARBALL" "$out" ;; *) exit 97 ;; esac'
+case "$url" in https://example.test/rex/stable/rex-linux-*.tar.gz) cp "$TARBALL" "$out" ;; *) exit 97 ;; esac'
 
   run bash "$checkout/tools/coordinator-vm/provision.sh" "$TEST_ROOT/identity"
   [ "$status" -eq 0 ]
-  # shellcheck source=tools/coordinator-vm/rex-release.conf
-  source "$SRC/rex-release.conf"
+  # shellcheck source=config/versions.env
+  source "$checkout/config/versions.env"
   grep -Fxq "curl $REX_RELEASE_BASE/rex-linux-$target.tar.gz" "$CALLS"
   grep -Fxq 'rex server install' "$CALLS"
   grep -Fxq 'rex skill setup --agent claude' "$CALLS"
@@ -494,7 +501,7 @@ case "$url" in https://blob.superlogical.com/download/rex/preview/*/rex-linux-*.
   cmp "$SRC/rex.service.conf" "$XDG_CONFIG_HOME/systemd/user/rex.service.d/50-coordinator-vm.conf"
   cmp "$SRC/coordinator-herdr.service" "$XDG_CONFIG_HOME/systemd/user/coordinator-herdr.service"
   run "$HOME/.local/bin/rex" version
-  [ "$output" = 'rex 0.1.0-preview.27' ]
+  [ "$output" = 'rex 1.0.1' ]
 
   # A rerun on the pinned build does not download or self-update Rex.
   : >"$CALLS"
@@ -526,10 +533,9 @@ EOF
   chmod +x "$HOME/.local/bin/rex"
   : >"$CALLS"
   FAKE_REX_ACTIVE=1 run bash "$checkout/tools/coordinator-vm/provision.sh" "$TEST_ROOT/identity"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Rex is active with a different binary"* ]]
-  run grep '^curl .*rex-linux-' "$CALLS"
-  [ "$status" -ne 0 ]
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Rex restart pending:"* ]]
+  grep -q '^curl .*rex-linux-' "$CALLS"
 
   FAKE_REX_SYSTEMD_STATE=static run bash "$checkout/tools/coordinator-vm/provision.sh" "$TEST_ROOT/identity"
   [ "$status" -ne 0 ]
@@ -581,16 +587,16 @@ uv tool install --reinstall --python 3.11 developerlanes[relay] @ git+https://gi
   [ ! -e "$TEST_ROOT/injected" ]
 }
 
-@test "Rex is pinned to one reviewed preview build for Linux architectures" {
-  local release="$SRC/rex-release.conf"
+@test "Rex is pinned to stable 1.0.1 for Linux architectures in the canonical manifest" {
+  local release="$REPO_ROOT/config/versions.env"
   [ -f "$release" ]
-  # shellcheck source=tools/coordinator-vm/rex-release.conf
+  # shellcheck source=config/versions.env
   source "$release"
-  [ "$REX_VERSION" = 0.1.0-preview.27 ]
-  [ "$REX_COMMIT" = e48af6d4128c107af629ecf395bd41f43d8d3670 ]
-  [ "$REX_LINUX_AMD64_SHA256" = b8914c5c0fb57304c45289417781c1ae152d9d265a34c7f0f9813cc251043c1c ]
-  [ "$REX_LINUX_ARM64_SHA256" = 2a8b44f37c6a74e516a355029bd24696371fa9e4a041050e06859af3f5c66883 ]
-  [ "$REX_RELEASE_BASE" = "https://blob.superlogical.com/download/rex/preview/$REX_COMMIT" ]
+  [ "$REX_VERSION" = 1.0.1 ]
+  [ "$REX_COMMIT" = fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0 ]
+  [ "$REX_LINUX_AMD64_SHA256" = 5edbd023e837b88cc376b547ac0c8408091930ba61cb941e5b429da1e22a19ac ]
+  [ "$REX_LINUX_ARM64_SHA256" = 8668f9a895c444e18c6df83094e290cdb920c5ae7cbc92eb4d3e12fc10d05cea ]
+  [ "$REX_RELEASE_BASE" = "https://blob.superlogical.com/download/rex/stable/$REX_COMMIT" ]
 }
 
 @test "the Rex unit drop-in is owner-only and carries the Herdr terminal environment" {

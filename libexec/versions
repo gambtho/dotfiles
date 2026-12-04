@@ -50,6 +50,7 @@ list_pins() {
   printf 'artifact yq %s\n' "$YQ_VERSION"
   printf 'artifact win32yank %s\n' "$WIN32YANK_VERSION"
   printf 'artifact herdr %s\n' "$HERDR_VERSION"
+  printf 'artifact rex %s\n' "$REX_VERSION"
   printf 'artifact uv %s\n' "$UV_VERSION"
   printf 'artifact neovim %s\n' "$NVIM_VERSION"
   printf 'artifact tree-sitter-cli %s\n' "$TREE_SITTER_VERSION"
@@ -131,6 +132,20 @@ check_artifact_release() {
   report_artifact_release "$name" "$current" "$latest" "$kind"
 }
 
+check_rex_release() {
+  local latest
+  latest=$(curl "${CURL_DOWNLOAD_ARGS[@]}" --silent \
+    https://blob.superlogical.com/api/releases/rex/stable | jq -er '.version') || {
+    printf 'error artifact rex: unable to query latest stable release\n' >&2
+    return 1
+  }
+  [[ "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+    printf 'error artifact rex: unable to query latest stable release\n' >&2
+    return 1
+  }
+  report_artifact_release rex "$REX_VERSION" "$latest"
+}
+
 # A routine advisory must not wait through the artifact downloader's retry budget.
 check_herdr_update() {
   local tool latest
@@ -184,6 +199,7 @@ check_pins() {
   check_artifact_release win32yank equalsraf/win32yank "$WIN32YANK_VERSION"
   check_artifact_release nerd-fonts ryanoasis/nerd-fonts "$NERD_FONTS_VERSION"
   check_artifact_release herdr herdrdev/herdr "$HERDR_VERSION"
+  check_rex_release
   check_artifact_release uv astral-sh/uv "$UV_VERSION"
   check_artifact_release neovim neovim/neovim "v$NVIM_VERSION"
   check_artifact_release tree-sitter-cli tree-sitter/tree-sitter "v$TREE_SITTER_VERSION"

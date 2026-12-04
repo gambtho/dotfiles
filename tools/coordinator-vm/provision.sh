@@ -98,45 +98,14 @@ if [[ "$ready" != true ]]; then
 fi
 
 # Rex is installed only after Herdr is enabled and answering, so an upstream or
-# network failure cannot remove the VM's fallback coordinator runtime.
-# shellcheck source=tools/coordinator-vm/rex-release.conf
-source "$DOTFILES_ROOT/tools/coordinator-vm/rex-release.conf"
+# network failure cannot remove the VM's fallback coordinator runtime. The
+# shared installer replaces only the pinned binary; a running service keeps
+# its old process and is restarted later through make rex-restart.
+bash "$DOTFILES_ROOT/libexec/rex" install
 rex_service_active=false
 if systemctl --user is-active --quiet rex.service; then
   rex_service_active=true
 fi
-current_rex=$("$HOME/.local/bin/rex" version 2>/dev/null | sed -n 's/^rex //p' | head -n 1 || true)
-if [[ "$rex_service_active" == true && "$current_rex" != "$REX_VERSION" ]]; then
-  printf '%s\n' 'provision.sh: Rex is active with a different binary; move or stop its coordinators before changing the pin.' >&2
-  exit 1
-fi
-if [[ "$current_rex" != "$REX_VERSION" ]]; then
-  case "$(uname -m)" in
-    x86_64) rex_target=amd64 rex_sha256=$REX_LINUX_AMD64_SHA256 ;;
-    aarch64 | arm64) rex_target=arm64 rex_sha256=$REX_LINUX_ARM64_SHA256 ;;
-    *)
-      printf 'provision.sh: no Rex build for %s.\n' "$(uname -m)" >&2
-      exit 1
-      ;;
-  esac
-  rex_stage=$(mktemp -d)
-  download_verified_artifact \
-    "$REX_RELEASE_BASE/rex-linux-$rex_target.tar.gz" "$rex_sha256" "$rex_stage/rex.tar.gz"
-  tar -xzf "$rex_stage/rex.tar.gz" -C "$rex_stage"
-  [[ -x "$rex_stage/rex" ]] || {
-    printf '%s\n' 'provision.sh: the Rex archive did not contain an executable rex binary.' >&2
-    rm -rf -- "$rex_stage"
-    exit 1
-  }
-  mkdir -p "$HOME/.local/bin"
-  chmod 0755 "$rex_stage/rex"
-  publish_staged_file "$rex_stage/rex" "$HOME/.local/bin/rex"
-  rm -rf -- "$rex_stage"
-fi
-[[ "$("$HOME/.local/bin/rex" version 2>/dev/null | sed -n 's/^rex //p' | head -n 1)" == "$REX_VERSION" ]] || {
-  printf 'provision.sh: Rex version %s was not installed.\n' "$REX_VERSION" >&2
-  exit 1
-}
 
 # Put coordinator options in place before Rex writes and loads its generated
 # unit, so even the first socket activation sees the reviewed configuration.
