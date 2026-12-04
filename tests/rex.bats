@@ -92,6 +92,11 @@ case "$*" in
     printf '%s\n' "${REX_SESSIONS:-[]}" ;;
   "window ls -s "*" --json")
     printf '%s\n' "${REX_WINDOWS:-[]}" ;;
+  "server stop --if-idle")
+    printf '%s\n' 'rex server stop --if-idle' >>"$CALLS"
+    exit "${REX_STOP_STATUS:-0}" ;;
+  "api call server.version")
+    printf '{"version":"%s"}\n' "${REX_API_VERSION:-1.0.1}" ;;
   "server status --json")
     if [[ -n "${REX_STATUS:-}" ]]; then
       printf '%s\n' "$REX_STATUS"
@@ -136,6 +141,17 @@ REX
   [ ! -s "$CALLS" ]
 }
 
+@test "rex restart refuses malformed session entries" {
+  stub_restart_rex
+  export REX_SESSIONS='[null]'
+
+  run bash "$FIXTURE/libexec/rex" restart
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"invalid Rex session state"* ]]
+  [ ! -s "$CALLS" ]
+}
+
 @test "rex restart skips open lane checks with explicit force, then verifies service and listener" {
   stub_restart_rex
   export REX_SESSIONS='[{"session_id":"session:lanes","label":"lanes"}]' \
@@ -156,6 +172,27 @@ REX
 
   [ "$status" -eq 0 ]
   [[ "$output" == *"server and tailnet listener are ready"* ]]
+}
+
+@test "rex restart stops the local server atomically before systemd restart" {
+  stub_restart_rex
+  export REX_SESSIONS='[]'
+
+  run bash "$FIXTURE/libexec/rex" restart
+
+  [ "$status" -eq 0 ]
+  [ "$(sed -n '1p' "$CALLS")" = 'rex server stop --if-idle' ]
+  [ "$(sed -n '2p' "$CALLS")" = '--user restart rex.service' ]
+}
+
+@test "rex restart refuses a stale version elsewhere in server status" {
+  stub_restart_rex
+  export REX_SESSIONS='[]' REX_API_VERSION=0.9.0
+
+  run bash "$FIXTURE/libexec/rex" restart
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"server version 1.0.1"* ]]
 }
 
 @test "rex restart rejects unrelated available status as listener readiness" {

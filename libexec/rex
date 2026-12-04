@@ -75,22 +75,23 @@ session_rows() {
 
 valid_session_state() {
   jq -e '
-    if type == "array" then true
-    elif type == "object" and (.sessions | type == "array") then true
-    else false end
+    (if type == "array" then . elif type == "object" and (.sessions | type == "array") then .sessions else null end) as $sessions
+    | $sessions != null and all($sessions[];
+        type == "object" and
+        ((.session_id // .id // "") | type == "string" and length > 0) and
+        ((.label == null) or (.label | type == "string")))
   ' <<<"$1" >/dev/null 2>&1
 }
 
 valid_window_state() {
   jq -e '
-    if type == "array" then true
-    elif type == "object" and (.windows | type == "array") then true
-    else false end
+    (if type == "array" then . elif type == "object" and (.windows | type == "array") then .windows else null end) as $windows
+    | $windows != null and all($windows[]; type == "object")
   ' <<<"$1" >/dev/null 2>&1
 }
 
 restart_rex() {
-  local sessions session_id label windows count status ready=false
+  local sessions session_id label windows count status server_version ready=false
   for tool in jq systemctl; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool is needed to restart Rex."
   done
@@ -107,24 +108,25 @@ restart_rex() {
       count=$(jq -r '(if type == "array" then . else .windows end) | length' <<<"$windows")
       [[ "$count" == 0 ]] || die "open windows in the $label Rex session; stop or move them before restarting (or use FORCE=1)."
     done < <(session_rows "$sessions")
+    env -u REX_SERVER "$HOME/.local/bin/rex" server stop --if-idle ||
+      die 'Rex became active after the guard check; refusing to restart.'
   fi
 
   systemctl --user restart rex.service
   for _ in 1 2 3 4 5 6 7 8 9 10; do
-    if status=$(env -u REX_SERVER "$HOME/.local/bin/rex" server status --json 2>/dev/null) &&
-      jq -e --arg version "$REX_VERSION" '
-        ( [.. | strings | select(. == $version)] | length > 0 ) and
-        (
-          ( [.. | strings | select(test("tailnet[^[:space:]]*:7297($|[/?#])"))] | length > 0 ) or
-          (.tailscale.https.state? == "available")
-        )
+    if server_version=$(env -u REX_SERVER "$HOME/.local/bin/rex" api call server.version 2>/dev/null) &&
+      jq -e --arg version "$REX_VERSION" '.version == $version' <<<"$server_version" >/dev/null 2>&1 &&
+      status=$(env -u REX_SERVER "$HOME/.local/bin/rex" server status --json 2>/dev/null) &&
+      jq -e '
+        ( [.. | strings | select(test("tailnet[^[:space:]]*:7297($|[/?#])"))] | length > 0 ) or
+        (.tailscale.https.state? == "available")
       ' <<<"$status" >/dev/null 2>&1; then
       ready=true
       break
     fi
     sleep 1
   done
-  [[ "$ready" == true ]] || die "Rex restarted but version $REX_VERSION or its tailnet listener did not answer."
+  [[ "$ready" == true ]] || die "Rex restarted but server version $REX_VERSION or its tailnet listener did not answer."
   printf 'Rex restarted on %s; server and tailnet listener are ready.\n' "$REX_VERSION"
 }
 
