@@ -4,6 +4,7 @@
 # review CLIs its skills call, pinned and digest-checked:
 #   codex       cross-family review (lane-coordinator/scripts/codex-review.sh)
 #   coderabbit  local CodeRabbit review round (pr-closeout)
+#   agy         Google Antigravity CLI for agy lanes (sign-in stays manual)
 #   jq          only when missing; the plugin installer and pr_snapshot.sh use it
 #   git-lfs     only when missing; repositories with LFS hooks warn on every commit
 #   kubectl     pinned to the Kubernetes channel
@@ -74,6 +75,8 @@ case "$(uname -s)/$ARCH" in
     CODEX_SHA256=$CODEX_PACKAGE_LINUX_X86_64_SHA256
     CODERABBIT_ASSET=coderabbit-linux-x64.zip
     CODERABBIT_SHA256=$CODERABBIT_LINUX_X64_SHA256
+    AGY_ASSET=agy_cli_linux_x64.tar.gz
+    AGY_SHA256=$AGY_LINUX_X64_SHA256
     JQ_ASSET=jq-linux-amd64
     JQ_SHA256=$JQ_LINUX_AMD64_SHA256
     GIT_LFS_ASSET=git-lfs-linux-amd64-v$GIT_LFS_VERSION.tar.gz
@@ -88,6 +91,8 @@ case "$(uname -s)/$ARCH" in
     CODEX_SHA256=$CODEX_PACKAGE_LINUX_AARCH64_SHA256
     CODERABBIT_ASSET=coderabbit-linux-arm64.zip
     CODERABBIT_SHA256=$CODERABBIT_LINUX_ARM64_SHA256
+    AGY_ASSET=agy_cli_linux_arm64.tar.gz
+    AGY_SHA256=$AGY_LINUX_ARM64_SHA256
     JQ_ASSET=jq-linux-arm64
     JQ_SHA256=$JQ_LINUX_ARM64_SHA256
     GIT_LFS_ASSET=git-lfs-linux-arm64-v$GIT_LFS_VERSION.tar.gz
@@ -102,6 +107,8 @@ case "$(uname -s)/$ARCH" in
     CODEX_SHA256=$CODEX_PACKAGE_DARWIN_X86_64_SHA256
     CODERABBIT_ASSET=coderabbit-darwin-x64.zip
     CODERABBIT_SHA256=$CODERABBIT_DARWIN_X64_SHA256
+    AGY_ASSET=agy_cli_mac_x64.tar.gz
+    AGY_SHA256=$AGY_MAC_X64_SHA256
     JQ_ASSET=jq-macos-amd64
     JQ_SHA256=$JQ_MACOS_AMD64_SHA256
     GIT_LFS_ASSET=git-lfs-darwin-amd64-v$GIT_LFS_VERSION.zip
@@ -114,6 +121,8 @@ case "$(uname -s)/$ARCH" in
     CODEX_SHA256=$CODEX_PACKAGE_DARWIN_AARCH64_SHA256
     CODERABBIT_ASSET=coderabbit-darwin-arm64.zip
     CODERABBIT_SHA256=$CODERABBIT_DARWIN_ARM64_SHA256
+    AGY_ASSET=agy_cli_mac_arm64.tar.gz
+    AGY_SHA256=$AGY_MAC_ARM64_SHA256
     JQ_ASSET=jq-macos-arm64
     JQ_SHA256=$JQ_MACOS_ARM64_SHA256
     GIT_LFS_ASSET=git-lfs-darwin-arm64-v$GIT_LFS_VERSION.zip
@@ -131,6 +140,7 @@ entry() {
   case "$1" in
     codex) echo bin/codex ;;
     git-lfs) echo "git-lfs-$GIT_LFS_VERSION/git-lfs" ;;
+    agy) echo agy ;;
     *) echo "$1" ;;
   esac
 }
@@ -208,6 +218,26 @@ unpack_coderabbit() {
   unzip_member "$STAGE/coderabbit.zip" coderabbit "$1/coderabbit"
 }
 
+unpack_agy() {
+  download_verified_artifact "$AGY_RELEASE_BASE/$AGY_ASSET" "$AGY_SHA256" "$STAGE/agy.tar.gz"
+  tar -xzf "$STAGE/agy.tar.gz" -C "$1" antigravity
+  # The native CLI self-updates. Keep agy on the digest-pinned release without
+  # changing a shell profile or writing user configuration. The wrapper also
+  # works when the public link was installed at a symlinked XDG data path.
+  cat >"$1/agy" <<'SCRIPT'
+#!/bin/sh
+AGY_CLI_DISABLE_AUTO_UPDATE=true
+export AGY_CLI_DISABLE_AUTO_UPDATE
+target=$(readlink "$0" 2>/dev/null) || target=$0
+case "$target" in
+  /*) ;;
+  *) target="$(dirname "$0")/$target" ;;
+esac
+exec "$(dirname "$target")/antigravity" "$@"
+SCRIPT
+  chmod 0755 "$1/agy"
+}
+
 # Unpack into a staging folder beside the versioned one, rename it into place,
 # then swap the link in ~/.local/bin with one rename. An interrupted run leaves
 # only staging, which the next run removes. Older versions stay, because a
@@ -215,7 +245,7 @@ unpack_coderabbit() {
 install_tool() {
   local name="$1" version="$2" dir="$SHARE_DIR/$1-$2" tool needed=(curl)
   case "$name/$GIT_LFS_ASSET" in
-    codex/* | git-lfs/*.tar.gz) needed+=(tar) ;;
+    agy/* | codex/* | git-lfs/*.tar.gz) needed+=(tar) ;;
     coderabbit/* | git-lfs/*.zip) needed+=(python3) ;;
   esac
   for tool in "${needed[@]}"; do
@@ -614,6 +644,7 @@ fi
 
 converge_tool codex "$CODEX_VERSION"
 converge_tool coderabbit "$CODERABBIT_CLI_VERSION"
+converge_tool agy "$AGY_VERSION"
 converge_tool git-lfs "$GIT_LFS_VERSION"
 converge_tool kubectl "$KUBECTL_VERSION"
 if [[ "$(uname -s)" == Darwin ]]; then
@@ -636,6 +667,7 @@ Sign in once per box, as the user the lanes run as (this script signs in to noth
   gh auth status                   GitHub CLI, only when the worker authenticates directly
   codex login --device-auth        Codex for codex-review.sh (headless sign-in)
   coderabbit auth login            CodeRabbit for the local review round
+  agy                              Antigravity CLI; complete sign-in once per box
   az login --use-device-code       Azure CLI, if the lanes need Azure
 Then check from inside a lane that coderabbit auth status shows your account.
 If a lane says "Non-interactive environment. Use --api-key", see the README.

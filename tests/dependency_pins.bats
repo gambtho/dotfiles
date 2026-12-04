@@ -33,6 +33,7 @@ setup() {
   [[ "$output" == *"artifact tree-sitter-cli $TREE_SITTER_VERSION"* ]]
   [[ "$output" == *"artifact codex $CODEX_VERSION"* ]]
   [[ "$output" == *"artifact coderabbit $CODERABBIT_CLI_VERSION"* ]]
+  [[ "$output" == *"artifact agy $AGY_VERSION"* ]]
   [[ "$output" == *"artifact jq $JQ_VERSION"* ]]
   [[ "$output" == *"artifact git-lfs $GIT_LFS_VERSION"* ]]
   [[ "$output" == *"artifact kind $KIND_VERSION"* ]]
@@ -377,6 +378,7 @@ case "$url" in
   *neovim/neovim*) printf '{"tag_name":"v0.12.4"}\n' ;;
   *tree-sitter/tree-sitter*) printf '{"tag_name":"v0.26.11"}\n' ;;
   *openai/codex*) printf '{"tag_name":"rust-v0.169.0"}\n' ;;
+  *google-antigravity/antigravity-cli*) printf '{"tag_name":"1.5.23"}\n' ;;
   *jqlang/jq*) printf '{"tag_name":"jq-1.8.2"}\n' ;;
   *git-lfs/git-lfs*) printf '{"tag_name":"v3.7.1"}\n' ;;
   *kubernetes-sigs/kind*) printf '{"tag_name":"v0.33.0"}\n' ;;
@@ -401,6 +403,7 @@ SCRIPT
   [[ "$output" == *"current artifact neovim v0.12.4"* ]]
   [[ "$output" == *"current artifact tree-sitter-cli v0.26.11"* ]]
   [[ "$output" == *"current artifact codex rust-v0.169.0"* ]]
+  [[ "$output" == *"current artifact agy 1.5.23"* ]]
   [[ "$output" == *"current artifact jq jq-1.8.2"* ]]
   [[ "$output" == *"current artifact git-lfs v3.7.1"* ]]
   [[ "$output" == *"current artifact kind v0.33.0"* ]]
@@ -458,6 +461,7 @@ SCRIPT
 neovim neovim/neovim artifact v0.12.4
 tree-sitter-cli tree-sitter/tree-sitter artifact v0.26.11
 codex openai/codex artifact rust-v0.169.0
+agy google-antigravity/antigravity-cli artifact 1.5.23
 jq jqlang/jq artifact jq-1.8.2
 PINS
 }
