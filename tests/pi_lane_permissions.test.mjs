@@ -2552,6 +2552,10 @@ test("lane authorizer permits checksums only for the lane's prompt and launch re
     for (const command of [`sha256sum ${prompt}`, `shasum -a 256 ${prompt}`, `sha256sum ${launch}`]) {
       assert.deepEqual(laneCommand(command, worktree, { sessionName }), { kind: "allow" }, `${project}: ${command}`);
     }
+    const receipt = JSON.parse(readFileSync(launch, "utf8"));
+    writeFileSync(launch, JSON.stringify({ ...receipt, padding: "x".repeat(70_000) }));
+    assert.deepEqual(laneCommand(`sha256sum ${prompt}`, worktree, { sessionName }), { kind: "defer" }, `${project}: oversized receipt`);
+    writeFileSync(launch, JSON.stringify(receipt));
     for (const file of [
       "tracked.txt",
       join(testHome, ".developerlanes", project, "lanes", "prompts", `${"c".repeat(64)}.md`),

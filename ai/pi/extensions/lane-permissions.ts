@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process"; import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs"; import { homedir, tmpdir } from "node:os";
+import { spawnSync } from "node:child_process"; import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync, realpathSync, statSync } from "node:fs"; import { homedir, tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, relative, resolve } from "node:path"; import { pathToFileURL } from "node:url"; import { isLaneSession, laneSessionBackendKey } from "./lane-native-editor-core.ts";
 const AUTHORIZER_NAME = "lane-owned-operations"; const SIMPLE_TOKEN = /^[A-Za-z0-9_./:+,=@~^-]+$/; const LANE_SESSION_NAME = /^[a-z0-9][a-z0-9-]*-\d+$/; const LANE_CREATION_SUFFIX = /^[0-9a-f]{32}$/;
 const DEFAULT_BRANCHES = new Set(["main", "master", "trunk"]); const LANE_MERGE_DENIAL_REASON = "lanes never merge; Tom merges"; const LANE_PUSH_DENIAL_REASON = "lanes may push only lane/<project>-<n> or lane/<project>-<n>-<32 lowercase hex>; push an own branch instead";
@@ -681,15 +681,26 @@ function secretChecksumPath(value, cwd) {
   const basename = canonical.replace(/\\/g, "/").split("/").at(-1)?.toLowerCase() ?? ""; if (basename === ".env.example" || basename.endsWith(".env.example")) return false;
   return homeRoots.some((root) => relativeHome === root || relativeHome.startsWith(`${root}/`)) || /\.env(?:\.|$)/i.test(basename) || /\.(?:pem|key)$/i.test(basename) || ["auth.json", ".netrc", ".git-credentials"].includes(basename) || relativeHome.startsWith(".config/gh/");
 }
-function ownLaneFiles(repo, context) {
+function laneReceiptPaths(context) {
   const match = context.sessionName?.match(/^([a-z0-9][a-z0-9-]*)-(\d+)$/); if (!match) return undefined;
-  const project = match[1]; const number = Number(match[2]); const laneRoot = join(homedir(), ".developerlanes", project, "lanes"); const launchPath = join(laneRoot, `${number}-launch.json`);
+  const laneRoot = join(homedir(), ".developerlanes", match[1], "lanes"); return {
+    project: match[1], number: Number(match[2]), laneRoot: laneRoot, launchPath: join(laneRoot, `${Number(match[2])}-launch.json`), promptRoot: join(laneRoot, "prompts"),
+  };
+}
+function ownLaneFiles(repo, context, paths) {
   try {
-    if (lstatSync(launchPath).isSymbolicLink()) return undefined; const receipt = JSON.parse(readFileSync(launchPath, "utf8"));
-    if (receipt.project !== project || Number(receipt.lane) !== number || receipt.name !== context.sessionName || receipt.branch !== repo.branch || realpathSync(receipt.worktree) !== repo.root || !/^[0-9a-f]{64}$/.test(receipt.prompt_sha256)) return undefined;
-    const promptPath = join(laneRoot, "prompts", `${receipt.prompt_sha256}.md`); const canonicalLaneRoot = realpathSync(laneRoot);
-    if (canonicalPath(launchPath) !== launchPath || canonicalPath(promptPath) !== promptPath || !inside(canonicalLaneRoot, realpathSync(promptPath))) return undefined;
-    return { launchPath: launchPath, promptPath: promptPath };
+    const limit = 65536; const fd = openSync(paths.launchPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)); let receipt;
+    try {
+      const metadata = fstatSync(fd); if (!metadata.isFile() || metadata.size > limit) return undefined;
+      const buffer = Buffer.alloc(limit + 1); let length = 0; while (length < buffer.length) {
+        const count = readSync(fd, buffer, length, buffer.length - length, null); if (count === 0) break; length += count;
+      }
+      if (length > limit) return undefined; receipt = JSON.parse(buffer.subarray(0, length).toString("utf8"));
+    } finally { closeSync(fd); }
+    if (receipt.project !== paths.project || Number(receipt.lane) !== paths.number || receipt.name !== context.sessionName || receipt.branch !== repo.branch || realpathSync(receipt.worktree) !== repo.root || !/^[0-9a-f]{64}$/.test(receipt.prompt_sha256)) return undefined;
+    const promptPath = join(paths.promptRoot, `${receipt.prompt_sha256}.md`); const canonicalLaneRoot = realpathSync(paths.laneRoot);
+    if (canonicalPath(paths.launchPath) !== paths.launchPath || canonicalPath(promptPath) !== promptPath || !inside(canonicalLaneRoot, realpathSync(promptPath))) return undefined;
+    return { launchPath: paths.launchPath, promptPath: promptPath };
   } catch {
     return undefined;
   }
@@ -698,9 +709,15 @@ function authorizeChecksum(words, cwd, repo, context) {
   const base = words[0]?.replace(/\\/g, "/").split("/").at(-1); if (!["sha256sum", "shasum"].includes(base) || !trustedReadOnlyProgram(words[0], base, cwd)) return undefined;
   let operands = words.slice(1); if (base === "shasum") { if (operands[0] === "-a" && operands[1] === "256") operands = operands.slice(2); else if (operands[0] === "-a256") operands = operands.slice(1); else return { kind: "defer" }; }
   if (operands[0] === "--") operands.shift(); if (!operands.length || operands.some((operand) => operand.startsWith("-"))) return { kind: "defer" };
-  const owned = ownLaneFiles(repo, context); if (!owned) return { kind: "defer" };
-  for (const operand of operands) {
-    const target = operand.startsWith("~/") ? join(homedir(), operand.slice(2)) : resolve(cwd, operand); if (![owned.promptPath, owned.launchPath].includes(target)) return { kind: "defer" };
+  const paths = laneReceiptPaths(context); if (!paths) return { kind: "defer" };
+  const targets = operands.map((operand) => operand.startsWith("~/") ? join(homedir(), operand.slice(2)) : resolve(cwd, operand));
+  for (const target of targets) {
+    const promptRelative = relative(paths.promptRoot, target);
+    if (target !== paths.launchPath && !/^[0-9a-f]{64}\.md$/.test(promptRelative)) return { kind: "defer" };
+  }
+  const owned = ownLaneFiles(repo, context, paths); if (!owned) return { kind: "defer" };
+  for (const target of targets) {
+    if (![owned.promptPath, owned.launchPath].includes(target)) return { kind: "defer" };
     try { accessSync(target, constants.R_OK); if (lstatSync(target).isSymbolicLink() || !statSync(target).isFile()) return { kind: "defer" }; } catch { return { kind: "defer" }; }
   }
   return { kind: "allow" };
