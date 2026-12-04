@@ -83,6 +83,10 @@ stub_restart_rex() {
   mkdir -p "$HOME/.local/bin"
   cat >"$HOME/.local/bin/rex" <<'REX'
 #!/usr/bin/env bash
+if [[ "${REX_REQUIRE_LOCAL:-0}" == 1 && -n "${REX_SERVER:-}" ]]; then
+  echo "used remote Rex server" >&2
+  exit 90
+fi
 case "$*" in
   "session ls --json")
     printf '%s\n' "${REX_SESSIONS:-[]}" ;;
@@ -142,6 +146,27 @@ REX
   [ "$status" -eq 0 ]
   grep -Fxq -- '--user restart rex.service' "$CALLS"
   [[ "$output" == *"Rex restarted on 1.0.1; server and tailnet listener are ready."* ]]
+}
+
+@test "rex restart clears inherited Rex server selection" {
+  stub_restart_rex
+  export REX_SESSIONS='[]' REX_REQUIRE_LOCAL=1 REX_SERVER=remote-host
+
+  run bash "$FIXTURE/libexec/rex" restart
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"server and tailnet listener are ready"* ]]
+}
+
+@test "rex restart rejects unrelated available status as listener readiness" {
+  stub_restart_rex
+  export REX_SESSIONS='[]' \
+    REX_STATUS='{"version":"1.0.1","other":{"state":"available"}}'
+
+  run bash "$FIXTURE/libexec/rex" restart
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"tailnet listener did not answer"* ]]
 }
 
 @test "rex restart accepts an available embedded Tailscale listener" {

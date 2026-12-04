@@ -96,12 +96,12 @@ restart_rex() {
   done
   [[ -x "$HOME/.local/bin/rex" ]] || die "$HOME/.local/bin/rex is missing; run dot-update first."
   if [[ "${FORCE:-0}" != 1 ]]; then
-    sessions=$("$HOME/.local/bin/rex" session ls --json) ||
+    sessions=$(env -u REX_SERVER "$HOME/.local/bin/rex" session ls --json) ||
       die 'could not read Rex sessions; refusing to restart.'
     valid_session_state "$sessions" || die 'invalid Rex session state; refusing to restart.'
     while IFS=$'\t' read -r session_id label; do
       [[ -n "$session_id" ]] || die "could not identify the $label Rex session; refusing to restart."
-      windows=$("$HOME/.local/bin/rex" window ls -s "$session_id" --json) ||
+      windows=$(env -u REX_SERVER "$HOME/.local/bin/rex" window ls -s "$session_id" --json) ||
         die "could not inspect the $label Rex session; refusing to restart."
       valid_window_state "$windows" || die "invalid Rex window state for $label; refusing to restart."
       count=$(jq -r '(if type == "array" then . else .windows end) | length' <<<"$windows")
@@ -111,12 +111,12 @@ restart_rex() {
 
   systemctl --user restart rex.service
   for _ in 1 2 3 4 5 6 7 8 9 10; do
-    if status=$("$HOME/.local/bin/rex" server status --json 2>/dev/null) &&
+    if status=$(env -u REX_SERVER "$HOME/.local/bin/rex" server status --json 2>/dev/null) &&
       jq -e --arg version "$REX_VERSION" '
         ( [.. | strings | select(. == $version)] | length > 0 ) and
         (
-          ( [.. | strings | select(test("tailnet.*7297|7297.*tailnet"))] | length > 0 ) or
-          ( [.. | objects | .state? | select(. == "available")] | length > 0 )
+          ( [.. | strings | select(test("tailnet[^[:space:]]*:7297($|[/?#])"))] | length > 0 ) or
+          (.tailscale.https.state? == "available")
         )
       ' <<<"$status" >/dev/null 2>&1; then
       ready=true
