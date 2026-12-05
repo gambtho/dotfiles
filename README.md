@@ -721,14 +721,40 @@ The main worktree, the one you are standing in, detached-HEAD worktrees, and
 anything with uncommitted changes are never removed. Locked worktrees are
 skipped unless `--include-locked`, which unlocks each before removing it.
 
+## Azure CLI Sign-in from a Laptop
+
+Use `az-remote-login` when Azure CLI runs on a remote box but your browser is on
+your laptop. The remote box needs `az` and `python3`. The SSH path needs access
+from your laptop to the box, either directly or through a middle host.
+
+1. On the box, run `az-remote-login --tenant <tenant>`.
+2. On the laptop, run the printed tunnel command in a separate terminal. Once
+   the tunnel is up, open the printed URL and finish signing in. When the remote
+   login completes, stop the tunnel with Ctrl+C.
+
+In a Rex terminal, the command opens the page for you and prints a Rex tunnel
+command when it finds a server address. The Rex tunnel needs `rex` on your
+laptop and access to that server. Reload the page after starting the forward
+if needed. Use `--ssh` to force the SSH path. If the default SSH
+address isn't reachable from your laptop, supply `--ssh-target user@host` or
+set `AZ_REMOTE_LOGIN_SSH_TARGET` on the remote box.
+
+If only a middle host can SSH to the box, add `--via middle.example.net` or set
+`AZ_REMOTE_LOGIN_VIA` on the remote box. The printed command runs SSH from your
+laptop to the middle host, then runs a second SSH command there. Set
+`--ssh-target` to the destination as seen from the middle host.
+
+With `--use-device-code`, Azure CLI handles sign-in directly without a tunnel.
+
 ## Repository Hygiene
 
 `bin/` is exported ahead of system directories, including for child processes.
-Its exact public inventory is `dot-install`, `dot-update`, `gh`, `git-identity`,
-`git-worktree-gc`, and `tmux-copy-url`. `tests/repository_hygiene.bats` rejects
-extra files, directories, and dangling symlinks. Public additions require an
-explicit inventory change and justification; routine maintenance tooling and
-sourced libraries belong in repository-owned `libexec/`, never on PATH.
+Its exact public inventory is `az-remote-login`, `dot-install`, `dot-update`,
+`gh`, `git-identity`, `git-worktree-gc`, and `tmux-copy-url`.
+`tests/repository_hygiene.bats` rejects extra files, directories, and dangling
+symlinks. Public additions require an explicit inventory change and
+justification; routine maintenance tooling and sourced libraries belong in
+repository-owned `libexec/`, never on PATH.
 `gh` is an intentional override for identity routing and must retain PATH
 precedence. Common system command names are reserved, including non-executable
 files and dangling symlinks at those names.

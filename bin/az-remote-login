@@ -1,0 +1,194 @@
+#!/usr/bin/env bash
+# Let a laptop browser reach Azure CLI's loopback OAuth callback on this box.
+set -euo pipefail
+
+if ! command -v az >/dev/null; then
+  printf 'az-remote-login: Azure CLI (az) is not installed or not on PATH.\n' >&2
+  exit 127
+fi
+
+login_args=()
+ssh_target=${AZ_REMOTE_LOGIN_SSH_TARGET:-}
+ssh_source=AZ_REMOTE_LOGIN_SSH_TARGET
+ssh_via=${AZ_REMOTE_LOGIN_VIA:-}
+force_ssh=0
+device_code=0
+tenant=0
+while (($#)); do
+  case $1 in
+    --ssh)
+      force_ssh=1
+      ;;
+    --ssh-target)
+      if [[ -z ${2:-} || $2 == -* ]]; then
+        printf 'az-remote-login: --ssh-target needs an SSH destination.\n' >&2
+        exit 2
+      fi
+      ssh_target=$2
+      ssh_source=--ssh-target
+      shift
+      ;;
+    --via)
+      if [[ -z ${2:-} || $2 == -* ]]; then
+        printf 'az-remote-login: --via needs an SSH destination.\n' >&2
+        exit 2
+      fi
+      ssh_via=$2
+      shift
+      ;;
+    *)
+      case $1 in
+        --tenant | --tenant=* | -t) tenant=1 ;;
+        --use-device-code) device_code=1 ;;
+      esac
+      login_args+=("$1")
+      ;;
+  esac
+  shift
+done
+
+if ((!tenant)); then
+  printf 'Warning: no --tenant supplied; Azure CLI may sign in to your default tenant.\n' >&2
+fi
+if ((device_code)); then
+  exec az login "${login_args[@]}"
+fi
+
+if ! command -v python3 >/dev/null; then
+  printf 'az-remote-login: python3 is required for browser login; try --use-device-code.\n' >&2
+  exit 127
+fi
+
+helper_dir=$(mktemp -d "${TMPDIR:-/tmp}/az-remote-login.XXXXXXXX")
+trap 'rm -rf -- "$helper_dir"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+helper=$helper_dir/az-remote-login-browser
+cat >"$helper" <<'PY'
+#!/usr/bin/env python3
+import getpass
+import json
+import os
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+from urllib.parse import parse_qs, urlsplit
+
+
+def say(text):
+    print(text, file=sys.stderr, flush=True)
+
+
+def run_json(*command):
+    try:
+        result = subprocess.check_output(command, stderr=subprocess.DEVNULL, timeout=5)
+        status = json.loads(result)
+        return status if isinstance(status, dict) else {}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {}
+
+
+def callback_port(url):
+    try:
+        redirects = parse_qs(urlsplit(url).query).get("redirect_uri", [])
+        if len(redirects) == 1:
+            redirect = urlsplit(redirects[0])
+            if redirect.scheme == "http" and redirect.hostname in ("localhost", "127.0.0.1", "::1"):
+                return redirect.port
+    except ValueError:
+        pass
+    return None
+
+
+def rex_server():
+    server = os.environ.get("REX_SERVER", "")
+    if server and not server.startswith(("/", "unix:", "local:", "localhost", "127.", "[::1]")):
+        return server, "REX_SERVER"
+    status = run_json("rex", "--autostart=false", "server", "status", "--json")
+    for listener in status.get("listeners", []):
+        if listener.get("transport") == "tailscale" and listener.get("addresses"):
+            address = listener["addresses"][0]
+            dns = (status.get("tailscale", {}).get("dns_name") or "").rstrip(".")
+            if dns and ":" in address:
+                address = dns + ":" + address.rsplit(":", 1)[1]
+            return address, "Rex server status (tailnet listener)"
+    return "", ""
+
+
+def ssh_destination():
+    target = os.environ["AZRL_SSH_TARGET"]
+    if target:
+        return target, os.environ["AZRL_SSH_SOURCE"]
+    status = run_json("tailscale", "status", "--json")
+    host = ((status.get("Self") or {}).get("DNSName") or "").rstrip(".")
+    source = "Tailscale DNS"
+    if not host:
+        try:
+            host = subprocess.check_output(["hostname", "-f"], stderr=subprocess.DEVNULL, text=True).strip()
+        except (OSError, subprocess.SubprocessError):
+            return "", ""
+        source = "hostname -f"
+    user = os.environ.get("USER") or getpass.getuser()
+    return (user + "@" + host, source) if host else ("", "")
+
+
+def stop_login():
+    # MSAL can keep waiting even when the browser helper exits unsuccessfully.
+    os.kill(int(os.environ["AZRL_AZ_PID"]), signal.SIGTERM)
+    sys.exit(1)
+
+
+url = sys.argv[1] if len(sys.argv) > 1 else ""
+port = callback_port(url)
+if not port:
+    say("az-remote-login: could not find a loopback callback port in redirect_uri.")
+    say("Sign-in URL (this attempt will stop):\n" + url)
+    say("To inspect the URL, rerun BROWSER=echo az login with the same Azure login arguments.")
+    say("If you find the callback port, forward it from your laptop before opening the URL.")
+    say("If there is no callback port, try az login --use-device-code with your --tenant.")
+    stop_login()
+
+rex = os.environ.get("REX_BLOCK") and os.environ["AZRL_FORCE_SSH"] == "0" and shutil.which("rex")
+server, source = rex_server() if rex else ("", "")
+forward = f"{port}:localhost:{port}"
+if server:
+    say(f"Rex server: {server} (from {source})")
+    command = ["rex", "-S", server, "forward", "new", "-L", forward]
+else:
+    if rex:
+        say("No laptop-reachable Rex server address found; use SSH for the callback.")
+    target, source = ssh_destination()
+    if not target:
+        say("az-remote-login: could not determine this box's hostname; retry with --ssh-target.")
+        stop_login()
+    say(f"SSH target: {target} (from {source})")
+    command = ["ssh", "-N", "-L", forward] + (["--"] if target.startswith("-") else []) + [target]
+    via = os.environ["AZRL_SSH_VIA"]
+    if via:
+        # The outer ssh joins its command arguments for the middle host's shell.
+        # Quote the inner arguments for that shell as well as the laptop's shell.
+        outer = ["ssh", "-t", "-L", forward] + (["--"] if via.startswith("-") else []) + [via]
+        command = outer + [shlex.quote(arg) for arg in command]
+say("On your laptop, run:\n  " + " ".join(shlex.quote(arg) for arg in command))
+say("Then open:\n" + url)
+say("The login finishes here once you've signed in. Stop the tunnel on your laptop afterwards (Ctrl+C).")
+if rex:
+    say("Rex will open the page now. Reload it if needed after the tunnel is up.")
+    # Do not let Rex pick our temporary BROWSER and call this helper again.
+    env = dict(os.environ)
+    env.pop("BROWSER", None)
+    try:
+        subprocess.run(["rex", "--autostart=false", "open", url], env=env, check=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        say("Rex could not open the page; open the URL above on your laptop.")
+PY
+chmod 700 "$helper"
+
+# Keep az in the foreground for Ctrl+C and the subscription picker. A separate
+# sh provides the exact az PID to the helper without requiring Bash's BASHPID.
+AZRL_SSH_TARGET=$ssh_target AZRL_SSH_SOURCE=$ssh_source AZRL_SSH_VIA=$ssh_via AZRL_FORCE_SSH=$force_ssh \
+  PATH="$helper_dir:$PATH" BROWSER=az-remote-login-browser \
+  sh -c 'export AZRL_AZ_PID=$$; exec az login "$@"' sh ${login_args[@]+"${login_args[@]}"}
