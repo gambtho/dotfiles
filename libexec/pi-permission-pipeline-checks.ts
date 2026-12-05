@@ -78,6 +78,29 @@ type ReporterLike = {
 
 const BASELINE_PIPELINE_CASES: PipelineCase[] = [
   { label: "ordinary reader", command: "pwd", expected: "allow" },
+  {
+    label: "lane pickup with a checksum needs no authorizer",
+    command: `python3 scripts/check_home_paths.py HEAD && python3 scripts/check_private_terms.py example && sha256sum ~/.developerlanes/example/lanes/prompts/${"a".repeat(64)}.md && git fetch origin main && git status --short --branch && git log -3 --oneline --decorate && lane inbox --json`,
+    expected: "allow",
+  },
+  ...["sha256sum", "shasum -a 256", "shasum -a256"].flatMap((checksum): PipelineCase[] => [
+    { label: `${checksum}: ordinary file`, command: `${checksum} README.md`, expected: "allow" },
+    { label: `${checksum}: compound read`, command: `git status --short && ${checksum} README.md`, expected: "allow" },
+    { label: `${checksum}: env file`, command: `${checksum} ./.env`, expected: "deny", surface: "path", pattern: "*.env" },
+    { label: `${checksum}: key in compound command`, command: `pwd && ${checksum} ./fixture.key`, expected: "deny", surface: "path", pattern: "*.key" },
+    { label: `${checksum}: credential directory`, command: `${checksum} ~/.ssh/id_ed25519`, expected: "deny", surface: "path", pattern: "~/.ssh/*" },
+    { label: `${checksum}: path ask`, command: `${checksum} ~/.developerlanes/dotfiles/worktrees/example/config/versions.env`, expected: "ask", surface: "path", pattern: "~/.developerlanes/dotfiles/worktrees/*/config/versions.env" },
+  ]),
+  { label: "checksum manifest mode still asks", command: "sha256sum --check checksums.txt", expected: "ask", surface: "bash", pattern: "sha256sum -*" },
+  { label: "checksum options after an operand still ask", command: "sha256sum checksums.txt -c", expected: "ask", surface: "bash", pattern: "sha256sum * -*" },
+  { label: "checksum argument expansion still asks", command: 'sha256sum "$file"', expected: "ask", surface: "bash", pattern: "sha256sum *$*" },
+  ...["-tf archive.tar", "tf archive.tar", "-tzf archive.tgz"].map((args): PipelineCase => ({
+    label: `tar ${args}: ordinary listing`, command: `git status --short && tar ${args}`, expected: "allow",
+  })),
+  { label: "tar listing with x in the filename needs the lane authorizer", command: "pwd && tar -tf example.tar", expected: "ask", surface: "bash", pattern: "tar -*x*" },
+  { label: "zip listing needs the lane authorizer", command: "pwd && unzip -l archive.zip", expected: "ask", surface: "bash", pattern: "unzip *" },
+  { label: "zip extraction still asks", command: "pwd && unzip archive.zip", expected: "ask", surface: "bash", pattern: "unzip *" },
+  { label: "zip listing on a protected path is denied", command: "pwd && unzip -l ~/.ssh/archive.zip", expected: "deny", surface: "path", pattern: "~/.ssh/*" },
   { label: "platform text does not become recursive removal", command: "docker build --platform linux/amd64 .", expected: "allow" },
   { label: "quoted amend text does not become git amend", command: "rg -n 'git commit --amend' tests", expected: "allow" },
   // The slash-qualified glob also sees directory operands, not just executables.
@@ -1317,7 +1340,13 @@ export async function runPermissionPipelineChecks({
     { resolveToolPreviewLimits: () => unknown },
   ];
 
-  const cases = [...QUERY_PIPELINE_CASES, ...BASELINE_PIPELINE_CASES, ...RELAXED_PIPELINE_CASES];
+  const authStore = join(agentDir, "auth.json");
+  const cases: PipelineCase[] = [
+    ...QUERY_PIPELINE_CASES, ...BASELINE_PIPELINE_CASES, ...RELAXED_PIPELINE_CASES,
+    ...["sha256sum", "shasum -a 256", "shasum -a256"].map((checksum): PipelineCase => ({
+      label: `${checksum}: auth store`, command: `${checksum} "${authStore}"`, expected: "deny", surface: "path", pattern: authStore,
+    })),
+  ];
   for (const testCase of cases) {
     const manager = new PermissionManager({ agentDir });
     manager.configureForCwd(repoRoot);

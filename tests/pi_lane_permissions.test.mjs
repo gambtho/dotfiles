@@ -2578,6 +2578,46 @@ test("lane authorizer permits checksums only for the lane's prompt and launch re
   }
 });
 
+test("lane archive listings waive Bash asks only for literal read-only forms", (t) => {
+  const { worktree } = setupLinkedWorktree(t);
+  const tools = ["tar", "unzip"].filter((tool) => ["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin"].some((dir) => {
+    try { return Boolean(realpathSync(join(dir, tool))); } catch { return false; }
+  }));
+  assert.ok(tools.length > 0, "a system tar or unzip is required");
+  for (const command of [
+    "tar -tf example.tar",
+    "tar tf example.tar",
+    "tar -tzf example.tgz",
+    "unzip -l 'example files.zip'",
+  ].filter((cmd) => tools.includes(cmd.split(" ")[0]))) {
+    assert.deepEqual(laneCommand(command, worktree), { kind: "allow" }, command);
+    assert.deepEqual(laneUnits([command], worktree, {
+      fullCommand: `git status --short && ${command} && pwd`,
+    }), { kind: "allow_units", units: [command] }, command);
+  }
+  for (const command of [
+    "tar -xzf example.tgz",
+    "tar xf example.tar",
+    "tar -tf host:example.tar",
+    "tar -tf example.tar --directory /tmp",
+    "unzip example.zip",
+    "unzip -l example.zip -T",
+    "unzip -l example.zip > listing.txt",
+    'unzip -l "$archive"',
+    "unzip -l *.zip",
+    "UNZIP=-T unzip -l example.zip",
+  ]) {
+    assert.deepEqual(laneCommand(command, worktree), { kind: "defer" }, command);
+    assert.deepEqual(laneUnits([command], worktree, {
+      fullCommand: `git status --short && ${command}`,
+    }), { kind: "defer" }, command);
+  }
+  const unzip = "unzip -l example.zip";
+  assert.deepEqual(laneUnits([unzip, "tar -xf example.tar"], worktree, {
+    fullCommand: `${unzip} && tar -xf example.tar`,
+  }), { kind: "defer" });
+});
+
 test("explicit ASK policy keeps broad allows from covering risky classes", () => {
   const config = JSON.parse(readFileSync(new URL("../ai/pi/config/permission-system.json", import.meta.url), "utf8"));
   const bash = config.permission.bash;
@@ -2618,7 +2658,6 @@ test("explicit ASK policy keeps broad allows from covering risky classes", () =>
     "docker login*",
     "kubectl apply*",
     "terraform apply*",
-    "sha256sum *",
   ]) assert.equal(bash[pattern], "ask", pattern);
   for (const target of ["check", "test", "lint", "validate", "build"]) {
     assert.equal(bash[`make ${target}*`], "allow");
