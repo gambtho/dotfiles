@@ -721,6 +721,18 @@ setup() {
   [ "$status" -eq 0 ]
 }
 
+@test "Pi allows routine SHA-256 checksums without dropping review for sha256sum options" {
+  run jq -e '
+    .permission.bash as $bash | ($bash | keys_unsorted) as $keys
+    | all(["sha256sum *", "shasum -a 256 *", "shasum -a256 *", "md5sum *"][];
+        $bash[.] == "allow")
+    and all(["sha256sum -*", "sha256sum * -*", "sha256sum *$*"][]; . as $rule
+      | $bash[$rule] == "ask"
+        and (($keys | index($rule)) > ($keys | index("sha256sum *"))))
+  ' "$PERMISSION_CONFIG"
+  [ "$status" -eq 0 ]
+}
+
 @test "Pi metadata approvals are exact and follow environment asks" {
   run jq -e '
     .permission.bash as $bash | ($bash | keys_unsorted) as $keys

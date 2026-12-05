@@ -722,6 +722,19 @@ function authorizeChecksum(words, cwd, repo, context) {
   }
   return { kind: "allow" };
 }
+// Keep the Bash extraction tripwires. A glob such as `unzip -l *` cannot
+// distinguish a literal archive operand from additional options or expansion.
+function authorizeArchiveListing(command, cwd) {
+  const words = shellWords(command);
+  if (words?.length !== 3) return undefined;
+  const [program, flags, archive] = words;
+  const base = program.replace(/\\/g, "/").split("/").at(-1);
+  if (!["tar", "unzip"].includes(base) || !archive || archive.startsWith("-") || !trustedReadOnlyProgram(program, base, cwd)) return undefined;
+  if (base === "unzip" && flags === "-l" && !process.env.UNZIP && !process.env.UNZIPOPT) return { kind: "allow" };
+  // Tar's file operand must be local, and only listing/compression flags are allowed.
+  if (base === "tar" && /^-?[zjJv]*t[zjJv]*f$/.test(flags) && !archive.includes(":") && !process.env.TAR_OPTIONS) return { kind: "allow" };
+  return undefined;
+}
 function authorizePush(words, repo, boundOriginUrl, pushBranchValue) {
   if (!repo.defaultBranch || !originIsBound(repo, boundOriginUrl) || !repo.pushConfigReadable || repo.followTags || repo.recurseSubmodules || repo.mirrorOrigin) return { kind: "defer" }; const args = words.slice(2).filter((arg) => arg !== "--dry-run" && arg !== "-n");
   const branch = repo.branch; const pushBranch = validPushBranch(pushBranchValue, repo); const safeRefspec = `${branch}:refs/heads/${branch}`; const remotePushRead = configAll(repo.root, "remote.origin.push"); if (remotePushRead.state === "failed") return { kind: "defer" };
@@ -1360,6 +1373,7 @@ function authorizeObservedRoutine(command, forms, cwd, repo, context) { const ec
     if (candidate !== "pr_snapshot.sh") return undefined; return authorizeInstalledSkillScript(words, command, cwd, repo);
   },
 ]; function authorizeExactCommand(command, cwd, context, repo) {
+  const archiveListing = authorizeArchiveListing(command, cwd); if (archiveListing) return archiveListing;
   const forms = parseForms(command); for (const matcher of COMMAND_MATCHERS) {
     const verdict = matcher(command, cwd, repo, context, forms); if (verdict) return verdict; }
   return { kind: "defer" }; }
