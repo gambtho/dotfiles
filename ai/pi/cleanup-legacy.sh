@@ -56,6 +56,31 @@ remove_retired_link() {
   esac
 }
 
+cleanup_retired_pi_file_editor() {
+  local checkout="$PI_AGENT_DIR/git/github.com/gambtho/pi-file-editor" origin
+  [[ -e "$checkout" || -L "$checkout" ]] || return 0
+
+  # Only prune Pi's checkout of the retired source, not a linked or unrelated tree.
+  if ! node "$ROOT/libexec/pi-managed-paths.mjs" "$checkout/.git" ||
+    [[ ! -f "$checkout/.git/config" || -L "$checkout/.git/config" ]]; then
+    log_warning "Leaving unrecognized pi-file-editor cache at $checkout"
+    return 0
+  fi
+  origin=$(git config --file "$checkout/.git/config" --get remote.origin.url 2>/dev/null) || origin=''
+  if [[ "$origin" != 'https://github.com/gambtho/pi-file-editor' &&
+    "$origin" != 'https://github.com/gambtho/pi-file-editor.git' ]]; then
+    log_warning "Leaving unrecognized pi-file-editor cache at $checkout"
+    return 0
+  fi
+
+  if [[ "$MODE" == check ]]; then
+    log_info "[dry-run] Would remove retired pi-file-editor cache at $checkout"
+    return 0
+  fi
+  rm -rf -- "$checkout"
+  log_success "Removed retired pi-file-editor cache at $checkout"
+}
+
 cleanup_legacy_ai() {
   local systemd_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
   local service="$systemd_dir/vekil.service"

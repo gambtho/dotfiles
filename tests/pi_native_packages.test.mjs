@@ -89,13 +89,17 @@ const authored = JSON.parse(readFileSync(${JSON.stringify(`${repoRoot}/ai/pi/set
 const selected = {
   "git:github.com/tmustier/pi-extensions": { extensions: ["raw-paste/index.ts", "session-recap/index.ts", "usage-extension/index.ts", "pi-ralph-wiggum/index.ts", "code-actions/index.ts"], skills: ["pi-ralph-wiggum/SKILL.md"], prompts: [], themes: [] },
   "npm:pi-amplike": { extensions: ["extensions/btw.ts", "extensions/handoff.ts", "extensions/modes.ts", "extensions/session-query.ts"], skills: ["skills/session-query/SKILL.md"], prompts: [], themes: [] },
-  "git:github.com/gambtho/pi-file-editor@v0.1.0": { extensions: ["extensions/file-editor.ts"], skills: [], prompts: [], themes: [] },
   "git:github.com/addyosmani/agent-skills": { extensions: [], skills: ["skills/security-and-hardening/SKILL.md", "skills/performance-optimization/SKILL.md"], prompts: [], themes: [] },
 };
 const extra = { extensions: ["extensions/unselected.ts"], skills: ["skills/unselected/SKILL.md"], prompts: ["prompts/unselected.md"], themes: ["themes/unselected.json"] };
 const agent = process.env.PI_CODING_AGENT_DIR;
 function write(path, content) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, content); }
-for (const entry of [...authored.packages, "npm:shitty-extensions", "npm:@narumitw/pi-caffeinate"]) {
+const retired = {
+  "npm:shitty-extensions": "npm/node_modules/shitty-extensions",
+  "npm:@narumitw/pi-caffeinate": "npm/node_modules/@narumitw/pi-caffeinate",
+  "git:github.com/gambtho/pi-file-editor@v0.1.0": "git/github.com/gambtho/pi-file-editor",
+};
+for (const entry of [...authored.packages, ...Object.keys(retired)]) {
   const source = typeof entry === "string" ? entry : entry.source;
   // An exact npm pin lives under its bare name, and Pi reinstalls any other version.
   const [, npmName, npmPin] = source.match(/^npm:(.+?)(?:@(\\d+\\.\\d+\\.\\d+))?$/) ?? [];
@@ -109,9 +113,9 @@ for (const entry of [...authored.packages, "npm:shitty-extensions", "npm:@narumi
 }
 const manager = new DefaultPackageManager({ cwd: process.cwd(), agentDir: agent, settingsManager: SettingsManager.inMemory(authored) });
 const resolved = await manager.resolve(async source => { throw new Error("unexpected missing source " + source); });
-for (const source of ["shitty-extensions", "@narumitw/pi-caffeinate"]) {
-  assert.ok(!manager.listConfiguredPackages().some(pkg => pkg.source === "npm:" + source));
-  for (const kind of Object.keys(extra)) assert.ok(!resolved[kind].some(resource => resource.enabled && resource.path.startsWith(join(agent, "npm/node_modules", source) + "/")));
+for (const [source, cacheDir] of Object.entries(retired)) {
+  assert.ok(!manager.listConfiguredPackages().some(pkg => pkg.source === source));
+  for (const kind of Object.keys(extra)) assert.ok(!resolved[kind].some(resource => resource.enabled && resource.path.startsWith(join(agent, cacheDir) + "/")));
 }
 for (const [source, expected] of Object.entries(selected)) for (const [kind, paths] of Object.entries(expected)) {
   const enabled = resolved[kind].filter(resource => resource.enabled && resource.metadata.source === source);

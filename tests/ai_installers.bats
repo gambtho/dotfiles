@@ -361,6 +361,54 @@ SCRIPT
   grep -Fx 'update --extensions --no-approve' "$HOME/pi-invocations"
 }
 
+@test "Pi retirement removes the file editor declaration and managed cache once" {
+  stub_existing_pi
+  local agent_dir="$HOME/.pi/agent" cache="$HOME/.pi/agent/git/github.com/gambtho"
+  printf '%s\n' '{"theme":"custom","packages":[{"source":"git:github.com/gambtho/pi-file-editor@v0.1.0","extensions":["extensions/file-editor.ts"]}]}' >"$agent_dir/settings.json"
+  mkdir -p "$cache/pi-file-editor/.git" "$cache/gambtho-skills"
+  git config --file "$cache/pi-file-editor/.git/config" remote.origin.url https://github.com/gambtho/pi-file-editor
+  touch "$cache/gambtho-skills/sentinel"
+
+  run bash "$REPO_ROOT/ai/pi/install.sh" --check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'Would remove retired pi-file-editor cache'* ]]
+  [ -f "$cache/pi-file-editor/.git/config" ]
+  jq -e '.packages[0].source | contains("pi-file-editor")' "$agent_dir/settings.json"
+
+  run bash "$REPO_ROOT/ai/pi/install.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'Removed retired pi-file-editor cache'* ]]
+  [ ! -e "$cache/pi-file-editor" ]
+  [ -f "$cache/gambtho-skills/sentinel" ]
+  jq -s -e '.[0].theme == "custom" and .[0].packages == .[1].packages
+    and all(.[0].packages[]; (if type == "object" then .source else . end | contains("pi-file-editor") | not))' \
+    "$agent_dir/settings.json" "$REPO_ROOT/ai/pi/settings.json"
+
+  run bash "$REPO_ROOT/ai/pi/install.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *'Removed retired pi-file-editor cache'* ]]
+}
+
+@test "Pi retirement leaves foreign and symlinked file editor caches alone" {
+  stub_existing_pi
+  local cache="$HOME/.pi/agent/git/github.com/gambtho" foreign="$TEST_ROOT/foreign"
+  mkdir -p "$cache/pi-file-editor/.git" "$foreign/.git"
+  git config --file "$cache/pi-file-editor/.git/config" remote.origin.url https://github.com/example/pi-file-editor
+  git config --file "$foreign/.git/config" remote.origin.url https://github.com/gambtho/pi-file-editor
+  run bash "$REPO_ROOT/ai/pi/install.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'Leaving unrecognized pi-file-editor cache'* ]]
+  [ -f "$cache/pi-file-editor/.git/config" ]
+
+  mv "$cache/pi-file-editor" "$cache/foreign-origin"
+  ln -s "$foreign" "$cache/pi-file-editor"
+  run bash "$REPO_ROOT/ai/pi/install.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'Leaving unrecognized pi-file-editor cache'* ]]
+  [ -L "$cache/pi-file-editor" ]
+  [ -f "$foreign/.git/config" ]
+}
+
 @test "installer replaces a permission evaluator that differs from the pin" {
   export PI_VERSION
   stub_existing_pi
