@@ -18,8 +18,9 @@ setup() {
   mkdir -p "$HOME/.local/bin"
   printf '#!/bin/sh\nexit 99\n' >"$HOME/.local/bin/copilot"
   chmod +x "$HOME/.local/bin/copilot"
-  run bash "$REPO_ROOT/ai/copilot/install.sh"
+  run env ALLOW_REMOTE_INSTALLERS=1 bash "$REPO_ROOT/ai/copilot/install.sh"
   [ "$status" -eq 0 ]
+  [ "$output" = 'Copilot CLI already installed; use copilot update to upgrade it.' ]
   [ ! -e "$TEST_ROOT/downloads" ]
 }
 
@@ -65,11 +66,23 @@ setup() {
   [ -z "$(ls -A "$TMPDIR")" ]
 }
 
-@test "missing Copilot uses the official installer at the user prefix" {
+@test "missing Copilot skips with one notice unless consent is exactly 1" {
+  local consent
+  for consent in unset '' 0 yes; do
+    if [[ "$consent" == unset ]]; then
+      run bash "$REPO_ROOT/ai/copilot/install.sh"
+    else
+      run env ALLOW_REMOTE_INSTALLERS="$consent" bash "$REPO_ROOT/ai/copilot/install.sh"
+    fi
+    [ "$status" -eq 0 ]
+    [ "$output" = 'Copilot CLI not installed; to install it, run ALLOW_REMOTE_INSTALLERS=1 make ai.' ]
+    [ ! -e "$TEST_ROOT/downloads" ]
+    [ ! -e "$HOME/.local" ]
+  done
+}
+
+@test "missing Copilot uses the official installer at the user prefix with consent" {
   printf 'test "$PREFIX" = "$HOME/.local" && test "$VERSION" = latest || exit 92\nmkdir -p "$PREFIX/bin"\nprintf "#!/bin/sh\\nexit 0\\n" >"$PREFIX/bin/copilot"\nchmod +x "$PREFIX/bin/copilot"\n' >"$TEST_ROOT/installer"
-  run bash "$REPO_ROOT/ai/copilot/install.sh"
-  [ "$status" -eq 1 ]
-  [ ! -e "$TEST_ROOT/downloads" ]
   export ALLOW_REMOTE_INSTALLERS=1
   run bash "$REPO_ROOT/ai/copilot/install.sh"
   [ "$status" -eq 0 ]
