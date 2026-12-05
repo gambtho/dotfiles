@@ -28,13 +28,13 @@ install_rex_open() {
   local link="$HOME/.local/bin/rex-open"
   if [[ -L "$link" ]]; then
     if [[ "$(readlink "$link")" != rex ]]; then
-      # Linux only. Replace the symlink itself, even if it points to a directory.
-      ln -sfT -- rex "$link"
+      # GNU and BSD ln both support -n to avoid following a directory symlink.
+      ln -sfn rex "$link"
     fi
   elif [[ -e "$link" ]]; then
     printf 'rex: leaving existing non-symlink rex-open unchanged: %s\n' "$link" >&2
   else
-    ln -sT -- rex "$link"
+    ln -sn rex "$link"
   fi
 }
 
@@ -89,6 +89,7 @@ uninstall_rex() {
   if [[ -L "$bin/rex-open" ]]; then
     rm -f -- "$bin/rex-open"
   fi
+  printf '%s\n' 'rex: if the Rex service still points to the removed binary, its next start will fail until Rex is reinstalled.' >&2
 }
 
 session_rows() {

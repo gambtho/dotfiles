@@ -107,7 +107,19 @@ make_old_rex() {
   [[ "$output" == *'leaving existing non-symlink rex-open unchanged'* ]]
 }
 
-@test "Rex uninstall removes the binary and the rex-open symlink" {
+@test "Rex install does not create a symlink inside a rex-open directory" {
+  cp "$TEST_ROOT/archive/rex" "$HOME/.local/bin/rex"
+  mkdir "$HOME/.local/bin/rex-open"
+
+  run bash "$FIXTURE/libexec/rex" install
+
+  [ "$status" -eq 0 ]
+  [ -d "$HOME/.local/bin/rex-open" ]
+  [ ! -L "$HOME/.local/bin/rex-open/rex" ]
+  [[ "$output" == *'leaving existing non-symlink rex-open unchanged'* ]]
+}
+
+@test "Rex uninstall removes the binary and alias and warns about the next service start" {
   cp "$TEST_ROOT/archive/rex" "$HOME/.local/bin/rex"
   ln -s rex "$HOME/.local/bin/rex-open"
 
@@ -116,6 +128,7 @@ make_old_rex() {
   [ "$status" -eq 0 ]
   [ ! -e "$HOME/.local/bin/rex" ]
   [ ! -L "$HOME/.local/bin/rex-open" ]
+  [[ "$output" == *'its next start will fail until Rex is reinstalled.'* ]]
   [ ! -s "$CALLS" ]
 }
 
