@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Install the reviewed Rex binary without restarting it, or restart it only
-# after verifying that Rex's lane-bearing sessions have no open windows.
+# Manage the reviewed Rex binary and its browser alias without restarting it,
+# or restart Rex only when its lane-bearing sessions have no open windows.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -9,7 +9,7 @@ source "$ROOT/libexec/lib/artifacts.sh"
 source "$ROOT/config/versions.env"
 
 usage() {
-  printf 'Usage: %s {install|restart}\n' "${0##*/}" >&2
+  printf 'Usage: %s {install|uninstall|restart}\n' "${0##*/}" >&2
 }
 
 die() {
@@ -22,6 +22,20 @@ rex_arch() { printf '%s\n' "${ARTIFACT_ARCH:-${REX_TEST_ARCH:-$(uname -m)}}"; }
 installed_rex_version() {
   [[ -x "$HOME/.local/bin/rex" ]] || return 1
   "$HOME/.local/bin/rex" version 2>/dev/null | sed -n 's/^rex //p' | head -n 1
+}
+
+install_rex_open() {
+  local link="$HOME/.local/bin/rex-open"
+  if [[ -L "$link" ]]; then
+    if [[ "$(readlink "$link")" != rex ]]; then
+      # GNU and BSD ln both support -n to avoid following a directory symlink.
+      ln -sfn rex "$link"
+    fi
+  elif [[ -e "$link" ]]; then
+    printf 'rex: leaving existing non-symlink rex-open unchanged: %s\n' "$link" >&2
+  else
+    ln -sn rex "$link"
+  fi
 }
 
 install_rex() {
@@ -43,6 +57,7 @@ install_rex() {
   esac
   current=$(installed_rex_version || true)
   if [[ "$current" == "$REX_VERSION" ]]; then
+    install_rex_open
     printf 'Rex %s is installed.\n' "$REX_VERSION"
     return 0
   fi
@@ -61,8 +76,20 @@ install_rex() {
   trap - RETURN
   [[ "$(installed_rex_version || true)" == "$REX_VERSION" ]] ||
     die "installed Rex did not report version $REX_VERSION."
+  install_rex_open
   printf 'Installed Rex %s into %s.\n' "$REX_VERSION" "$HOME/.local/bin/rex"
   printf 'Rex restart pending: run make -C %s rex-restart when lane windows are idle.\n' "$ROOT"
+}
+
+# Binary-only cleanup; do not stop Rex or remove its service or state.
+uninstall_rex() {
+  local bin="$HOME/.local/bin"
+  [[ "$(rex_os)" == Linux ]] || return 0
+  rm -f -- "$bin/rex"
+  if [[ -L "$bin/rex-open" ]]; then
+    rm -f -- "$bin/rex-open"
+  fi
+  printf '%s\n' 'rex: if the Rex service still points to the removed binary, its next start will fail until Rex is reinstalled.' >&2
 }
 
 session_rows() {
@@ -137,6 +164,13 @@ case "${1:-}" in
       exit 2
     }
     install_rex
+    ;;
+  uninstall)
+    [[ $# -eq 1 ]] || {
+      usage
+      exit 2
+    }
+    uninstall_rex
     ;;
   restart)
     [[ $# -eq 1 ]] || {

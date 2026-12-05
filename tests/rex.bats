@@ -19,7 +19,14 @@ REX_RELEASE_BASE=https://example.test/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaa
 REX_LINUX_AMD64_SHA256=placeholder
 REX_LINUX_ARM64_SHA256=placeholder
 EOF
-  printf '#!/bin/sh\necho rex 1.0.1\n' >"$TEST_ROOT/archive/rex"
+  cat >"$TEST_ROOT/archive/rex" <<'REX'
+#!/bin/sh
+case "${0##*/}:$1" in
+  rex:version) echo 'rex 1.0.1' ;;
+  rex-open:*) printf 'open %s\n' "$@" ;;
+  *) exit 90 ;;
+esac
+REX
   chmod +x "$TEST_ROOT/archive/rex"
   tar -czf "$PAYLOAD" -C "$TEST_ROOT/archive" rex
   digest=$(sha256sum "$PAYLOAD" | awk '{print $1}')
@@ -47,7 +54,8 @@ make_old_rex() {
 @test "Rex install installs the digest-pinned Linux binary and does no work twice" {
   run env ARTIFACT_ARCH=x86_64 bash "$FIXTURE/libexec/rex" install
   [ "$status" -eq 0 ]
-  [ "$($HOME/.local/bin/rex version)" = 'rex 1.0.1' ]
+  [ "$("$HOME/.local/bin/rex" version)" = 'rex 1.0.1' ]
+  [ "$(readlink "$HOME/.local/bin/rex-open")" = rex ]
   [[ "$output" == *"Installed Rex 1.0.1"* ]]
   [[ "$output" == *"Rex restart pending: run make -C"* ]]
   [ "$(grep -c 'https://example.test' "$CALLS")" -eq 1 ]
@@ -59,6 +67,80 @@ make_old_rex() {
   [ "$(grep -c 'https://example.test' "$CALLS")" -eq 1 ]
   [[ "$output" == *"Rex 1.0.1 is installed."* ]]
   [[ "$output" != *"restart pending"* ]]
+  [ "$(readlink "$HOME/.local/bin/rex-open")" = rex ]
+
+  run "$HOME/.local/bin/rex-open" 'https://example.test/login?one=1&two=2'
+  [ "$status" -eq 0 ]
+  [ "$output" = 'open https://example.test/login?one=1&two=2' ]
+}
+
+@test "Rex install restores a missing rex-open link without downloading" {
+  cp "$TEST_ROOT/archive/rex" "$HOME/.local/bin/rex"
+
+  run bash "$FIXTURE/libexec/rex" install
+
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$HOME/.local/bin/rex-open")" = rex ]
+  [ ! -s "$CALLS" ]
+}
+
+@test "Rex install replaces a wrong rex-open link without following it" {
+  cp "$TEST_ROOT/archive/rex" "$HOME/.local/bin/rex"
+  ln -s "$TEST_ROOT/archive" "$HOME/.local/bin/rex-open"
+
+  run bash "$FIXTURE/libexec/rex" install
+
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$HOME/.local/bin/rex-open")" = rex ]
+  [ ! -L "$TEST_ROOT/archive/rex" ]
+  [ ! -s "$CALLS" ]
+}
+
+@test "Rex install leaves a user's rex-open file alone and prints a notice" {
+  printf 'my browser helper\n' >"$HOME/.local/bin/rex-open"
+
+  run bash "$FIXTURE/libexec/rex" install
+
+  [ "$status" -eq 0 ]
+  [ ! -L "$HOME/.local/bin/rex-open" ]
+  [ "$(<"$HOME/.local/bin/rex-open")" = 'my browser helper' ]
+  [[ "$output" == *'leaving existing non-symlink rex-open unchanged'* ]]
+}
+
+@test "Rex install does not create a symlink inside a rex-open directory" {
+  cp "$TEST_ROOT/archive/rex" "$HOME/.local/bin/rex"
+  mkdir "$HOME/.local/bin/rex-open"
+
+  run bash "$FIXTURE/libexec/rex" install
+
+  [ "$status" -eq 0 ]
+  [ -d "$HOME/.local/bin/rex-open" ]
+  [ ! -L "$HOME/.local/bin/rex-open/rex" ]
+  [[ "$output" == *'leaving existing non-symlink rex-open unchanged'* ]]
+}
+
+@test "Rex uninstall removes the binary and alias and warns about the next service start" {
+  cp "$TEST_ROOT/archive/rex" "$HOME/.local/bin/rex"
+  ln -s rex "$HOME/.local/bin/rex-open"
+
+  run bash "$FIXTURE/libexec/rex" uninstall
+
+  [ "$status" -eq 0 ]
+  [ ! -e "$HOME/.local/bin/rex" ]
+  [ ! -L "$HOME/.local/bin/rex-open" ]
+  [[ "$output" == *'its next start will fail until Rex is reinstalled.'* ]]
+  [ ! -s "$CALLS" ]
+}
+
+@test "Rex uninstall preserves a user's rex-open file" {
+  cp "$TEST_ROOT/archive/rex" "$HOME/.local/bin/rex"
+  printf 'my browser helper\n' >"$HOME/.local/bin/rex-open"
+
+  run bash "$FIXTURE/libexec/rex" uninstall
+
+  [ "$status" -eq 0 ]
+  [ ! -e "$HOME/.local/bin/rex" ]
+  [ "$(<"$HOME/.local/bin/rex-open")" = 'my browser helper' ]
 }
 
 @test "Rex install replaces an older hand-installed binary and reports a pending restart" {
@@ -67,7 +149,8 @@ make_old_rex() {
   run env ARTIFACT_ARCH=x86_64 bash "$FIXTURE/libexec/rex" install
 
   [ "$status" -eq 0 ]
-  [ "$($HOME/.local/bin/rex version)" = 'rex 1.0.1' ]
+  [ "$("$HOME/.local/bin/rex" version)" = 'rex 1.0.1' ]
+  [ "$(readlink "$HOME/.local/bin/rex-open")" = rex ]
   [[ "$output" == *"Rex restart pending: run make -C"* ]]
   [[ "$output" == *"rex-restart"* ]]
 }
@@ -77,6 +160,7 @@ make_old_rex() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"macOS is skipped"* ]]
   [ ! -e "$HOME/.local/bin/rex" ]
+  [ ! -L "$HOME/.local/bin/rex-open" ]
 }
 
 stub_restart_rex() {

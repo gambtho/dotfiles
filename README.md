@@ -677,8 +677,9 @@ and by manual dispatch; when it finds a hit, it creates or updates one issue
 without changing a pin. It uses only the Actions `GITHUB_TOKEN`.
 Checksum-reviewed artifacts such as Herdr and Rex still require a manual
 version/digest update. On a Linux lane worker, `dot-update` replaces the pinned
-Rex binary but never restarts the running server. Once the `lanes` and
-`coordinators` sessions are idle, run `make rex-restart`; use `FORCE=1` only for
+Rex binary but never restarts the running server.
+From a Rex terminal, run `BROWSER=rex-open az login --tenant <id>` to open the Azure sign-in page on the Rex client.
+Once the `lanes` and `coordinators` sessions are idle, run `make rex-restart`; use `FORCE=1` only for
 an explicitly approved interruption. The target verifies the server version and
 tailnet listener before returning. Normal Linux install/update also performs a
 best-effort Herdr-only
