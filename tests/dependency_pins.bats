@@ -85,18 +85,16 @@ setup() {
   [ "$status" -eq 1 ]
 }
 
-@test "main Pi remotes float except the reviewed editor, skills and permission releases" {
-  run jq -e --arg editor 'git:github.com/gambtho/pi-file-editor@v0.1.0' '
+@test "main Pi remotes float except the skills and permission releases" {
+  run jq -e '
     [.packages[] | if type == "string" then . else .source end] as $sources
     | all($sources[];
         if startswith("npm:") then test("^npm:(@[^/]+/)?[^@]+$")
           or test("^npm:@gotgenes/pi-permission-system@[0-9]+[.][0-9]+[.][0-9]+$")
-        elif startswith("git:") then . == $editor
-          or test("^git:github.com/gambtho/gambtho-skills@v[0-9]+[.][0-9]+[.][0-9]+$")
+        elif startswith("git:") then test("^git:github.com/gambtho/gambtho-skills@v[0-9]+[.][0-9]+[.][0-9]+$")
           or test("^git:github.com/[^@]+$")
         else false end)
     and ($sources | map(select(startswith("git:github.com/gambtho/gambtho-skills@"))) | length == 1)
-    and ($sources | map(select(. == $editor)) | length == 1)
     and ($sources | map(select(startswith("npm:@gotgenes/pi-permission-system"))) | length == 1)
     and ($sources | map(select(contains("pi-sandbox"))) | length == 0)
   ' "$REPO_ROOT/ai/pi/settings.json"

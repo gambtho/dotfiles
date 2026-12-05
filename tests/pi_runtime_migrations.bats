@@ -367,16 +367,14 @@ refresh() {
   [ "$before" = "$(snapshot)" ]
 }
 
-@test "file editor exclusion converges to the reviewed Git release without changing preferences" {
-  printf '%s\n' '{"maxConcurrent":2,"wrapUpTurns":7,"custom":{"keep":true},"excludedExtensionPackages":["git:github.com/gambtho/pi-file-editor@old","git:github.com/gambtho/pi-file-editor@older","https://github.com/gambtho/pi-file-editor@old","npm:custom"]}' >"$AGENT/subagents.json"
+@test "retiring file editor removes only owned Git exclusions without changing preferences" {
+  printf '%s\n' '{"maxConcurrent":2,"wrapUpTurns":7,"custom":{"keep":true},"excludedExtensionPackages":["git:github.com/gambtho/pi-file-editor","git:github.com/gambtho/pi-file-editor@v0.1.0","git:github.com/gambtho/pi-file-editor@other","git:github.com/gambtho/pi-file-editor-extra@v1","https://github.com/gambtho/pi-file-editor@old","npm:custom"]}' >"$AGENT/subagents.json"
   migration reconcile_child_exclusions "$AGENT/subagents.json" "$REPO_ROOT/ai/pi/config/subagents.json"
   [ "$status" -eq 0 ]
   jq -e '
     .maxConcurrent == 2 and .wrapUpTurns == 7 and .custom == {keep:true}
-    and ([.excludedExtensionPackages[] | select(. == "git:github.com/gambtho/pi-file-editor@v0.1.0")] | length) == 1
-    and ([.excludedExtensionPackages[] | select(test("^git:github.com/gambtho/pi-file-editor@old"))] | length) == 0
-    and (.excludedExtensionPackages | index("https://github.com/gambtho/pi-file-editor@old")) != null
-    and (.excludedExtensionPackages | index("npm:custom")) != null
+    and (.excludedExtensionPackages | map(select(test("^git:github[.]com/gambtho/pi-file-editor(@|$)"))) == [])
+    and (.excludedExtensionPackages[:3] == ["git:github.com/gambtho/pi-file-editor-extra@v1", "https://github.com/gambtho/pi-file-editor@old", "npm:custom"])
   ' "$AGENT/subagents.json"
   local before
   before=$(snapshot)

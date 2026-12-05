@@ -975,6 +975,8 @@ main() {
     "$PI_AGENT_DIR/extensions/pi-permission-system/config.json" \
     "$PI_AGENT_DIR/settings.json"
   reconcile_pi_settings "$ROOT/ai/pi/settings.json" "$PI_AGENT_DIR/settings.json"
+  # Native update only reconciles declared packages; it leaves orphaned Git caches.
+  cleanup_retired_pi_file_editor
   if [[ "$MODE" == apply ]]; then
     update_pi_extensions
     install_pinned_npm_packages
