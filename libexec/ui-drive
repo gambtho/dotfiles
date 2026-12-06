@@ -1,0 +1,263 @@
+#!/usr/bin/env bash
+# Drive the current interactive Windows desktop from WSL. All parameters cross
+# interop on stdin as Base64 data; the PowerShell program itself is constant.
+set -euo pipefail
+
+fail() {
+  printf 'ui-drive: %s\n' "$*" >&2
+  exit 1
+}
+usage() {
+  printf '%s\n' 'Usage: ui-drive screenshot <out.png> [--window <title>]' \
+    '       ui-drive click <x> <y> [--window <title>]' \
+    '       ui-drive type <text> [--window <title>]' \
+    '       ui-drive key <combo> | list-windows | focus <title>' >&2
+  exit 2
+}
+
+if ! grep -qiE 'microsoft|wsl' /proc/sys/kernel/osrelease 2>/dev/null; then
+  fail 'requires WSL and an interactive Windows desktop'
+fi
+
+action=${1:-}
+[[ -n "$action" ]] || usage
+shift
+first='' second='' title='' out=''
+case "$action" in
+  screenshot)
+    [[ ${1:-} == *.png && $1 != -* && ! $1 =~ [[:cntrl:]] ]] || usage
+    out=$1
+    shift
+    ;;
+  click)
+    [[ ${1:-} =~ ^-?[0-9]{1,7}$ && ${2:-} =~ ^-?[0-9]{1,7}$ ]] || usage
+    first=$1 second=$2
+    shift 2
+    ;;
+  type)
+    [[ -n ${1:-} && ! $1 =~ [[:cntrl:]] ]] || usage
+    first=$1
+    shift
+    ;;
+  key)
+    [[ $# == 1 ]] || usage
+    shopt -s nocasematch
+    [[ $1 =~ ^((ctrl|alt|shift|win)\+)*([a-z0-9]|f([1-9]|1[0-2])|enter|tab|escape|space|backspace|delete|home|end|up|down|left|right|pageup|pagedown)$ ]] || usage
+    first=$1
+    shift
+    shopt -u nocasematch
+    ;;
+  list-windows) [[ $# == 0 ]] || usage ;;
+  focus)
+    [[ $# == 1 && -n $1 && ! $1 =~ [[:cntrl:]] ]] || usage
+    title=$1
+    shift
+    ;;
+  *) usage ;;
+esac
+case "$action" in
+  screenshot | click | type)
+    if [[ $# != 0 ]]; then
+      [[ $# == 2 && $1 == --window && -n $2 && ! $2 =~ [[:cntrl:]] ]] || usage
+      title=$2
+    fi
+    ;;
+esac
+
+powershell=$(type -P powershell.exe) || fail 'powershell.exe is not available through WSL interop'
+windows_program() {
+  # A quoted heredoc keeps user input out of both PowerShell and the C# source.
+  # shellcheck disable=SC2016
+  cat <<'PS'
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+function Read-Field {
+    [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::ReadLine()))
+}
+$action = Read-Field
+$first = Read-Field
+$second = Read-Field
+$title = Read-Field
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+Add-Type @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+
+public static class Desktop {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Rect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Input { public uint Type; public InputUnion Data; }
+    [StructLayout(LayoutKind.Explicit)]
+    struct InputUnion {
+        [FieldOffset(0)] public MouseInput Mouse;
+        [FieldOffset(0)] public KeyInput Key;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct MouseInput { public int X, Y; public uint Data, Flags, Time; public IntPtr Extra; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct KeyInput { public ushort Vk, Scan; public uint Flags, Time; public IntPtr Extra; }
+
+    [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr window, int command);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", SetLastError=true)] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr dc, uint flags);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll", SetLastError=true)] static extern uint SendInput(uint count, Input[] inputs, int size);
+
+    static void Send(params Input[] inputs) {
+        if (SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input))) != inputs.Length)
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Windows rejected input (check desktop and app elevation)");
+    }
+    static Input Keyboard(ushort vk, ushort scan, uint flags) {
+        return new Input { Type = 1, Data = new InputUnion { Key = new KeyInput { Vk = vk, Scan = scan, Flags = flags } } };
+    }
+    public static void TypeText(string text) {
+        foreach (char c in text) Send(Keyboard(0, c, 4), Keyboard(0, c, 6));
+    }
+    public static void KeyCombo(ushort[] keys) {
+        var events = new Input[keys.Length * 2];
+        for (int i = 0; i < keys.Length; ++i) {
+            ushort key = keys[i];
+            uint extended = (key >= 0x21 && key <= 0x28) || key == 0x2e || key == 0x5b ? 1u : 0u;
+            events[i] = Keyboard(key, 0, extended);
+            events[events.Length - 1 - i] = Keyboard(key, 0, extended | 2u);
+        }
+        Send(events);
+    }
+    public static void Click(int x, int y) {
+        if (!SetCursorPos(x, y)) throw new InvalidOperationException("Could not move the cursor");
+        Send(new Input { Data = new InputUnion { Mouse = new MouseInput { Flags = 2 } } },
+             new Input { Data = new InputUnion { Mouse = new MouseInput { Flags = 4 } } });
+    }
+}
+'@
+
+# Use physical pixels even on a desktop with mixed DPI.
+$null = [Desktop]::SetThreadDpiAwarenessContext([IntPtr](-4))
+function Get-Windows {
+    $root = [Windows.Automation.AutomationElement]::RootElement
+    foreach ($element in $root.FindAll('Children', [Windows.Automation.Condition]::TrueCondition)) {
+        try {
+            $info = $element.Current
+            $handle = [IntPtr]$info.NativeWindowHandle
+            if ($handle -ne [IntPtr]::Zero -and [Desktop]::IsWindowVisible($handle) -and $info.Name) {
+                [pscustomobject]@{ Title = $info.Name; Handle = $handle }
+            }
+        } catch [Windows.Automation.ElementNotAvailableException] {
+            # The window closed while enumerating.
+        }
+    }
+}
+function Find-Window {
+    $matches = @(Get-Windows | Where-Object { $_.Title -eq $title })
+    if ($matches.Count -ne 1) { throw 'Expected exactly one visible window with that full title' }
+    $matches[0].Handle
+}
+function Focus-Window([IntPtr]$handle) {
+    if ([Desktop]::IsIconic($handle)) { $null = [Desktop]::ShowWindowAsync($handle, 9) }
+    $null = [Desktop]::SetForegroundWindow($handle)
+    if ([Desktop]::GetForegroundWindow() -ne $handle) { throw 'Windows refused to focus the selected window' }
+}
+function Get-Bounds([IntPtr]$handle) {
+    if ($handle -eq [IntPtr]::Zero) { return [Windows.Forms.SystemInformation]::VirtualScreen }
+    $rect = New-Object 'Desktop+Rect'
+    if (-not [Desktop]::GetWindowRect($handle, [ref]$rect)) { throw 'Could not get window bounds' }
+    [Drawing.Rectangle]::FromLTRB($rect.Left, $rect.Top, $rect.Right, $rect.Bottom)
+}
+
+switch ($action) {
+    'list-windows' {
+        $titles = @(Get-Windows | ForEach-Object { $_.Title })
+        [Console]::WriteLine((ConvertTo-Json -InputObject $titles -Compress))
+    }
+    'focus' { Focus-Window (Find-Window) }
+    'screenshot' {
+        $handle = if ($title) { Find-Window } else { [IntPtr]::Zero }
+        if ($handle -ne [IntPtr]::Zero -and [Desktop]::IsIconic($handle)) { throw 'Restore the window before capturing it' }
+        $bounds = Get-Bounds $handle
+        $bitmap = [Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
+        try {
+            $graphics = [Drawing.Graphics]::FromImage($bitmap)
+            try {
+                if ($handle -eq [IntPtr]::Zero) {
+                    $graphics.CopyFromScreen($bounds.Location, [Drawing.Point]::Empty, $bounds.Size)
+                } else {
+                    $dc = $graphics.GetHdc()
+                    try {
+                        if (-not [Desktop]::PrintWindow($handle, $dc, 2)) { throw 'PrintWindow failed' }
+                    } finally { $graphics.ReleaseHdc($dc) }
+                }
+            } finally { $graphics.Dispose() }
+            $stream = [IO.MemoryStream]::new()
+            try {
+                $bitmap.Save($stream, [Drawing.Imaging.ImageFormat]::Png)
+                [Console]::Write([Convert]::ToBase64String($stream.ToArray()))
+            } finally { $stream.Dispose() }
+        } finally { $bitmap.Dispose() }
+    }
+    'click' {
+        $handle = if ($title) { Find-Window } else { [IntPtr]::Zero }
+        $x = [int]$first; $y = [int]$second
+        if ($title) {
+            Focus-Window $handle
+            $bounds = Get-Bounds $handle
+            $x += $bounds.Left; $y += $bounds.Top
+            if (-not $bounds.Contains($x, $y)) { throw 'Click falls outside the selected window' }
+        }
+        if (-not (Get-Bounds ([IntPtr]::Zero)).Contains($x, $y)) { throw 'Click falls outside the desktop' }
+        [Desktop]::Click($x, $y)
+    }
+    'type' {
+        if ($title) { Focus-Window (Find-Window) }
+        [Desktop]::TypeText($first)
+    }
+    'key' {
+        $modifiers = @{ Ctrl=0x11; Alt=0x12; Shift=0x10; Win=0x5b }
+        $named = @{ Enter=13; Tab=9; Escape=27; Space=32; Backspace=8; Delete=46; Home=36; End=35;
+                    Left=37; Up=38; Right=39; Down=40; PageUp=33; PageDown=34 }
+        $parts = $first -split '\+'
+        $key = $parts[-1]
+        $keys = @()
+        for ($i = 0; $i -lt ($parts.Count - 1); $i++) {
+            $modifier = $modifiers[$parts[$i]]
+            if (-not $modifier -or $keys -contains $modifier) { throw 'Invalid key modifiers' }
+            $keys += $modifier
+        }
+        if ($named.ContainsKey($key)) { $keys += $named[$key] }
+        elseif ($key -match '^[a-z0-9]$') { $keys += [int][char]$key.ToUpperInvariant() }
+        elseif ($key -match '^F([1-9]|1[0-2])$') { $keys += (111 + [int]$Matches[1]) }
+        else { throw 'Unsupported key' }
+        [Desktop]::KeyCombo([ushort[]]$keys)
+    }
+    default { throw 'Unsupported desktop operation' }
+}
+PS
+}
+
+drive() {
+  local encoded field
+  encoded=$(windows_program | iconv -f UTF-8 -t UTF-16LE | base64 -w0) || return
+  for field in "$action" "$first" "$second" "$title"; do
+    printf '%s' "$field" | base64 -w0 || return
+    printf '\n'
+  done | "$powershell" -NoLogo -NoProfile -NonInteractive -EncodedCommand "$encoded"
+}
+
+if [[ "$action" == screenshot ]]; then
+  [[ ! -e "$out" && ! -L "$out" ]] || fail 'screenshot destination already exists'
+  # Publish only after a successful capture and decode. A hard link in the same
+  # directory creates the output without overwriting an existing file or link.
+  tmp=$(mktemp -- "$(dirname -- "$out")/.ui-drive.XXXXXX")
+  trap 'rm -f -- "$tmp"' EXIT
+  drive | base64 --decode >"$tmp"
+  [[ -s "$tmp" ]] || fail 'Windows returned an empty screenshot'
+  ln -T -- "$tmp" "$out"
+else
+  drive
+fi

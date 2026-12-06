@@ -16,6 +16,7 @@ type PipelineCase = {
   origin?: "global" | "agent";
   approveForSession?: true;
   raw?: true;
+  askingUnit?: string;
 };
 
 export type PipelineCheckOptions = {
@@ -78,6 +79,22 @@ type ReporterLike = {
 
 const BASELINE_PIPELINE_CASES: PipelineCase[] = [
   { label: "ordinary reader", command: "pwd", expected: "allow" },
+  {
+    label: "find/checksum pipeline presents the exact xargs segment to the lane authorizer",
+    command: "find build -type f -print0 | xargs -0 -r sha256sum",
+    expected: "ask", surface: "bash", pattern: "xargs *", askingUnit: "xargs -0 -r sha256sum",
+  },
+  ...["xargs", "xargs -I '{}' cat '{}'", "xargs -i cat", "xargs sh -c 'echo hi'", "xargs rm", "xargs xargs cat", "xargs file -C"].map((command): PipelineCase => ({
+    label: `${command}: no unconditional xargs allowance`, command, expected: "ask", surface: "bash", pattern: "xargs *",
+  })),
+  { label: "find without a mutation", command: "find build -type f -print0", expected: "allow" },
+  { label: "find exec of a reader still asks", command: "find build -exec cat '{}' +", expected: "ask", surface: "bash", pattern: "find *-exec*" },
+  { label: "find delete still asks", command: "find build -delete", expected: "ask", surface: "bash", pattern: "find *-delete*" },
+  { label: "desktop driver by name", command: "ui-drive list-windows", expected: "allow" },
+  { label: "desktop driver cannot authorize a shell substitution", command: 'ui-drive type "$(powershell.exe -EncodedCommand ZgA=)"', expected: "ask" },
+  { label: "desktop driver at an unowned path", command: "/tmp/ui-drive list-windows", expected: "ask", surface: "bash", pattern: "*/ui-drive *" },
+  { label: "direct PowerShell payload still asks", command: "powershell.exe -EncodedCommand ZgA=", expected: "ask", surface: "bash", pattern: "powershell.exe *" },
+  { label: "generated PowerShell payload still asks", command: `powershell.exe -EncodedCommand "$(python3 -c 'import base64; print(base64.b64encode("Write-Output hello".encode("utf-16le")).decode())')"`, expected: "ask" },
   {
     label: "lane pickup with a checksum needs no authorizer",
     command: `python3 scripts/check_home_paths.py HEAD && python3 scripts/check_private_terms.py example && sha256sum ~/.developerlanes/example/lanes/prompts/${"a".repeat(64)}.md && git fetch origin main && git status --short --branch && git log -3 --oneline --decorate && lane inbox --json`,
@@ -735,9 +752,11 @@ const RELAXED_PIPELINE_CASES: PipelineCase[] = [
     pattern: "*curl *-fsSLO*",
   },
   {
-    label: "inline Python 3 execution is allowed",
+    label: "inline Python 3 execution asks",
     command: "python3 -c 'print(1)'",
-    expected: "allow",
+    expected: "ask",
+    surface: "bash",
+    pattern: "python3 -c*",
   },
   {
     label: "Python module installation asks",
@@ -1343,6 +1362,8 @@ export async function runPermissionPipelineChecks({
   const authStore = join(agentDir, "auth.json");
   const cases: PipelineCase[] = [
     ...QUERY_PIPELINE_CASES, ...BASELINE_PIPELINE_CASES, ...RELAXED_PIPELINE_CASES,
+    { label: "desktop driver at the managed path", command: `"${join(agentDir, "bin", "ui-drive")}" click 120 80`, expected: "allow" },
+    { label: "desktop driver under HOME", command: '"$HOME/.pi/agent/bin/ui-drive" list-windows', expected: "allow" },
     ...["sha256sum", "shasum -a 256", "shasum -a256"].map((checksum): PipelineCase => ({
       label: `${checksum}: auth store`, command: `${checksum} "${authStore}"`, expected: "deny", surface: "path", pattern: authStore,
     })),
@@ -1443,6 +1464,15 @@ export async function runPermissionPipelineChecks({
       expectPromptCount(testCase, prompts, 1);
       const payload = asRecord(prompts[0]?.payload);
       const request = asRecord(payload?.request);
+      if (testCase.askingUnit !== undefined) {
+        const intent = asRecord(prompts[0]?.accessIntent);
+        const units = Array.isArray(intent?.askingUnits) ? intent.askingUnits : [];
+        if (units.length !== 1 || asRecord(units[0])?.command !== testCase.askingUnit) fail(testCase, "wrong authorizer asking units");
+        const evidence = Array.isArray(payload?.evidence) ? payload.evidence : [];
+        if (!evidence.some((entry: unknown) => asRecord(entry)?.label === "full command" && asRecord(entry)?.text === testCase.command)) {
+          fail(testCase, "missing full-command evidence for the authorizer");
+        }
+      }
       // Legacy scope is on the envelope; current scope is request.requester.
       const requester = asRecord(request?.requester);
       expectEvidence(testCase, request ? { ...request, agentName: requester?.agentName ?? prompts[0]?.agentName } : undefined);

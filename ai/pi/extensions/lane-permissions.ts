@@ -705,10 +705,19 @@ function ownLaneFiles(repo, context, paths) {
     return undefined;
   }
 }
+function checksumOperands(base, args) {
+  if (base === "shasum") {
+    if (args[0] === "-a" && args[1] === "256") args = args.slice(2);
+    else if (args[0] === "-a256") args = args.slice(1);
+    else return undefined;
+  }
+  if (args[0] === "--") args = args.slice(1);
+  return args.some((arg) => arg.startsWith("-")) ? undefined : args;
+}
 function authorizeChecksum(words, cwd, repo, context) {
   const base = words[0]?.replace(/\\/g, "/").split("/").at(-1); if (!["sha256sum", "shasum"].includes(base) || !trustedReadOnlyProgram(words[0], base, cwd)) return undefined;
-  let operands = words.slice(1); if (base === "shasum") { if (operands[0] === "-a" && operands[1] === "256") operands = operands.slice(2); else if (operands[0] === "-a256") operands = operands.slice(1); else return { kind: "defer" }; }
-  if (operands[0] === "--") operands.shift(); if (!operands.length || operands.some((operand) => operand.startsWith("-"))) return { kind: "defer" };
+  const operands = checksumOperands(base, words.slice(1));
+  if (!operands?.length) return { kind: "defer" };
   const paths = laneReceiptPaths(context); if (!paths) return { kind: "defer" };
   const targets = operands.map((operand) => operand.startsWith("~/") ? join(homedir(), operand.slice(2)) : resolve(cwd, operand));
   for (const target of targets) {
@@ -721,6 +730,50 @@ function authorizeChecksum(words, cwd, repo, context) {
     try { accessSync(target, constants.R_OK); if (lstatSync(target).isSymbolicLink() || !statSync(target).isFile()) return { kind: "defer" }; } catch { return { kind: "defer" }; }
   }
   return { kind: "allow" };
+}
+const XARGS_READERS = new Set(["sha256sum", "shasum", "md5sum", "ls", "wc", "stat", "file", "head", "cat", "grep", "rg"]);
+function readOnlyXargs(command, cwd, fromFind = false) {
+  const words = shellWords(command);
+  if (!words || !commandMatches(words[0], ["xargs"]) || !trustedReadOnlyProgram(words[0], "xargs", cwd)) return false;
+  let i = 1;
+  let nul = false;
+  while (words[i]?.startsWith("-")) {
+    const option = words[i++];
+    if (option === "--") break;
+    if (/^-[0r]+$/.test(option)) { nul ||= option.includes("0"); continue; }
+    if (option === "--null") { nul = true; continue; }
+    if (option === "--no-run-if-empty") continue;
+    if (/^-[nP][0-9]+$/.test(option)) continue;
+    if (["-n", "-P", "--max-args", "--max-procs"].includes(option) && /^[0-9]+$/.test(words[i] ?? "")) { i++; continue; }
+    if (!fromFind && ["-d", "--delimiter"].includes(option) && /^(?:[\x20-\x7e]|\\[0abfnrtv\\])$/.test(words[i] ?? "")) { i++; continue; }
+    return false;
+  }
+  const program = words[i++];
+  const base = program?.split("/").at(-1);
+  if (!XARGS_READERS.has(base) || !commandMatches(program, [base]) || !trustedReadOnlyProgram(program, base, cwd)) return false;
+  if (fromFind && !nul) return false;
+  const args = words.slice(i);
+  if (["sha256sum", "shasum", "md5sum"].includes(base)) return checksumOperands(base, args) !== undefined;
+  const endOfOptions = args.indexOf("--");
+  const options = endOfOptions === -1 ? args : args.slice(0, endOfOptions);
+  if (base === "file") return options.every((arg) => !arg.startsWith("-") || /^-[bhiLN]+$/.test(arg));
+  if (base === "rg") return !process.env.RIPGREP_CONFIG_PATH && !options.some((arg) => {
+    const name = arg.split("=", 1)[0];
+    return name.startsWith("--") && name !== "--" && ["--pre", "--pre-glob", "--hostname-bin", "--exec"].some((flag) => flag.startsWith(name));
+  });
+  return true;
+}
+function readOnlyFindXargsPipeline(command, cwd) {
+  const separators = [];
+  const units = splitShellChain(command, separators);
+  if (units?.length !== 2 || separators.length !== 1 || separators[0] !== "|") return undefined;
+  const find = shellWords(units[0]);
+  // Only this producer proves every NUL-delimited operand starts with the
+  // literal root, not '-'. Do not infer options from arbitrary pipeline data.
+  if (find?.length !== 5 || !commandMatches(find[0], ["find"]) || !trustedReadOnlyProgram(find[0], "find", cwd) ||
+    !find[1] || find[1].startsWith("-") || ["!", "(", ")", ","].includes(find[1]) ||
+    find[2] !== "-type" || find[3] !== "f" || find[4] !== "-print0") return undefined;
+  return readOnlyXargs(units[1], cwd, true) ? units[1] : undefined;
 }
 // Keep the Bash extraction tripwires. A glob such as `unzip -l *` cannot
 // distinguish a literal archive operand from additional options or expansion.
@@ -986,7 +1039,7 @@ function splitCaseShellChain(command) {
   const onePart = (part) => part ? splitShellChain(part) ?? [part] : [];
   return [...onePart(prefix), block, ...onePart(suffix)];
 }
-function splitShellChain(command) {
+function splitShellChain(command, separators) {
   const caseChain = splitCaseShellChain(command); if (caseChain) return caseChain.length > 1 ? caseChain : undefined;
   const commands = []; let start = 0; let quote; let parameterDepth = 0; let substitutionDepth = 0;
   for (let i = 0; i < command.length; i += 1) {
@@ -1002,7 +1055,9 @@ function splitShellChain(command) {
     if (char === "(" || char === ")" || char === "\n" || char === "\r" || (char === "&" && next !== "&" && command[i - 1] !== ">" && next !== ">")) return undefined;
     if (char === ";" || char === "|" || (char === "&" && next === "&")) {
       const unit = command.slice(start, i).trim(); if (!unit) return undefined; commands.push(unit);
-      if (char === "&" || (char === "|" && next === "|")) i += 1;
+      const doubled = char === "&" || (char === "|" && next === "|");
+      separators?.push(doubled ? char + next : char);
+      if (doubled) i += 1;
       start = i + 1;
     }
   }
@@ -1374,7 +1429,14 @@ function authorizeObservedRoutine(command, forms, cwd, repo, context) { const ec
   },
 ]; function authorizeExactCommand(command, cwd, context, repo) {
   const archiveListing = authorizeArchiveListing(command, cwd); if (archiveListing) return archiveListing;
-  const forms = parseForms(command); for (const matcher of COMMAND_MATCHERS) {
+  const forms = parseForms(command);
+  const words = forms.allowWords;
+  const program = words?.[0]?.replace(/\\/g, "/").split("/").at(-1);
+  // Do not let the generic wrapper allowance override these targeted asks.
+  if (["xargs", "ui-drive", "powershell.exe"].includes(program) ||
+      program === "python3" && words[1]?.startsWith("-c") ||
+      program === "find" && words.slice(1).some((arg) => arg.startsWith("-exec") || arg === "-delete")) return { kind: "defer" };
+  for (const matcher of COMMAND_MATCHERS) {
     const verdict = matcher(command, cwd, repo, context, forms); if (verdict) return verdict; }
   return { kind: "defer" }; }
 export function registerLaneScratchRoot(identity, root) {
@@ -1402,12 +1464,19 @@ export function registerLaneScratchRoot(identity, root) {
 export function authorizeLaneBashCommand(command, cwd, context = {}) {
   const forbiddenReason = laneForbiddenMutationReason(command, cwd, context); if (forbiddenReason) return { kind: "deny", reason: forbiddenReason }; const repo = laneRepo(cwd, context);
   if (!repo || (context.askingUnitCount ?? 1) > 1 || (context.fullCommand !== undefined && context.fullCommand !== command)) return { kind: "defer" }; const canonicalCwd = canonicalPath(cwd);
-  return canonicalCwd ? authorizeExactCommand(command, canonicalCwd, context, repo) : { kind: "defer" }; }
+  if (!canonicalCwd) return { kind: "defer" };
+  if (readOnlyXargs(command, canonicalCwd)) return { kind: "allow" };
+  return authorizeExactCommand(command, canonicalCwd, context, repo); }
 export function authorizeLaneBashUnits(units, cwd, context = {}) {
   const forbiddenReason = laneForbiddenMutationReason(context.fullCommand ?? units.join(" && "), cwd, context); if (forbiddenReason) return { kind: "deny", reason: forbiddenReason }; const repo = laneRepo(cwd, context);
   if (!repo || units.length === 0) return { kind: "defer" }; const canonicalCwd = canonicalPath(cwd); if (!canonicalCwd) return { kind: "defer" }; const fullCommand = context.fullCommand;
-  if (units.length === 1 && (!fullCommand || !splitShellChain(fullCommand))) {
-    const verdict = authorizeExactCommand(fullCommand ?? units[0], canonicalCwd, context, repo); return verdict.kind === "allow" ? { kind: "allow_units", units: [units[0]] } : { kind: "defer" }; }
+  if (units.length === 1) {
+    const command = fullCommand ?? units[0];
+    if (readOnlyFindXargsPipeline(command, canonicalCwd) === units[0]) return { kind: "allow_units", units };
+    if (!fullCommand || !splitShellChain(fullCommand)) {
+      if (command === units[0] && readOnlyXargs(command, canonicalCwd)) return { kind: "allow_units", units };
+      const verdict = authorizeExactCommand(command, canonicalCwd, context, repo); return verdict.kind === "allow" ? { kind: "allow_units", units: [units[0]] } : { kind: "defer" }; }
+  }
   if (fullCommand === undefined || !chainIsConservative(fullCommand, units, canonicalCwd, repo, context, (command) => authorizeExactCommand(command, canonicalCwd, context, repo))) return { kind: "defer" };
   return units.every((unit) => typeof unit === "string") ? { kind: "allow_units", units: units } : { kind: "defer" }; }
 export default function installLanePermissions(pi) {
