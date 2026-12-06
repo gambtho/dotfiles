@@ -1,7 +1,9 @@
-#!/usr/bin/env bash
+#!/bin/bash -p
 # Drive the current interactive Windows desktop from WSL. All parameters cross
 # interop on stdin as Base64 data; the PowerShell program itself is constant.
 set -euo pipefail
+# Don't resolve the interpreter or helper programs through the lane's PATH.
+export PATH=/usr/bin:/bin
 
 fail() {
   printf 'ui-drive: %s\n' "$*" >&2
@@ -64,7 +66,22 @@ case "$action" in
     ;;
 esac
 
-powershell=$(type -P powershell.exe) || fail 'powershell.exe is not available through WSL interop'
+# Only support the default system-drive mount. Environment variables and PATH
+# can be set by the caller; neither may choose the executable or its mount.
+readonly windows_volume=/mnt/c
+readonly powershell="$windows_volume/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+[[ -f "$powershell" && -x "$powershell" && ! -L "$powershell" && ! -w "$powershell" ]] ||
+  fail "expected a non-writable Windows PowerShell executable at $powershell"
+check_system_dir() {
+  [[ -d "$1" && ! -L "$1" && ! -w "$1" ]] || fail "Windows PowerShell path has an untrusted directory: $1"
+}
+check_system_dir /
+check_system_dir /mnt
+for directory in "$windows_volume" "$windows_volume/Windows" "$windows_volume/Windows/System32" \
+  "$windows_volume/Windows/System32/WindowsPowerShell" "${powershell%/*}"; do
+  check_system_dir "$directory"
+done
+
 windows_program() {
   # A quoted heredoc keeps user input out of both PowerShell and the C# source.
   # shellcheck disable=SC2016
