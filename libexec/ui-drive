@@ -82,7 +82,9 @@ Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.For
 Add-Type @'
 using System;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 public static class Desktop {
     [StructLayout(LayoutKind.Sequential)]
@@ -110,15 +112,45 @@ public static class Desktop {
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll", SetLastError=true)] static extern uint SendInput(uint count, Input[] inputs, int size);
 
-    static void Send(params Input[] inputs) {
-        if (SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input))) != inputs.Length)
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "Windows rejected input (check desktop and app elevation)");
+    public static void Focus(IntPtr window) {
+        var timer = Stopwatch.StartNew();
+        if (IsIconic(window)) ShowWindowAsync(window, 9);
+        bool requested = false;
+        do {
+            if (!IsIconic(window)) {
+                if (GetForegroundWindow() == window) return;
+                if (!requested) {
+                    SetForegroundWindow(window);
+                    requested = true;
+                    if (GetForegroundWindow() == window) return;
+                }
+            }
+            Thread.Sleep(25);
+        } while (timer.ElapsedMilliseconds < 600);
+        throw new InvalidOperationException("Windows refused to focus the selected window");
+    }
+
+    // All callers send downs followed by the corresponding ups in reverse
+    // order. After a short write, send only the ups for still-pressed inputs.
+    static void SendPaired(params Input[] inputs) {
+        int size = Marshal.SizeOf(typeof(Input));
+        int sent = (int)SendInput((uint)inputs.Length, inputs, size);
+        if (sent == inputs.Length) return;
+        int error = Marshal.GetLastWin32Error();
+        bool released = true;
+        for (int i = Math.Max(sent, inputs.Length - sent); i < inputs.Length; ++i) {
+            var up = new[] { inputs[i] };
+            if (SendInput(1, up, size) != 1 && SendInput(1, up, size) != 1) released = false;
+        }
+        throw new Win32Exception(error, released
+            ? "Windows rejected input (check desktop and app elevation)"
+            : "Windows rejected input and could not release all pressed keys or buttons");
     }
     static Input Keyboard(ushort vk, ushort scan, uint flags) {
         return new Input { Type = 1, Data = new InputUnion { Key = new KeyInput { Vk = vk, Scan = scan, Flags = flags } } };
     }
     public static void TypeText(string text) {
-        foreach (char c in text) Send(Keyboard(0, c, 4), Keyboard(0, c, 6));
+        foreach (char c in text) SendPaired(Keyboard(0, c, 4), Keyboard(0, c, 6));
     }
     public static void KeyCombo(ushort[] keys) {
         var events = new Input[keys.Length * 2];
@@ -128,12 +160,12 @@ public static class Desktop {
             events[i] = Keyboard(key, 0, extended);
             events[events.Length - 1 - i] = Keyboard(key, 0, extended | 2u);
         }
-        Send(events);
+        SendPaired(events);
     }
     public static void Click(int x, int y) {
         if (!SetCursorPos(x, y)) throw new InvalidOperationException("Could not move the cursor");
-        Send(new Input { Data = new InputUnion { Mouse = new MouseInput { Flags = 2 } } },
-             new Input { Data = new InputUnion { Mouse = new MouseInput { Flags = 4 } } });
+        SendPaired(new Input { Data = new InputUnion { Mouse = new MouseInput { Flags = 2 } } },
+                   new Input { Data = new InputUnion { Mouse = new MouseInput { Flags = 4 } } });
     }
 }
 '@
@@ -159,11 +191,6 @@ function Find-Window {
     if ($matches.Count -ne 1) { throw 'Expected exactly one visible window with that full title' }
     $matches[0].Handle
 }
-function Focus-Window([IntPtr]$handle) {
-    if ([Desktop]::IsIconic($handle)) { $null = [Desktop]::ShowWindowAsync($handle, 9) }
-    $null = [Desktop]::SetForegroundWindow($handle)
-    if ([Desktop]::GetForegroundWindow() -ne $handle) { throw 'Windows refused to focus the selected window' }
-}
 function Get-Bounds([IntPtr]$handle) {
     if ($handle -eq [IntPtr]::Zero) { return [Windows.Forms.SystemInformation]::VirtualScreen }
     $rect = New-Object 'Desktop+Rect'
@@ -176,7 +203,7 @@ switch ($action) {
         $titles = @(Get-Windows | ForEach-Object { $_.Title })
         [Console]::WriteLine((ConvertTo-Json -InputObject $titles -Compress))
     }
-    'focus' { Focus-Window (Find-Window) }
+    'focus' { [Desktop]::Focus((Find-Window)) }
     'screenshot' {
         $handle = if ($title) { Find-Window } else { [IntPtr]::Zero }
         if ($handle -ne [IntPtr]::Zero -and [Desktop]::IsIconic($handle)) { throw 'Restore the window before capturing it' }
@@ -205,7 +232,7 @@ switch ($action) {
         $handle = if ($title) { Find-Window } else { [IntPtr]::Zero }
         $x = [int]$first; $y = [int]$second
         if ($title) {
-            Focus-Window $handle
+            [Desktop]::Focus($handle)
             $bounds = Get-Bounds $handle
             $x += $bounds.Left; $y += $bounds.Top
             if (-not $bounds.Contains($x, $y)) { throw 'Click falls outside the selected window' }
@@ -214,7 +241,7 @@ switch ($action) {
         [Desktop]::Click($x, $y)
     }
     'type' {
-        if ($title) { Focus-Window (Find-Window) }
+        if ($title) { [Desktop]::Focus((Find-Window)) }
         [Desktop]::TypeText($first)
     }
     'key' {

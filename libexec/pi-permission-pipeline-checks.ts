@@ -90,7 +90,7 @@ const BASELINE_PIPELINE_CASES: PipelineCase[] = [
   { label: "find without a mutation", command: "find build -type f -print0", expected: "allow" },
   { label: "find exec of a reader still asks", command: "find build -exec cat '{}' +", expected: "ask", surface: "bash", pattern: "find *-exec*" },
   { label: "find delete still asks", command: "find build -delete", expected: "ask", surface: "bash", pattern: "find *-delete*" },
-  { label: "desktop driver by name", command: "ui-drive list-windows", expected: "allow" },
+  { label: "bare desktop driver name is PATH-dependent", command: "ui-drive list-windows", expected: "ask", surface: "bash", pattern: "ui-drive *" },
   { label: "desktop driver cannot authorize a shell substitution", command: 'ui-drive type "$(powershell.exe -EncodedCommand ZgA=)"', expected: "ask" },
   { label: "desktop driver at an unowned path", command: "/tmp/ui-drive list-windows", expected: "ask", surface: "bash", pattern: "*/ui-drive *" },
   { label: "direct PowerShell payload still asks", command: "powershell.exe -EncodedCommand ZgA=", expected: "ask", surface: "bash", pattern: "powershell.exe *" },
@@ -756,8 +756,17 @@ const RELAXED_PIPELINE_CASES: PipelineCase[] = [
     command: "python3 -c 'print(1)'",
     expected: "ask",
     surface: "bash",
-    pattern: "python3 -c*",
+    pattern: "python3 -*",
   },
+  ...[
+    "python3 -I -c 'print(1)'", "python3 -Ic 'print(1)'", "python3 -I -m this",
+    "python3 -Imthis", "python3 -X dev -c 'print(1)'", "/usr/bin/python3 -Ic 'print(1)'",
+  ].map((command): PipelineCase => ({
+    label: `${command}: option-led Python 3 asks`, command, expected: "ask", surface: "bash",
+    pattern: command.startsWith("/") ? "*/python3 -*" : "python3 -*",
+  })),
+  { label: "Python 3 version stays allowed", command: "python3 --version", expected: "allow" },
+  { label: "Python 3 script stays allowed", command: "python3 scripts/check.py", expected: "allow" },
   {
     label: "Python module installation asks",
     command: "python3 -m pip install package-name",

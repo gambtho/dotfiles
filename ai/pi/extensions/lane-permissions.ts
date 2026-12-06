@@ -757,9 +757,13 @@ function readOnlyXargs(command, cwd, fromFind = false) {
   const endOfOptions = args.indexOf("--");
   const options = endOfOptions === -1 ? args : args.slice(0, endOfOptions);
   if (base === "file") return options.every((arg) => !arg.startsWith("-") || /^-[bhiLN]+$/.test(arg));
-  if (base === "rg") return !process.env.RIPGREP_CONFIG_PATH && !options.some((arg) => {
+  // An option expecting a value (e.g. -e) can consume `--` as data.
+  // Check all fixed argv, even after a possible separator, rather than guessing
+  // whether rg will treat an executable-helper flag as an operand.
+  if (base === "rg") return !process.env.RIPGREP_CONFIG_PATH && !args.some((arg) => {
     const name = arg.split("=", 1)[0];
-    return name.startsWith("--") && name !== "--" && ["--pre", "--pre-glob", "--hostname-bin", "--exec"].some((flag) => flag.startsWith(name));
+    return /^-[^-]*z/.test(arg) || name.length > 2 && name.startsWith("--") &&
+      ["--pre", "--pre-glob", "--hostname-bin", "--search-zip", "--exec"].some((flag) => flag.startsWith(name));
   });
   return true;
 }
@@ -1421,7 +1425,12 @@ function authorizeObservedRoutine(command, forms, cwd, repo, context) { const ec
   }, (command, cwd, repo, context, forms) => authorizeTempRoutine(command, cwd, repo, context, forms), (_command, cwd, repo, context, forms) => {
     const words = forms.allowWords; if (!words || words.length !== 3 || !trustedShellProgram(words[0], cwd) || words[1] !== "-c") return undefined; return authorizeReadOnlyWrapper(words, cwd, repo, context);
   }, (_command, cwd, repo, _context, forms) => {
-    if (!forms.wrapperShell || forms.hasLiteralExpansion) return forms.wrapperShell ? { kind: "defer" } : undefined; return authorizeRoutineWrapped(forms.wrapperShell, cwd, repo);
+    if (!forms.wrapperShell || forms.hasLiteralExpansion) return forms.wrapperShell ? { kind: "defer" } : undefined;
+    const wrapped = forms.allowWords;
+    // Scoped venv/pip operations were considered above. A generic wrapper
+    // cannot turn option-led Python 3 execution back into an automatic allow.
+    if (wrapped?.[0]?.replace(/\\/g, "/").split("/").at(-1) === "python3" && wrapped[1]?.startsWith("-")) return { kind: "defer" };
+    return authorizeRoutineWrapped(forms.wrapperShell, cwd, repo);
   },
   (command, cwd, repo, _context, forms) => {
     const words = forms.allowWords; if (!words || words.length < 2 || !trustedShellProgram(words[0], cwd)) return undefined; const candidate = words[1]?.replace(/\\/g, "/").split("/").at(-1);

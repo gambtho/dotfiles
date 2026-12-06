@@ -3,6 +3,7 @@
 load test_helper
 
 setup() {
+  HOST_PWSH=$(resolve_host_tool pwsh || true)
   setup_dotfiles_test
   driver="$REPO_ROOT/libexec/ui-drive"
   export CALL="$TEST_ROOT/powershell-call"
@@ -48,6 +49,7 @@ setup() {
 }
 
 @test "desktop driver feeds only fixed source to PowerShell and sends literal arguments separately" {
+  [[ $(uname -s) == Linux ]] || skip 'WSL driver uses GNU utilities'
   stub_command grep 'exit 0'
   local text='A $variable; `Get-Process` "quoted" & café' title='Title [x]; $x'
   run "$driver" list-windows
@@ -71,7 +73,15 @@ setup() {
   [ "$(printf '%s' "${lines[3]}" | base64 --decode)" = "$title" ]
 }
 
+@test "desktop driver cleans up partial input and waits for foreground activation" {
+  [[ -n "$HOST_PWSH" ]] || skip 'PowerShell compiler not available'
+  run "$HOST_PWSH" -NoLogo -NoProfile -NonInteractive -File "$REPO_ROOT/tests/ui_drive_windows.ps1" "$driver"
+  if [[ "$status" != 0 ]]; then printf '%s\n' "$output"; fi
+  [ "$status" -eq 0 ]
+}
+
 @test "desktop driver publishes screenshots only after successful interop and without overwriting" {
+  [[ $(uname -s) == Linux ]] || skip 'WSL driver uses GNU ln -T'
   stub_command grep 'exit 0'
   export FIXTURE_PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aR1sAAAAASUVORK5CYII='
   local out="$TEST_ROOT/window [1].png"
