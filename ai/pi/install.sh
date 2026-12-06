@@ -759,6 +759,13 @@ reconcile_authored_links() {
   done
 }
 
+reconcile_ui_drive() {
+  grep -qiE 'microsoft|wsl' /proc/sys/kernel/osrelease 2>/dev/null || return 0
+  reconcile_authored_directory "$PI_AGENT_DIR/bin" "Pi launcher directory"
+  reconcile_link "$ROOT/libexec/ui-drive" "$PI_AGENT_DIR/bin/ui-drive" \
+    "WSL desktop driver" backup "$MODE"
+}
+
 managed_pi_launcher_is_ready() {
   local launcher=$1 resolved target directory marker links=0
   [[ -n "$launcher" && -x "$launcher" ]] || return 1
@@ -893,6 +900,7 @@ preflight_destinations() {
   node "$ROOT/libexec/pi-managed-paths.mjs" "$PI_AGENT_DIR" \
     "$(dirname "$WEB_CONFIG_PATH")" "$(dirname "$AMP_SETTINGS_PATH")"
   reconcile_authored_extensions "$PI_AGENT_DIR/extensions"
+  reconcile_ui_drive
   reconcile_authored_directory "$PI_AGENT_DIR/agents" "Pi agents directory"
   reconcile_private_runtime_directory "$PI_AGENT_DIR/extensions/pi-permission-system"
   reconcile_pi_settings "$ROOT/ai/pi/settings.json" "$PI_AGENT_DIR/settings.json"
@@ -985,6 +993,7 @@ main() {
     validate_selected_runtime
   fi
   reconcile_authored_extensions "$PI_AGENT_DIR/extensions"
+  reconcile_ui_drive
   reconcile_permission_policy \
     "$ROOT/ai/pi/config/permission-system.json" \
     "$PI_AGENT_DIR/extensions/pi-permission-system/config.json" \

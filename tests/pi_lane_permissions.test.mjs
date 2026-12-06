@@ -2578,6 +2578,86 @@ test("lane authorizer permits checksums only for the lane's prompt and launch re
   }
 });
 
+test("lane xargs waives asks only for literal invocations of read-only system readers", (t) => {
+  const { worktree } = setupLinkedWorktree(t);
+  const rgConfig = process.env.RIPGREP_CONFIG_PATH;
+  delete process.env.RIPGREP_CONFIG_PATH;
+  t.after(() => {
+    if (rgConfig === undefined) delete process.env.RIPGREP_CONFIG_PATH;
+    else process.env.RIPGREP_CONFIG_PATH = rgConfig;
+  });
+  for (const [program, args] of Object.entries({
+    sha256sum: "README.md", shasum: "-a 256 README.md", md5sum: "README.md",
+    ls: "-l", wc: "-l", stat: "", file: "-bi", head: "-n 3", cat: "", grep: "-n needle", rg: "-n needle",
+  })) {
+    if (!["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin"].some((dir) => {
+      try { return Boolean(realpathSync(join(dir, program))); } catch { return false; }
+    })) continue; // Coreutils spellings and rg aren't installed on every supported host.
+    const command = `xargs -0 -r -n 4 -P 2 ${program} ${args}`.trim();
+    assert.deepEqual(laneCommand(command, worktree), { kind: "allow" }, command);
+    assert.deepEqual(laneUnits([command], worktree, { fullCommand: command }), { kind: "allow_units", units: [command] }, command);
+  }
+  process.env.RIPGREP_CONFIG_PATH = join(worktree, "ripgreprc");
+  try {
+    assert.deepEqual(laneCommand("xargs rg -n needle", worktree), { kind: "defer" });
+  } finally { delete process.env.RIPGREP_CONFIG_PATH; }
+  for (const command of [
+    "xargs", "xargs -0", "xargs -I '{}' cat '{}'", "xargs -i cat", "xargs --replace=ARG cat ARG",
+    "xargs -J ARG ARG cat", "xargs sh -c 'echo hello'", "xargs rm", "xargs xargs cat",
+    "xargs ./cat", "xargs -a inputs cat", "xargs -n cat rm", 'xargs "$program"',
+    "xargs sha256sum --check manifest", "xargs shasum -a 1", "xargs shasum -a256 -c manifest",
+    "xargs md5sum --check manifest", "xargs sha256sum build.bin -c", "xargs sha256sum < args",
+    "xargs file -bC", "xargs file --compile", "xargs rg --pre=other needle", "xargs rg --hostname-bin=other needle",
+    "xargs rg -e -- --pre=./helper", "xargs rg -e -- --hostname-bin=./helper",
+    "xargs rg -e -- --search-zip", "xargs rg -e -- -nz", "xargs rg -z needle",
+    "python3 -c 'print(1)'", "command python3 -c 'print(1)'", "env FLAG=1 python3 -c 'print(1)'",
+    "command python3 -I -c 'print(1)'", "command python3 -Ic 'print(1)'", "command python3 -Imthis",
+  ]) {
+    // The publication tripwire can also block opaque shell syntax outright.
+    assert.ok(["defer", "deny"].includes(laneCommand(command, worktree).kind), command);
+    assert.ok(["defer", "deny"].includes(laneUnits([command], worktree, { fullCommand: command }).kind), command);
+  }
+  const delimited = "xargs -d ':' wc -l";
+  assert.deepEqual(laneCommand(delimited, worktree), { kind: "allow" });
+  mkdirSync(join(worktree, "bin"));
+  writeFileSync(join(worktree, "bin", "cat"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  for (const program of ["xargs", "ui-drive", "powershell.exe", "find"]) {
+    writeFileSync(join(worktree, "bin", program), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const invocation = `command ./bin/${program} ${program === "find" ? "build -delete" : "arg"}`;
+    assert.deepEqual(laneCommand(invocation, worktree), { kind: "defer" }, invocation);
+  }
+  const path = process.env.PATH;
+  try {
+    process.env.PATH = `${join(worktree, "bin")}:${path}`;
+    assert.deepEqual(laneCommand("xargs cat", worktree), { kind: "defer" });
+  } finally { process.env.PATH = path; }
+});
+
+test("lane xargs validates both sides of a NUL-delimited find pipeline", (t) => {
+  const { worktree } = setupLinkedWorktree(t);
+  const xargs = "xargs -0 -r sha256sum";
+  const fullCommand = `find 'build output' -type f -print0 | ${xargs}`;
+  if (["/bin/sha256sum", "/usr/bin/sha256sum"].some((path) => {
+    try { return Boolean(realpathSync(path)); } catch { return false; }
+  })) {
+    assert.deepEqual(laneUnits([xargs], worktree, { fullCommand }), { kind: "allow_units", units: [xargs] });
+    assert.deepEqual(laneUnits([xargs], worktree, { fullCommand, forwarded: true }), { kind: "defer" });
+  }
+  for (const bad of [
+    `find build -type f -print0 && ${xargs}`, `find build -type f -print0 |& ${xargs}`,
+    `find build -type f -print | ${xargs}`, `find build -exec cat '{}' + | ${xargs}`,
+    `find build -delete | ${xargs}`, `find -bad -type f -print0 | ${xargs}`,
+    `find build -type f -print0 | ${xargs} | cat`, `find build -type f -print0 | ${xargs} 2>/dev/null`,
+    `printf '%s\\0' --check | ${xargs}`, `find "$build" -type f -print0 | ${xargs}`,
+    "find build -type f -print0 | xargs -r sha256sum", "find build -type f -print0 | xargs -0 -d / sha256sum",
+    "find build -type f -print0 | xargs -0 rg -e -- --hostname-bin=./helper",
+    "find build -type f -print0 | xargs -0 rg -e -- --search-zip",
+  ]) {
+    const unit = bad.slice(bad.lastIndexOf("xargs"));
+    assert.ok(["defer", "deny"].includes(laneUnits([unit], worktree, { fullCommand: bad }).kind), bad);
+  }
+});
+
 test("lane archive listings waive Bash asks only for literal read-only forms", (t) => {
   const { worktree } = setupLinkedWorktree(t);
   const tools = ["tar", "unzip"].filter((tool) => ["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin"].some((dir) => {
@@ -2697,9 +2777,10 @@ test("explicit ASK policy keeps broad allows from covering risky classes", () =>
   for (const pattern of [
     "python -c *",
     "python -m *",
-    "python3 -c *",
     "python3 -m *",
   ]) assert.equal(bash[pattern], undefined, pattern);
+  assert.equal(bash["python3 -*"], "ask");
+  assert.equal(bash["ui-drive *"], "ask");
   for (const pattern of ["node -e *", "node --eval *"]) assert.equal(bash[pattern], "ask", pattern);
   for (const pattern of [
     "python -m pip install*",

@@ -571,6 +571,12 @@ libexec/validate-pi-security-runtime \
 
 For the normal installed roots, putting the intended `pi` first on `PATH` and setting `PI_CODING_AGENT_DIR` selects the same two dependencies implicitly.
 
+### Routine lane checksums and Windows desktop actions
+
+In an owned lane worktree, the Bash authorizer can waive `xargs` prompts for trusted system readers: `sha256sum`, `shasum -a 256`, `md5sum`, `ls`, `wc`, `stat`, `file`, `head`, `cat`, `grep`, and `rg`. For example, `find build -type f -print0 | xargs -0 -r sha256sum` passes filenames as data. Other pipeline producers, replacement mode (`-I`/`-i`), missing or unlisted programs, `rg` configurations or options that can run helpers, and `find -exec`/`-delete` do not get the exception.
+
+On WSL, `make ai` links the checked-in `libexec/ui-drive` to the Pi agent's `bin/ui-drive`. Lanes should call the **absolute installed path**, for example `"$HOME/.pi/agent/bin/ui-drive" screenshot review.png --window 'Untitled - Notepad'` (use the configured `PI_CODING_AGENT_DIR` if different). Bare `ui-drive` asks because it might resolve to a different program on `PATH`. The driver also supports `list-windows`, `focus <title>`, `click <x> <y> [--window <title>]`, `type <text> [--window <title>]`, and `key <combo>` (for example, `Ctrl+A`). Window titles are full titles from `list-windows`; clicks use physical desktop pixels, or pixels relative to the named window. Screenshots create a new PNG and do not overwrite files. The driver needs WSL interop, an unlocked Windows desktop, and Windows PowerShell at `/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe`. It does not search `PATH` or use a configurable system-drive mount, and refuses symlinked or writable components of the executable path. Windows can refuse focus or input to elevated apps, and some apps do not support window capture. The driver passes data to fixed PowerShell code; inline `python3 -c` and manual `powershell.exe -EncodedCommand` still ask.
+
 ### Weekly permission report
 
 After merging a Pi configuration change, stop Pi on each worker and run `make ai` from the canonical checkout. It sets the permission package's `permissionReviewLog` Boolean to `true`; later reconciliations restore that repository-owned value. No separate toggle is needed on a reconciled worker.

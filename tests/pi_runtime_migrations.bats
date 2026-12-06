@@ -48,6 +48,18 @@ refresh() {
   migration refresh_pi_preferences "$AGENT/settings.json" "$AGENT/modes.json" "$TEST_ROOT/settings-baseline.json" "$TEST_ROOT/modes-baseline.json"
 }
 
+@test "Pi desktop driver is linked only on WSL and its preflight writes nothing" {
+  migration eval 'grep() { return 1; }; reconcile_ui_drive'
+  [ "$status" -eq 0 ]
+  [ ! -e "$AGENT/bin" ]
+  TEST_MODE=check migration eval 'grep() { return 0; }; reconcile_ui_drive'
+  [ "$status" -eq 0 ]
+  [ ! -e "$AGENT/bin" ]
+  migration eval 'grep() { return 0; }; reconcile_ui_drive'
+  [ "$status" -eq 0 ]
+  assert_symlink_target "$AGENT/bin/ui-drive" "$REPO_ROOT/libexec/ui-drive"
+}
+
 @test "Astra-only override is privately backed up and deleted once with receipt" {
   cp "$OWNED/ai/pi/config/models.json" "$AGENT/models.json"
   migration retire_astra_override "$AGENT/models.json"
