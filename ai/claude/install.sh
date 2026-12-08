@@ -11,7 +11,7 @@
 # user settings, keeping every other setting.
 set -euo pipefail
 
-SKILLS_TAG=v0.3.11
+SKILLS_TAG=v0.3.12
 SKILLS_REPO=gambtho/gambtho-skills
 MARKETPLACE=gambtho-skills
 PLUGIN=gambtho-skills@gambtho-skills
