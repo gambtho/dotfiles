@@ -1,9 +1,9 @@
 [tools]
 go = "1.26"
-python = "3.14.3"
-java = "25.0.2"
+python = "3.14.11"
+java = "temurin-25.0.5+8.0.LTS"
 node = "26.14.0"
-ruby = "4.0.1"
+ruby = "4.0.10"
 # Pinned rather than "stable": a floating alias moves the toolchain on every
 # upstream release without a commit. 0.12.4 is what "stable" resolved to here.
 neovim = "0.12.4"

@@ -65,6 +65,44 @@ steps:
         self.assertIn(("commit", "prezto", "abc123"), rendered)
         self.assertNotIn(("github-actions", "./local-action", ""), rendered)
 
+    def test_go_channel_and_artifact_share_the_exact_osv_query(self):
+        with (self.root / "config/mise/config.toml").open("a") as config:
+            config.write('go = "1.26"\n')
+        with (self.root / "config/versions.env").open("a") as manifest:
+            manifest.write("GO_VERSION=1.26.11\n")
+
+        pins, _ = advisories.discover_pins(self.root)
+        go = [pin for pin in pins if pin.package == "stdlib"]
+        self.assertEqual(len(go), 1)
+        self.assertEqual(
+            go[0].sources, ("config/mise/config.toml", "config/versions.env")
+        )
+        with mock.patch.object(advisories, "post_json", return_value={}) as post:
+            advisories.scan_pins(go)
+        post.assert_called_once_with(
+            advisories.OSV_QUERY,
+            {"package": {"ecosystem": "Go", "name": "stdlib"}, "version": "1.26.11"},
+        )
+
+    def test_go_channel_rejects_a_missing_or_incompatible_artifact_patch(self):
+        with (self.root / "config/mise/config.toml").open("a") as config:
+            config.write('go = "1.26"\n')
+        for version in (None, "1.27.1", "1.26", "1.26.12rc1"):
+            with self.subTest(version=version):
+                file = self.root / "config/versions.env"
+                file.write_text(f"GO_VERSION={version}\n" if version else "")
+                with self.assertRaisesRegex(ValueError, "needs a matching GO_VERSION patch"):
+                    advisories.discover_pins(self.root)
+
+    def test_temurin_build_is_scanned_as_its_java_patch_version(self):
+        with (self.root / "config/mise/config.toml").open("a") as config:
+            config.write('java = "temurin-25.0.5+8.0.LTS"\n')
+
+        pins, _ = advisories.discover_pins(self.root)
+        self.assertIn(
+            advisories.Pin("runtime", "java", "25.0.5", "Bitnami", "java"), pins
+        )
+
     def test_rejects_unknown_mise_pin_instead_of_silently_missing_it(self):
         (self.root / "config/mise/config.toml").write_text("""
 [tools]
@@ -145,8 +183,9 @@ class AdvisoryTests(unittest.TestCase):
         with mock.patch.object(
             advisories, "post_json", return_value={"vulns": [response]}
         ):
-            findings = advisories.scan_pins([pin])
+            findings, exceptions = advisories.scan_pins([pin])
 
+        self.assertEqual(exceptions, [])
         self.assertEqual(len(findings), 1)
         self.assertEqual(findings[0].advisory, "CVE-2026-111497")
         self.assertEqual(findings[0].fixed, "26.12.1")
@@ -158,11 +197,64 @@ class AdvisoryTests(unittest.TestCase):
             mock.patch.object(advisories, "post_json", return_value={}),
             mock.patch.object(advisories, "request_json") as request,
         ):
-            findings = advisories.scan_pins([pin])
+            findings, exceptions = advisories.scan_pins([pin])
             advisories.publish_issue(findings, "owner/repo", "token")
 
         self.assertEqual(findings, [])
+        self.assertEqual(exceptions, [])
         request.assert_not_called()
+
+    def test_cli_reports_exact_exceptions_without_publishing_them(self):
+        client = advisories.Pin(
+            "artifact", "kubernetes", "v1.37.3", "Go", "k8s.io/kubernetes"
+        )
+        next_client = advisories.Pin(
+            "artifact", "kubernetes", "v1.37.4", "Go", "k8s.io/kubernetes"
+        )
+        server = {"id": "GO-2025-3547", "aliases": ["CVE-2024-7598"]}
+        another = {"id": "GO-unrelated"}
+        with (
+            mock.patch.object(
+                advisories, "discover_pins", return_value=([client, next_client], [])
+            ),
+            mock.patch.object(
+                advisories, "post_json", return_value={"vulns": [server, another]}
+            ),
+            mock.patch.object(advisories, "publish_issue") as publish,
+            mock.patch.dict(
+                "os.environ", {"GITHUB_TOKEN": "token", "GITHUB_REPOSITORY": "owner/repo"}
+            ),
+            mock.patch("sys.stdout", new_callable=io.StringIO) as output,
+        ):
+            self.assertEqual(advisories.main(["--github-issue"]), 1)
+        report = json.loads(output.getvalue())
+        self.assertEqual(len(report["exceptions"]), 1)
+        exception = report["exceptions"][0]
+        self.assertEqual(exception["pin_name"], "kubernetes")
+        self.assertEqual(exception["version"], "v1.37.3")
+        self.assertEqual(exception["advisory"], "CVE-2024-7598")
+        self.assertIn("kube-apiserver", exception["reason"])
+        findings, _, _ = publish.call_args.args
+        self.assertEqual(
+            {(finding.version, finding.advisory) for finding in findings},
+            {
+                ("v1.37.4", "CVE-2024-7598"),
+                ("v1.37.3", "GO-unrelated"),
+                ("v1.37.4", "GO-unrelated"),
+            },
+        )
+
+    def test_python_findings_without_a_patch_in_the_pinned_minor_explain_why(self):
+        for fixed, expected in (
+            ("3.15.0", "OSV lists a fix in 3.15.0, but not in Python 3.14."),
+            ("not listed", "OSV lists no fixed version for this pin."),
+            ("3.14.12", None),
+        ):
+            with self.subTest(fixed=fixed):
+                finding = advisories.Finding(
+                    "python", "3.14.11", "BIT-python-test", "summary", fixed, []
+                )
+                self.assertEqual(finding.report().get("reason"), expected)
 
     def test_findings_update_the_existing_security_issue(self):
         finding = advisories.Finding(
