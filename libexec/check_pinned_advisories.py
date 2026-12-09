@@ -12,6 +12,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from itertools import count
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,8 @@ ROOT = Path(__file__).resolve().parents[1]
 OSV_QUERY = os.environ.get("OSV_API_URL", "https://api.osv.dev/v1/query")
 GITHUB_API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 ISSUE_TITLE = "Vulnerable pinned dependencies"
+ISSUE_MARKER = "<!-- dotfiles:pinned-advisories -->"
+ISSUE_AUTHOR = "github-actions[bot]"
 SOURCE_BY_KIND = {
     "runtime": "config/mise/config.toml",
     "npm": "config/mise/config.toml",
@@ -377,6 +380,8 @@ def scan_pins(pins: Iterable[Pin]) -> list[Finding]:
 
 def issue_body(findings: list[Finding]) -> str:
     lines = [
+        ISSUE_MARKER,
+        "",
         "The weekly pin scan found one or more advisories in repository-owned versions.",
         "",
         "| Pin | Version | Advisory | Fixed | Source |",
@@ -404,20 +409,30 @@ def publish_issue(findings: list[Finding], repository: str, token: str) -> str |
     if not findings:
         return None
     issues_url = f"{GITHUB_API}/repos/{repository}/issues"
-    issues = request_json("GET", f"{issues_url}?state=open&per_page=100", token=token)
-    existing = next(
-        (
+    owned = []
+    for page in count(1):
+        issues = request_json(
+            "GET", f"{issues_url}?state=open&per_page=100&page={page}", token=token
+        )
+        owned.extend(
             item
             for item in issues
-            if item.get("title") == ISSUE_TITLE and "pull_request" not in item
-        ),
-        None,
-    )
+            if item.get("title") == ISSUE_TITLE
+            and "pull_request" not in item
+            and (item.get("user") or {}).get("login") == ISSUE_AUTHOR
+            and (item.get("body") or "").splitlines()[:1] == [ISSUE_MARKER]
+        )
+        if len(owned) > 1:
+            raise ValueError(
+                "multiple open issues carry the pinned-advisories ownership marker"
+            )
+        if len(issues) < 100:
+            break
     body = issue_body(findings)
-    if existing:
+    if owned:
         result = request_json(
             "PATCH",
-            f"{issues_url}/{existing['number']}",
+            f"{issues_url}/{owned[0]['number']}",
             token=token,
             payload={"body": body},
         )
