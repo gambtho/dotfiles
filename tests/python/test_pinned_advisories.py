@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import json
 import sys
 import tempfile
@@ -51,7 +52,8 @@ steps:
 """)
 
     def test_discovers_supported_exact_pins_without_machine_specific_paths(self):
-        pins = advisories.discover_pins(self.root)
+        pins, unchecked = advisories.discover_pins(self.root)
+        self.assertEqual(unchecked, [])
         rendered = {(pin.kind, pin.name, pin.version) for pin in pins}
 
         self.assertIn(("runtime", "node", "26.5.0"), rendered)
@@ -68,8 +70,55 @@ steps:
 [tools]
 future-tool = "1.2.3"
 """)
-        with self.assertRaisesRegex(ValueError, "future-tool"):
+        with self.assertRaisesRegex(ValueError, "no OSV mapping for future-tool"):
             advisories.discover_pins(self.root)
+
+    def test_rejects_unknown_version_variable_instead_of_silently_missing_it(self):
+        with (self.root / "config/versions.env").open("a") as manifest:
+            manifest.write("FUTURE_TOOL_VERSION=1.2.3\n")
+        with self.assertRaisesRegex(ValueError, "no OSV mapping for FUTURE_TOOL_VERSION"):
+            advisories.discover_pins(self.root)
+
+    def test_scan_reports_pins_with_no_source_without_querying_them(self):
+        manifest = "config/versions.env"
+        mise = "config/mise/config.toml"
+        with (self.root / manifest).open("a") as versions:
+            versions.write("REX_VERSION=1.2.3\nAGY_VERSION=4.5.6\n")
+        with (self.root / mise).open("a") as config:
+            config.write('vendor-tool = "7.8.9"\n')
+        discover = advisories.discover_pins
+        with (
+            mock.patch.dict(
+                advisories.NO_ADVISORY_SOURCE, {(mise, "vendor-tool"): "No OSV source."}
+            ),
+            mock.patch.object(
+                advisories, "discover_pins", side_effect=lambda: discover(self.root)
+            ),
+            mock.patch.object(advisories, "post_json", return_value={}) as post,
+            mock.patch("sys.stdout", new_callable=io.StringIO) as output,
+        ):
+            self.assertEqual(advisories.main([]), 0)
+        report = json.loads(output.getvalue())
+        self.assertEqual(
+            [(pin["source"], pin["name"], pin["version"]) for pin in report["unchecked"]],
+            [
+                (mise, "vendor-tool", "7.8.9"),
+                (manifest, "AGY_VERSION", "4.5.6"),
+                (manifest, "REX_VERSION", "1.2.3"),
+            ],
+        )
+        for pin in report["unchecked"]:
+            self.assertTrue(pin["reason"])
+        self.assertGreater(post.call_count, 0)
+        self.assertEqual(report["pins"], post.call_count)
+        queried_versions = {call.args[1].get("version") for call in post.call_args_list}
+        self.assertTrue(queried_versions.isdisjoint({"1.2.3", "4.5.6", "7.8.9"}))
+
+
+class RepositoryPinCoverageTests(unittest.TestCase):
+    def test_all_tracked_pins_have_an_osv_mapping_or_no_source_reason(self):
+        # The PR's python-test leg checks the real inventory without using OSV.
+        advisories.discover_pins(ROOT)
 
 
 class AdvisoryTests(unittest.TestCase):
