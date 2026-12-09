@@ -256,33 +256,79 @@ class AdvisoryTests(unittest.TestCase):
                 )
                 self.assertEqual(finding.report().get("reason"), expected)
 
-    def test_findings_update_the_existing_security_issue(self):
-        finding = advisories.Finding(
-            pin_name="node",
-            version="26.5.0",
-            advisory="CVE-2026-111497",
-            summary="Node.js Brotli decoder RCE",
-            fixed="26.12.1",
-            sources=["config/mise/config.toml"],
-        )
-        existing = {"number": 42, "title": advisories.ISSUE_TITLE}
+
+class IssuePublicationTests(unittest.TestCase):
+    finding = advisories.Finding(
+        pin_name="node",
+        version="26.5.0",
+        advisory="CVE-2026-111497",
+        summary="Node.js Brotli decoder RCE",
+        fixed="26.12.1",
+        sources=["config/mise/config.toml"],
+    )
+    owned = {
+        "number": 42,
+        "title": advisories.ISSUE_TITLE,
+        "user": {"login": "github-actions[bot]"},
+        "body": f"{advisories.ISSUE_MARKER}\n\nExisting report",
+    }
+    unowned = [
+        {**owned, "number": 41, "body": "Old report without an ownership marker"},
+        {**owned, "number": 40, "user": {"login": "someone"}},
+        {**owned, "number": 39, "pull_request": {}},
+    ]
+
+    def test_findings_update_only_the_marked_workflow_issue(self):
         with mock.patch.object(
             advisories,
             "request_json",
             side_effect=[
-                [existing],
-                {"number": 42, "html_url": "https://example.test/42"},
+                [*self.unowned, self.owned],
+                {"html_url": "https://example.test/42"},
             ],
         ) as request:
-            result = advisories.publish_issue([finding], "owner/repo", "token")
+            result = advisories.publish_issue([self.finding], "owner/repo", "token")
 
         self.assertEqual(result, "https://example.test/42")
         self.assertEqual(request.call_count, 2)
-        self.assertEqual(request.call_args_list[1].args[0], "PATCH")
-        self.assertIn(
-            "CVE-2026-111497", request.call_args_list[1].kwargs["payload"]["body"]
+        update = request.call_args_list[1]
+        self.assertEqual(
+            update.args, ("PATCH", f"{advisories.GITHUB_API}/repos/owner/repo/issues/42")
         )
-        self.assertIn("26.12.1", request.call_args_list[1].kwargs["payload"]["body"])
+        body = update.kwargs["payload"]["body"]
+        self.assertEqual(body.splitlines()[0], advisories.ISSUE_MARKER)
+        self.assertIn("CVE-2026-111497", body)
+        self.assertIn("26.12.1", body)
+
+    def test_findings_create_a_marked_issue_if_no_owned_issue_exists(self):
+        with mock.patch.object(
+            advisories, "request_json", side_effect=[self.unowned, {}]
+        ) as request:
+            advisories.publish_issue([self.finding], "owner/repo", "token")
+
+        self.assertEqual(request.call_count, 2)
+        create = request.call_args_list[1]
+        self.assertEqual(
+            create.args, ("POST", f"{advisories.GITHUB_API}/repos/owner/repo/issues")
+        )
+        payload = create.kwargs["payload"]
+        self.assertEqual(payload["title"], advisories.ISSUE_TITLE)
+        self.assertEqual(payload["body"].splitlines()[0], advisories.ISSUE_MARKER)
+
+    def test_findings_leave_multiple_marked_workflow_issues_untouched(self):
+        first_page = [self.owned, *({"number": n} for n in range(100, 199))]
+        with mock.patch.object(
+            advisories,
+            "request_json",
+            side_effect=[first_page, [{**self.owned, "number": 43}]],
+        ) as request:
+            with self.assertRaisesRegex(ValueError, "multiple open issues"):
+                advisories.publish_issue([self.finding], "owner/repo", "token")
+
+        self.assertEqual(request.call_count, 2)
+        for page, call in enumerate(request.call_args_list, 1):
+            self.assertEqual(call.args[0], "GET")
+            self.assertTrue(call.args[1].endswith(f"&page={page}"))
 
 
 class WorkflowTests(unittest.TestCase):
