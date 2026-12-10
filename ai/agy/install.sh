@@ -116,6 +116,10 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
+# Note: ~/.gemini/config/hooks.json applies globally across Antigravity CLI,
+# App, and IDE (there is no CLI-only global hooks file). To disable or remove
+# the guard hook, set "enabled": false on "dotfiles-permission-guard" or delete
+# that entry from ~/.gemini/config/hooks.json.
 AGY_MODE="$MODE" \
   AGY_ROOT="$ROOT" \
   AGY_CONFIG_DIR="$AGY_CONFIG_DIR" \
@@ -126,7 +130,6 @@ import datetime
 import json
 import os
 import shlex
-import shutil
 import stat
 import sys
 import tempfile
@@ -158,28 +161,93 @@ def expand_home(value):
 
 
 def validate_regular_target(path: Path) -> None:
-    if path.is_symlink():
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(st.st_mode):
         raise SystemExit(f"Refusing to manage symlinked target: {path}")
-    if path.exists() and path.is_dir():
+    if stat.S_ISDIR(st.st_mode):
         raise SystemExit(f"Refusing to overwrite directory target: {path}")
+    if not stat.S_ISREG(st.st_mode):
+        raise SystemExit(f"Refusing to manage non-regular target: {path}")
 
 
-def read_json_object(path: Path) -> tuple[dict, bool]:
-    if not path.exists():
-        return {}, False
+def stat_snapshot(path: Path) -> tuple[int, int, int, int] | None:
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        raise SystemExit(f"Refusing to manage non-regular target: {path}")
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+
+
+def assert_unchanged(path: Path, expected_snapshot: tuple[int, int, int, int] | None) -> None:
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        if expected_snapshot is not None:
+            raise SystemExit(f"Concurrent modification detected on {path}; refusing to overwrite.")
+        return
+    if not stat.S_ISREG(st.st_mode):
+        raise SystemExit(f"Concurrent modification detected on {path}; refusing to overwrite.")
+    current = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+    if current != expected_snapshot:
+        raise SystemExit(f"Concurrent modification detected on {path}; refusing to overwrite.")
+
+
+def read_json_object(path: Path) -> tuple[dict, bool, tuple[int, int, int, int] | None]:
+    snapshot = stat_snapshot(path)
+    if snapshot is None:
+        return {}, False, None
     raw = path.read_text(encoding="utf-8")
     if not raw.strip():
-        return {}, False
+        return {}, False, snapshot
     try:
         parsed = json.loads(raw)
     except json.JSONDecodeError as exc:
         raise SystemExit(f"{path} is not valid JSON ({exc}); leaving it alone.") from exc
     if not isinstance(parsed, dict):
         raise SystemExit(f"{path} must contain a JSON object; leaving it alone.")
-    return parsed, True
+    return parsed, True, snapshot
 
 
-def atomic_write(path: Path, data: bytes, file_mode: int) -> None:
+def merge_rule_lists(base: list[str], existing: list[str]) -> list[str]:
+    merged: list[str] = []
+    seen: set[str] = set()
+    for item in base + existing:
+        if item not in seen:
+            seen.add(item)
+            merged.append(item)
+    return merged
+
+
+def build_merged_permissions(existing_settings: dict, desired_permissions: dict) -> dict:
+    existing_perms = existing_settings.get("permissions")
+    if existing_perms is None:
+        existing_perms = {}
+    elif not isinstance(existing_perms, dict):
+        raise SystemExit(f"{settings_dest}: permissions must be a JSON object; leaving it alone.")
+
+    for key in ("deny", "ask"):
+        rules = existing_perms.get(key)
+        if rules is not None and (not isinstance(rules, list) or not all(isinstance(item, str) for item in rules)):
+            raise SystemExit(f"{settings_dest}: permissions.{key} must be an array of strings; leaving it alone.")
+
+    return {
+        "deny": merge_rule_lists(desired_permissions["deny"], existing_perms.get("deny") or []),
+        "ask": merge_rule_lists(desired_permissions["ask"], existing_perms.get("ask") or []),
+        "allow": list(desired_permissions["allow"]),
+    }
+
+
+def atomic_write(
+    path: Path,
+    data: bytes,
+    file_mode: int,
+    expected_snapshot: tuple[int, int, int, int] | None,
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
     tmp_path = Path(tmp_name)
@@ -187,18 +255,36 @@ def atomic_write(path: Path, data: bytes, file_mode: int) -> None:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
         os.chmod(tmp_path, file_mode)
+        assert_unchanged(path, expected_snapshot)
         os.replace(tmp_path, path)
     except Exception:
         tmp_path.unlink(missing_ok=True)
         raise
 
 
-def backup_file(path: Path, timestamp: str) -> None:
+def backup_file(path: Path, timestamp: str, expected_snapshot: tuple[int, int, int, int] | None) -> None:
+    assert_unchanged(path, expected_snapshot)
     backup_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(backup_dir, 0o700)
-    backup_path = backup_dir / f"{path.name}.bak.{timestamp}"
-    shutil.copy2(path, backup_path)
-    os.chmod(backup_path, 0o600)
+    data = path.read_bytes()
+    st = os.lstat(path)
+    suffix = 0
+    while True:
+        candidate = f"{path.name}.bak.{timestamp}" if suffix == 0 else f"{path.name}.bak.{timestamp}.{suffix}"
+        backup_path = backup_dir / candidate
+        try:
+            fd = os.open(backup_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            break
+        except FileExistsError:
+            suffix += 1
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        os.utime(backup_path, ns=(st.st_atime_ns, st.st_mtime_ns))
+        os.chmod(backup_path, 0o600)
+    except Exception:
+        backup_path.unlink(missing_ok=True)
+        raise
     print(f"Backed up {path} to {backup_path}")
 
 
@@ -206,19 +292,28 @@ for target in (settings_dest, hook_dest, hooks_dest):
     validate_regular_target(target)
 
 desired_settings = expand_home(json.loads(settings_src.read_text(encoding="utf-8")))
-existing_settings, settings_had_content = read_json_object(settings_dest)
-settings_needs_update = (
+existing_settings, settings_had_content, settings_snapshot = read_json_object(settings_dest)
+merged_permissions = build_merged_permissions(existing_settings, desired_settings["permissions"])
+sandbox_value = existing_settings.get("enableTerminalSandbox")
+sandbox_ok = type(sandbox_value) is bool and sandbox_value is desired_settings["enableTerminalSandbox"]
+settings_content_needs_update = (
     not settings_dest.exists()
     or not settings_had_content
-    or existing_settings.get("enableTerminalSandbox") != desired_settings["enableTerminalSandbox"]
-    or existing_settings.get("permissions") != desired_settings["permissions"]
+    or not sandbox_ok
+    or existing_settings.get("permissions") != merged_permissions
+)
+settings_mode_needs_update = (
+    settings_dest.exists()
+    and not settings_content_needs_update
+    and stat.S_IMODE(os.lstat(settings_dest).st_mode) != 0o600
 )
 
+hook_snapshot = stat_snapshot(hook_dest)
 desired_hook_bytes = hook_src.read_bytes()
 hook_needs_update = (
     not hook_dest.exists()
     or hook_dest.read_bytes() != desired_hook_bytes
-    or stat.S_IMODE(hook_dest.stat().st_mode) != 0o755
+    or stat.S_IMODE(os.lstat(hook_dest).st_mode) != 0o755
 )
 
 desired_guard_entry = {
@@ -235,52 +330,77 @@ desired_guard_entry = {
         }
     ]
 }
-existing_hooks, hooks_had_content = read_json_object(hooks_dest)
-hooks_needs_update = (
+existing_hooks, hooks_had_content, hooks_snapshot = read_json_object(hooks_dest)
+hooks_content_needs_update = (
     not hooks_dest.exists()
     or not hooks_had_content
     or existing_hooks.get("dotfiles-permission-guard") != desired_guard_entry
 )
+hooks_mode_needs_update = (
+    hooks_dest.exists()
+    and not hooks_content_needs_update
+    and stat.S_IMODE(os.lstat(hooks_dest).st_mode) != 0o600
+)
 
-if not (settings_needs_update or hook_needs_update or hooks_needs_update):
+if not (
+    settings_content_needs_update
+    or settings_mode_needs_update
+    or hook_needs_update
+    or hooks_content_needs_update
+    or hooks_mode_needs_update
+):
     print("Antigravity CLI configuration is up to date.")
     sys.exit(0)
 
 if mode == "check":
-    if settings_needs_update:
-        print(f"[dry-run] Would update {settings_dest}")
     if hook_needs_update:
         print(f"[dry-run] Would update {hook_dest}")
-    if hooks_needs_update:
+    if hooks_content_needs_update:
         print(f"[dry-run] Would update {hooks_dest}")
+    elif hooks_mode_needs_update:
+        print(f"[dry-run] Would fix permissions on {hooks_dest} (0600)")
+    if settings_content_needs_update:
+        print(f"[dry-run] Would update {settings_dest}")
+    elif settings_mode_needs_update:
+        print(f"[dry-run] Would fix permissions on {settings_dest} (0600)")
     sys.exit(0)
 
 ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
 
-if settings_needs_update:
+# Publish the PreToolUse hook and registry before settings.json so a hook
+# failure never leaves updated settings active without the guard hook.
+if hook_needs_update:
+    atomic_write(hook_dest, desired_hook_bytes, 0o755, hook_snapshot)
+    print(f"Updated {hook_dest}")
+
+if hooks_content_needs_update:
+    if hooks_had_content:
+        backup_file(hooks_dest, ts, hooks_snapshot)
+    merged_hooks = dict(existing_hooks)
+    merged_hooks["dotfiles-permission-guard"] = desired_guard_entry
+    payload = (json.dumps(merged_hooks, indent=2) + "\n").encode("utf-8")
+    atomic_write(hooks_dest, payload, 0o600, hooks_snapshot)
+    print(f"Updated {hooks_dest}")
+elif hooks_mode_needs_update:
+    assert_unchanged(hooks_dest, hooks_snapshot)
+    os.chmod(hooks_dest, 0o600)
+    print(f"Fixed permissions on {hooks_dest}")
+
+if settings_content_needs_update:
     if settings_had_content:
-        backup_file(settings_dest, ts)
+        backup_file(settings_dest, ts, settings_snapshot)
     merged_settings = dict(existing_settings)
     if "$schema" not in merged_settings and "$schema" in desired_settings:
         merged_settings["$schema"] = desired_settings["$schema"]
     merged_settings["enableTerminalSandbox"] = desired_settings["enableTerminalSandbox"]
-    merged_settings["permissions"] = desired_settings["permissions"]
+    merged_settings["permissions"] = merged_permissions
     payload = (json.dumps(merged_settings, indent=2) + "\n").encode("utf-8")
-    atomic_write(settings_dest, payload, 0o600)
+    atomic_write(settings_dest, payload, 0o600, settings_snapshot)
     print(f"Updated {settings_dest}")
-
-if hook_needs_update:
-    atomic_write(hook_dest, desired_hook_bytes, 0o755)
-    print(f"Updated {hook_dest}")
-
-if hooks_needs_update:
-    if hooks_had_content:
-        backup_file(hooks_dest, ts)
-    merged_hooks = dict(existing_hooks)
-    merged_hooks["dotfiles-permission-guard"] = desired_guard_entry
-    payload = (json.dumps(merged_hooks, indent=2) + "\n").encode("utf-8")
-    atomic_write(hooks_dest, payload, 0o600)
-    print(f"Updated {hooks_dest}")
+elif settings_mode_needs_update:
+    assert_unchanged(settings_dest, settings_snapshot)
+    os.chmod(settings_dest, 0o600)
+    print(f"Fixed permissions on {settings_dest}")
 
 print("Restart agy to load the updated settings and hooks.")
 PY

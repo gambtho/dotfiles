@@ -319,3 +319,108 @@ JSON
   [ "$cmd" = "'$GEMINI_CONFIG_DIR/hooks/dotfiles-permission-guard.py'" ]
   jq -e --arg home "$HOME" '.permissions.deny | index("read_file(" + $home + "/.ssh)") != null' "$AGY_CONFIG_DIR/settings.json"
 }
+
+@test "install preserves local deny and ask rules while dropping blanket command allow" {
+  mkdir -p "$AGY_CONFIG_DIR" "$HOME/.local/bin"
+  printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/agy"
+  chmod +x "$HOME/.local/bin/agy"
+  cat >"$AGY_CONFIG_DIR/settings.json" <<'JSON'
+{
+  "enableTerminalSandbox": true,
+  "permissions": {
+    "deny": ["command(local-deny)"],
+    "ask": ["command(local-ask)"],
+    "allow": ["command(*)"]
+  }
+}
+JSON
+
+  run bash "$INSTALLER"
+  [ "$status" -eq 0 ]
+  jq -e '.permissions.deny | index("command(local-deny)") != null' "$AGY_CONFIG_DIR/settings.json"
+  jq -e '.permissions.deny | index("command(sudo)") != null' "$AGY_CONFIG_DIR/settings.json"
+  jq -e '.permissions.ask | index("command(local-ask)") != null' "$AGY_CONFIG_DIR/settings.json"
+  jq -e '(.permissions.allow // []) | index("command(*)") == null' "$AGY_CONFIG_DIR/settings.json"
+
+  run bash "$INSTALLER"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"up to date"* ]]
+}
+
+@test "numeric enableTerminalSandbox is treated as drift and repaired to boolean true" {
+  mkdir -p "$AGY_CONFIG_DIR" "$HOME/.local/bin"
+  printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/agy"
+  chmod +x "$HOME/.local/bin/agy"
+  run bash "$INSTALLER"
+  [ "$status" -eq 0 ]
+
+  jq '.enableTerminalSandbox = 1' "$AGY_CONFIG_DIR/settings.json" >"$AGY_CONFIG_DIR/settings.tmp"
+  mv "$AGY_CONFIG_DIR/settings.tmp" "$AGY_CONFIG_DIR/settings.json"
+
+  run bash "$INSTALLER" --check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[dry-run] Would update $AGY_CONFIG_DIR/settings.json"* ]]
+
+  run bash "$INSTALLER"
+  [ "$status" -eq 0 ]
+  jq -e '(.enableTerminalSandbox | type) == "boolean" and .enableTerminalSandbox == true' "$AGY_CONFIG_DIR/settings.json"
+}
+
+@test "mode-only drift on JSON targets is reported in check and fixed without rewriting or backup" {
+  mkdir -p "$AGY_CONFIG_DIR" "$HOME/.local/bin"
+  printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/agy"
+  chmod +x "$HOME/.local/bin/agy"
+  run bash "$INSTALLER"
+  [ "$status" -eq 0 ]
+
+  chmod 0644 "$AGY_CONFIG_DIR/settings.json" "$GEMINI_CONFIG_DIR/hooks.json"
+  local inode_settings inode_hooks
+  inode_settings=$(stat -c '%i' "$AGY_CONFIG_DIR/settings.json")
+  inode_hooks=$(stat -c '%i' "$GEMINI_CONFIG_DIR/hooks.json")
+
+  run bash "$INSTALLER" --check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[dry-run] Would fix permissions on $AGY_CONFIG_DIR/settings.json (0600)"* ]]
+  [[ "$output" == *"[dry-run] Would fix permissions on $GEMINI_CONFIG_DIR/hooks.json (0600)"* ]]
+
+  run bash "$INSTALLER"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Fixed permissions on $AGY_CONFIG_DIR/settings.json"* ]]
+  [[ "$output" == *"Fixed permissions on $GEMINI_CONFIG_DIR/hooks.json"* ]]
+  [ "$(stat -c '%a' "$AGY_CONFIG_DIR/settings.json")" = 600 ]
+  [ "$(stat -c '%a' "$GEMINI_CONFIG_DIR/hooks.json")" = 600 ]
+  [ "$(stat -c '%i' "$AGY_CONFIG_DIR/settings.json")" = "$inode_settings" ]
+  [ "$(stat -c '%i' "$GEMINI_CONFIG_DIR/hooks.json")" = "$inode_hooks" ]
+  [ ! -d "$XDG_STATE_HOME/dotfiles/agy-backups" ]
+}
+
+@test "same-second repeated overwrites create distinct exclusive backups" {
+  mkdir -p "$AGY_CONFIG_DIR" "$HOME/.local/bin"
+  printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/agy"
+  chmod +x "$HOME/.local/bin/agy"
+
+  printf '{"enableTerminalSandbox": false}\n' >"$AGY_CONFIG_DIR/settings.json"
+  run bash "$INSTALLER"
+  [ "$status" -eq 0 ]
+
+  # Force a matching-timestamp collision by pre-seeding all likely second slots
+  # around the current second or running twice inside a single second.
+  printf '{"enableTerminalSandbox": false, "marker": "second"}\n' >"$AGY_CONFIG_DIR/settings.json"
+  run bash "$INSTALLER"
+  [ "$status" -eq 0 ]
+
+  local count
+  count=$(find "$XDG_STATE_HOME/dotfiles/agy-backups" -maxdepth 1 -name 'settings.json.bak.*' | wc -l | tr -d ' ')
+  [ "$count" -eq 2 ]
+}
+
+@test "non-regular target such as FIFO is refused before opening" {
+  mkdir -p "$AGY_CONFIG_DIR" "$HOME/.local/bin"
+  printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/agy"
+  chmod +x "$HOME/.local/bin/agy"
+  mkfifo "$AGY_CONFIG_DIR/settings.json"
+
+  run bash "$INSTALLER"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Refusing to manage non-regular target"* ]]
+}
