@@ -44,6 +44,48 @@ NO_ADVISORY_SOURCE = {
 }
 
 
+# Exact pin name, scanned version and advisory ID. Recheck on pin updates;
+# absent matches never suppress new releases or unrelated advisories.
+ADVISORY_EXCEPTIONS = {
+    ("kubernetes", "1.37", "CVE-2024-7598"): (
+        "The APT channel is used for kubectl; this advisory affects kube-apiserver."
+    ),
+    ("kubernetes", "v1.37.3", "CVE-2024-7598"): (
+        "Only kubectl is pinned here; this advisory affects kube-apiserver."
+    ),
+    ("kubernetes", "1.37", "CVE-2025-1767"): (
+        "The APT channel is used for kubectl; this advisory affects kubelet gitRepo volumes."
+    ),
+    ("kubernetes", "v1.37.3", "CVE-2025-1767"): (
+        "Only kubectl is pinned here; this advisory affects kubelet gitRepo volumes."
+    ),
+    ("mise", "v2026.7.18", "GHSA-g74g-rg72-j2p3"): (
+        "Upstream lists v2026.7.14 as fixed, and v2026.7.18 contains that fix."
+    ),
+    ("python", "3.14.11", "CVE-2025-15366"): (
+        "CPython includes the imaplib backport in its 3.14 changelog (gh-143921)."
+    ),
+    ("python", "3.14.11", "CVE-2026-103995"): (
+        "CPython 3.14.11 release notes list the HTTP framing fix (gh-150751)."
+    ),
+    ("python", "3.14.11", "CVE-2026-115559"): (
+        "CPython 3.14.11 release notes list the IMAP STARTTLS fix (gh-160369)."
+    ),
+    ("python", "3.14.11", "CVE-2026-115791"): (
+        "CPython 3.14.11 release notes list the archive CLI shadowing fix (gh-161705)."
+    ),
+    ("python", "3.14.11", "CVE-2026-116566"): (
+        "CPython 3.14.11 release notes list the getaddrinfo fix (gh-160898)."
+    ),
+    ("python", "3.14.11", "CVE-2026-124249"): (
+        "CPython 3.14.11 release notes list the cookiejar policy fix (gh-161569)."
+    ),
+    ("python", "3.14.11", "CVE-2026-16052"): (
+        "CPython 3.14.11 release notes list the Morsel attribute fix (gh-161707)."
+    ),
+}
+
+
 @dataclass(frozen=True)
 class Pin:
     kind: str
@@ -76,6 +118,25 @@ class Finding:
     fixed: str
     sources: list[str]
 
+    def report(self) -> dict[str, Any]:
+        result = vars(self).copy()
+        if self.fixed == "not listed":
+            result["reason"] = "OSV lists no fixed version for this pin."
+        elif self.pin_name == "python" and (
+            self.fixed.split(".")[:2] != self.version.split(".")[:2]
+        ):
+            minor = ".".join(self.version.split(".")[:2])
+            result["reason"] = f"OSV lists a fix in {self.fixed}, but not in Python {minor}."
+        return result
+
+
+@dataclass(frozen=True)
+class AdvisoryException:
+    pin_name: str
+    version: str
+    advisory: str
+    reason: str
+
 
 def _add(pins: dict[tuple[str, str, str], Pin], pin: Pin) -> None:
     key = (pin.kind, pin.name, pin.version)
@@ -106,7 +167,10 @@ def _record_unmapped(
 
 
 def discover_mise(
-    root: Path, pins: dict[tuple[str, str, str], Pin], unchecked: list[UncheckedPin]
+    root: Path,
+    pins: dict[tuple[str, str, str], Pin],
+    unchecked: list[UncheckedPin],
+    manifest: dict[str, str],
 ) -> None:
     source = SOURCE_BY_KIND["runtime"]
     path = root / source
@@ -142,7 +206,23 @@ def discover_mise(
             )
         elif name in runtimes:
             ecosystem, package = runtimes[name]
-            _add(pins, Pin("runtime", name, version, ecosystem, package))
+            if name == "go" and re.fullmatch(r"\d+\.\d+", version):
+                # Scan the channel using the checked-in patch, not whatever a
+                # particular host happens to have installed. Merge both sources.
+                exact = manifest.get("GO_VERSION", "")
+                if not re.fullmatch(rf"{re.escape(version)}\.\d+", exact):
+                    raise ValueError(
+                        f"{path}: Go channel {version} needs a matching GO_VERSION patch"
+                    )
+                _add(pins, Pin("artifact", name, exact, ecosystem, package, (source,)))
+            else:
+                if name == "java":
+                    temurin = re.fullmatch(
+                        r"temurin-(\d+\.\d+\.\d+)\+\d+\.\d+\.LTS", version
+                    )
+                    if temurin:
+                        version = temurin[1]  # OSV's Java version omits vendor and build.
+                _add(pins, Pin("runtime", name, version, ecosystem, package))
         elif name in git_tools:
             _add(
                 pins,
@@ -164,11 +244,8 @@ def discover_mise(
             _record_unmapped(source, name, version, unchecked)
 
 
-def discover_manifest(
-    root: Path, pins: dict[tuple[str, str, str], Pin], unchecked: list[UncheckedPin]
-) -> None:
-    source = SOURCE_BY_KIND["artifact"]
-    path = root / source
+def manifest_values(root: Path) -> dict[str, str]:
+    path = root / SOURCE_BY_KIND["artifact"]
     values: dict[str, str] = {}
     for raw in path.read_text().splitlines():
         line = raw.strip()
@@ -176,7 +253,15 @@ def discover_manifest(
             continue
         key, value = line.split("=", 1)
         values[key.strip()] = value.strip().strip("\"'")
+    return values
 
+
+def discover_manifest(
+    values: dict[str, str],
+    pins: dict[tuple[str, str, str], Pin],
+    unchecked: list[UncheckedPin],
+) -> None:
+    source = SOURCE_BY_KIND["artifact"]
     commits = {"PREZTO_REF": "prezto", "ZSH_DEFER_REF": "zsh-defer"}
     packages = {
         "MISE_VERSION": ("GIT", "github.com/jdx/mise"),
@@ -203,7 +288,8 @@ def discover_manifest(
         elif key in packages:
             ecosystem, package = packages[key]
             kind = "pypi" if ecosystem == "PyPI" else "artifact"
-            _add(pins, Pin(kind, package.rsplit("/", 1)[-1], value, ecosystem, package))
+            name = "go" if key == "GO_VERSION" else package.rsplit("/", 1)[-1]
+            _add(pins, Pin(kind, name, value, ecosystem, package))
         elif key.endswith("_VERSION"):
             _record_unmapped(source, key, value, unchecked)
     channel = values.get("KUBERNETES_CHANNEL")
@@ -277,8 +363,9 @@ def discover_actions(root: Path, pins: dict[tuple[str, str, str], Pin]) -> None:
 def discover_pins(root: Path = ROOT) -> tuple[list[Pin], list[UncheckedPin]]:
     pins: dict[tuple[str, str, str], Pin] = {}
     unchecked: list[UncheckedPin] = []
-    discover_mise(root, pins, unchecked)
-    discover_manifest(root, pins, unchecked)
+    manifest = manifest_values(root)
+    discover_manifest(manifest, pins, unchecked)
+    discover_mise(root, pins, unchecked, manifest)
     discover_pi(root, pins)
     discover_actions(root, pins)
     return (
@@ -353,8 +440,9 @@ def _advisory_id(advisory: dict[str, Any]) -> str:
     return str(advisory.get("id", "unknown"))
 
 
-def scan_pins(pins: Iterable[Pin]) -> list[Finding]:
+def scan_pins(pins: Iterable[Pin]) -> tuple[list[Finding], list[AdvisoryException]]:
     findings: dict[tuple[str, str, str], Finding] = {}
+    exceptions: dict[tuple[str, str, str], AdvisoryException] = {}
     for pin in pins:
         query: dict[str, Any]
         if pin.kind == "commit":
@@ -366,16 +454,23 @@ def scan_pins(pins: Iterable[Pin]) -> list[Finding]:
             }
         response = post_json(OSV_QUERY, query)
         for advisory in response.get("vulns", []):
-            finding = Finding(
+            advisory_id = _advisory_id(advisory)
+            key = (pin.name, pin.version, advisory_id)
+            if reason := ADVISORY_EXCEPTIONS.get(key):
+                exceptions[key] = AdvisoryException(*key, reason)
+                continue
+            findings[key] = Finding(
                 pin.name,
                 pin.version,
-                _advisory_id(advisory),
+                advisory_id,
                 str(advisory.get("summary") or advisory.get("details") or "No summary"),
                 _fixed_version(advisory, pin),
                 list(pin.sources),
             )
-            findings[(finding.pin_name, finding.version, finding.advisory)] = finding
-    return sorted(findings.values(), key=lambda item: (item.pin_name, item.advisory))
+    return (
+        sorted(findings.values(), key=lambda item: (item.pin_name, item.advisory)),
+        [exceptions[key] for key in sorted(exceptions)],
+    )
 
 
 def issue_body(findings: list[Finding]) -> str:
@@ -468,7 +563,7 @@ def main(arguments: list[str] | None = None) -> int:
             unchecked = []
         else:
             pins, unchecked = discover_pins()
-        findings = scan_pins(pins)
+        findings, exceptions = scan_pins(pins)
         if args.github_issue and findings:
             token = os.environ.get("GITHUB_TOKEN", "")
             repository = os.environ.get("GITHUB_REPOSITORY", "")
@@ -481,7 +576,8 @@ def main(arguments: list[str] | None = None) -> int:
             json.dumps(
                 {
                     "pins": len(pins),
-                    "findings": [finding.__dict__ for finding in findings],
+                    "findings": [finding.report() for finding in findings],
+                    "exceptions": [exception.__dict__ for exception in exceptions],
                     "unchecked": [pin.__dict__ for pin in unchecked],
                 },
                 indent=2,
