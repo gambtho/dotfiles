@@ -482,10 +482,11 @@ run_install_main_for_lane_worker() {
 
 @test "make ai runs every AI installer and propagates failures" {
   local fixture="$TEST_ROOT/make-ai"
-  mkdir -p "$fixture/ai/pi" "$fixture/ai/claude" "$fixture/ai/copilot"
+  mkdir -p "$fixture/ai/pi" "$fixture/ai/claude" "$fixture/ai/agy" "$fixture/ai/copilot"
   cp "$REPO_ROOT/Makefile" "$fixture/Makefile"
   printf '#!/usr/bin/env bash\ntouch "%s/pi-ran"\nexit 1\n' "$fixture" >"$fixture/ai/pi/install.sh"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >"%s/claude-args"\n' "$fixture" >"$fixture/ai/claude/install.sh"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >"%s/agy-args"\n' "$fixture" >"$fixture/ai/agy/install.sh"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >"%s/copilot-args"\n' "$fixture" >"$fixture/ai/copilot/install.sh"
 
   run make -C "$fixture" ai
@@ -493,24 +494,27 @@ run_install_main_for_lane_worker() {
   [[ "$output" == *"ai/pi/install.sh"* ]]
   [ -f "$fixture/pi-ran" ]
   [ -z "$(<"$fixture/claude-args")" ]
+  [ -z "$(<"$fixture/agy-args")" ]
   [ -z "$(<"$fixture/copilot-args")" ]
 
   run make -C "$fixture" ai-check
   [ "$status" -ne 0 ]
   [[ "$output" == *"ai/pi/install.sh"* ]]
   [ "$(<"$fixture/claude-args")" = --check ]
+  [ "$(<"$fixture/agy-args")" = --check ]
   [ "$(<"$fixture/copilot-args")" = --check ]
 }
 
 @test "make ai propagates a Copilot artifact download failure" {
   local fixture="$TEST_ROOT/make-ai"
-  mkdir -p "$fixture/ai/"{pi,claude,copilot} "$fixture/libexec/lib" "$fixture/config"
+  mkdir -p "$fixture/ai/"{pi,claude,agy,copilot} "$fixture/libexec/lib" "$fixture/config"
   cp "$REPO_ROOT/Makefile" "$fixture/Makefile"
   cp "$REPO_ROOT/ai/copilot/install.sh" "$fixture/ai/copilot/install.sh"
   cp "$REPO_ROOT/libexec/lib/"{artifacts,cli-version}.sh "$fixture/libexec/lib/"
   cp "$REPO_ROOT/config/versions.env" "$fixture/config/"
   printf 'exit 0\n' >"$fixture/ai/pi/install.sh"
   printf 'exit 0\n' >"$fixture/ai/claude/install.sh"
+  printf 'exit 0\n' >"$fixture/ai/agy/install.sh"
   stub_command curl 'echo "fixture download failed" >&2; exit 22'
 
   run make -C "$fixture" ai
@@ -526,7 +530,7 @@ run_install_main_for_lane_worker() {
     setup_ai
   ' _ "$REPO_ROOT"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"optional ai-pi bash $REPO_ROOT/ai/pi/install.sh"*"required ai-claude bash $REPO_ROOT/ai/claude/install.sh"*"optional ai-copilot"* ]]
+  [[ "$output" == *"optional ai-pi bash $REPO_ROOT/ai/pi/install.sh"*"required ai-claude bash $REPO_ROOT/ai/claude/install.sh"*"required ai-agy bash $REPO_ROOT/ai/agy/install.sh"*"optional ai-copilot"* ]]
 
   mkdir -p "$HOME/.pi/agent"
   printf '{}\n' >"$HOME/.pi/agent/settings.json"

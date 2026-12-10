@@ -58,6 +58,30 @@ make_validator_repo() {
   [[ "$output" != *"config/sandbox.json"* ]]
   [[ "$output" == *"config/subagents.json: valid JSON"* ]]
   [[ "$output" == *"config/web-search.json: valid JSON"* ]]
+  [[ "$output" == *"agy/config/settings.json: valid JSON"* ]]
+  [[ "$output" == *"agy/hooks/permission-guard.py: valid executable Python"* ]]
+}
+
+@test "validator checks tracked Antigravity CLI config and rejects invalid rules" {
+  make_validator_repo
+  local agy_settings="$VALIDATOR_REPO/ai/agy/config/settings.json"
+  local tmp="$agy_settings.tmp"
+  jq '.permissions.allow += ["invalid rule"]' "$agy_settings" >"$tmp"
+  mv "$tmp" "$agy_settings"
+
+  run bash "$VALIDATOR_REPO/libexec/validate-ai"
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"agy/config/settings.json: invalid rule:"* ]]
+
+  rm -rf "$VALIDATOR_REPO"
+  make_validator_repo
+  printf '{invalid\n' >"$VALIDATOR_REPO/ai/agy/config/settings.json"
+
+  run bash "$VALIDATOR_REPO/libexec/validate-ai"
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"agy/config/settings.json: invalid JSON"* ]]
 }
 
 @test "validator rejects invalid tracked Pi JSON" {

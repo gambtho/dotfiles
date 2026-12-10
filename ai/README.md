@@ -415,6 +415,12 @@ The guard cannot classify arbitrary extension-internal execution. Do not bypass 
 ```text
 ai/
   README.md
+  agy/
+    config/
+      settings.json
+    hooks/
+      permission-guard.py
+    install.sh
   pi/
     AGENTS.md
     settings.json
@@ -710,3 +716,13 @@ while read -r n; do ln -s "$HOME/.dotfiles/ai/marketplace/plugins/my/skills/$n" 
 ## Removed scope
 
 This migration does not restore Claude project overlays, Claude agent teams, devcontainer seeding, the Vekil proxy, or Claude Code/Codex CLI installation on full machines (a lanes worker box gets a pinned Codex CLI from [tools/lane-worker](../tools/lane-worker/README.md), and the coordinator VM recipe installs Claude Code for its own sessions; see [tools/coordinator-vm](../tools/coordinator-vm/README.md)). Existing machine-local authentication, histories, and sessions outside positively identified retired links remain untouched.
+
+## Antigravity CLI (`agy`)
+
+`ai/agy/install.sh` runs from `make ai`, `make ai-check` (`--check`), and `bin/dot-install` (on all profiles, skipping cleanly when neither `agy` nor `~/.gemini/antigravity-cli` is present). It preserves existing machine-local settings and unrelated hooks while converging three regular files:
+
+- `ai/agy/config/settings.json` merges `enableTerminalSandbox` (`true`) and `permissions` (expanding `__HOME__` to `$HOME`) into `${AGY_CONFIG_DIR:-~/.gemini/antigravity-cli}/settings.json` (`0600`), leaving runtime keys such as `model`, `trustedWorkspaces`, and `gcp` intact. It intentionally omits a blanket `command(*)` allow rule so `agy` `auto` mode continues to gate unsandboxed commands.
+- `ai/agy/hooks/permission-guard.py` installs to `${GEMINI_CONFIG_DIR:-~/.gemini/config}/hooks/dotfiles-permission-guard.py` (`0755`) and enforces flag-position-independent shell command rules and `*.env`/`*.pem`/`*.key` file-glob rules (keeping `*.env.example` and read-only `~/.dotfiles/config/versions.env` exceptions).
+- `${GEMINI_CONFIG_DIR:-~/.gemini/config}/hooks.json` (`0600`) registers the `dotfiles-permission-guard` `PreToolUse` entry for `run_command|read_file|write_file|edit_file`, preserving other hook entries.
+
+Before overwriting an existing `settings.json` or `hooks.json`, the installer writes a `0600` timestamped backup under `${XDG_STATE_HOME:-~/.local/state}/dotfiles/agy-backups/`. Restart `agy` after running `make ai` to load updated settings and hooks.
