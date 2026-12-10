@@ -719,7 +719,9 @@ This migration does not restore Claude project overlays, Claude agent teams, dev
 
 ## Antigravity CLI (`agy`)
 
-`ai/agy/install.sh` runs from `make ai`, `make ai-check` (`--check`), and `bin/dot-install` (on all profiles, skipping cleanly when neither `agy` nor `~/.gemini/antigravity-cli` is present). It preserves existing machine-local settings and unrelated hooks while converging three regular files:
+`ai/agy/install.sh` runs from `make ai`, `make ai-check` (`--check`), and `bin/dot-install` (on all profiles). On non-worker profiles, when `agy` is missing on `PATH` and `~/.local/bin`, it bootstraps `~/.local/bin/agy` from the SHA-256-verified GitHub release tarball pinned in `config/versions.env` without setting `AGY_CLI_DISABLE_AUTO_UPDATE=true`, leaving later upgrades to `agy`'s built-in updater (`agy update`). An existing `agy` binary is never overwritten or downgraded (to switch an interactive machine from a `lane-worker` pinned wrapper to a self-updating binary, remove `~/.local/bin/agy` and rerun `bash ai/agy/install.sh`). On the `worker` profile, binary provisioning remains exclusively owned by `make lane-worker`, so `ai/agy/install.sh` skips cleanly when neither `agy` nor `~/.gemini/antigravity-cli` is present.
+
+It preserves existing machine-local settings and unrelated hooks while converging three regular files:
 
 - `ai/agy/config/settings.json` merges `enableTerminalSandbox` (`true`) and `permissions` (expanding `__HOME__` to `$HOME`) into `${AGY_CONFIG_DIR:-~/.gemini/antigravity-cli}/settings.json` (`0600`), leaving runtime keys such as `model`, `trustedWorkspaces`, and `gcp` intact. It intentionally omits a blanket `command(*)` allow rule so `agy` `auto` mode continues to gate unsandboxed commands.
 - `ai/agy/hooks/permission-guard.py` installs to `${GEMINI_CONFIG_DIR:-~/.gemini/config}/hooks/dotfiles-permission-guard.py` (`0755`) and enforces flag-position-independent shell command rules and `*.env`/`*.pem`/`*.key` file-glob rules (keeping `*.env.example` and read-only `~/.dotfiles/config/versions.env` exceptions).
