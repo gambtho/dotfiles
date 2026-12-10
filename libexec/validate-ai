@@ -102,6 +102,8 @@ validate_agy_config() {
     error "agy/config/settings.json: file does not exist"
   elif ! jq empty "$settings" 2>/dev/null; then
     error "agy/config/settings.json: invalid JSON"
+  elif ! jq -se 'length == 1 and (.[0] | type) == "object"' "$settings" >/dev/null 2>&1; then
+    error "agy/config/settings.json: must contain a single JSON object"
   else
     info "agy/config/settings.json: valid JSON"
     credential_keys=$(jq -r '

@@ -228,12 +228,15 @@ def _is_under_or_equal(path_str: str, target_str: str) -> bool:
     return path_str == target_str or path_str.startswith(target_str + "/")
 
 
-def _evaluate_single_path(candidate: str, is_write: bool, home_str: str) -> tuple[str, str | None]:
+def _check_protected_path(candidate: str, home_str: str) -> tuple[str, str | None]:
     for rel in PROTECTED_HOME_PATHS:
         protected = os.path.normpath(os.path.join(home_str, rel))
         if _is_under_or_equal(candidate, protected):
             return "deny", f"Access to protected path {protected} is denied."
+    return "allow", None
 
+
+def _check_sensitive_filename(candidate: str, is_write: bool, home_str: str) -> tuple[str, str | None]:
     basename = os.path.basename(candidate)
     if basename.endswith(".env.example"):
         return "allow", None
@@ -272,29 +275,35 @@ def _evaluate_file_tool(tool_name: str, args: dict[str, object], cwd: str, home:
     expanded = _expand_user_path(raw_path.strip(), home)
     base_dir = cwd if cwd else os.getcwd()
     joined = expanded if os.path.isabs(expanded) else os.path.join(base_dir, expanded)
+    # Resolve symlinks before lexical normalization so `symlink/..` cannot erase the symlink hop.
+    real = os.path.realpath(joined)
     lexical = os.path.normpath(joined)
-    real = os.path.realpath(lexical)
     home_str = os.path.normpath(str(home))
     home_real = os.path.realpath(home_str)
-
-    # Check both lexical and canonical paths against both lexical and real home
-    # so symlinks cannot bypass protected-path or *.env/*.pem/*.key rules.
-    candidates: list[tuple[str, str]] = [(lexical, home_str)]
-    if real != lexical:
-        candidates.append((real, home_str))
-    if home_real != home_str:
-        candidates.append((lexical, home_real))
-        if real != lexical:
-            candidates.append((real, home_real))
 
     best_kind = "allow"
     best_reason: str | None = None
     rank = {"allow": 0, "force_ask": 1, "deny": 2}
-    for cand_path, cand_home in candidates:
-        kind, reason = _evaluate_single_path(cand_path, is_write, cand_home)
+
+    def record(kind: str, reason: str | None) -> None:
+        nonlocal best_kind, best_reason
         if rank[kind] > rank[best_kind]:
             best_kind = kind
             best_reason = reason
+
+    # Protected-path checks apply across all path/home combinations so aliases cannot bypass denies.
+    path_variants = (lexical,) if real == lexical else (lexical, real)
+    home_variants = (home_str,) if home_real == home_str else (home_str, home_real)
+    for cand_path in path_variants:
+        for cand_home in home_variants:
+            record(*_check_protected_path(cand_path, cand_home))
+
+    # Exception / glob checks pair lexical paths with lexical home and real paths with real home.
+    aligned_pairs: list[tuple[str, str]] = [(lexical, home_str)]
+    if (real, home_real) != (lexical, home_str):
+        aligned_pairs.append((real, home_real))
+    for cand_path, cand_home in aligned_pairs:
+        record(*_check_sensitive_filename(cand_path, is_write, cand_home))
 
     return _decision(best_kind, best_reason)
 
@@ -303,10 +312,178 @@ class _ShellParseError(ValueError):
     """Raised when shell quotes or substitutions cannot be parsed safely."""
 
 
+def _consume_backtick(text: str, start: int) -> tuple[int, str]:
+    """Consume `...` starting at start; return (end_index, inner_command)."""
+    n = len(text)
+    end = start + 1
+    inner: list[str] = []
+    while end < n:
+        c = text[end]
+        if c == "\\" and end + 1 < n:
+            inner.append(text[end + 1])
+            end += 2
+            continue
+        if c == "`":
+            return end + 1, "".join(inner)
+        inner.append(c)
+        end += 1
+    raise _ShellParseError("unclosed backtick")
+
+
+def _consume_dollar_paren(text: str, start: int) -> tuple[int, str | None]:
+    """Consume $(...) or $((...)) starting at start; return (end_index, inner_command_or_None)."""
+    n = len(text)
+    if start + 2 < n and text[start + 2] == "(":
+        depth = 2
+        end = start + 3
+        while end < n and depth > 0:
+            if text[end] == "(":
+                depth += 1
+            elif text[end] == ")":
+                depth -= 1
+            end += 1
+        if depth != 0:
+            raise _ShellParseError("unclosed arithmetic expansion")
+        return end, None
+
+    depth = 1
+    end = start + 2
+    sub_single = False
+    sub_double = False
+    while end < n and depth > 0:
+        c = text[end]
+        if sub_single:
+            if c == "'":
+                sub_single = False
+        elif c == "\\" and end + 1 < n:
+            end += 2
+            continue
+        elif sub_double:
+            if c == '"':
+                sub_double = False
+        else:
+            if c == "'":
+                sub_single = True
+            elif c == '"':
+                sub_double = True
+            elif c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+        end += 1
+    if depth != 0:
+        raise _ShellParseError("unclosed command substitution")
+    return end, text[start + 2 : end - 1]
+
+
+def _scan_unquoted_expansions(body: str) -> list[str]:
+    """Extract $(...) and `...` command substitutions inside an unquoted heredoc body."""
+    found: list[str] = []
+    i = 0
+    n = len(body)
+    while i < n:
+        ch = body[i]
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == "`":
+            i, inner = _consume_backtick(body, i)
+            found.append(inner)
+            continue
+        if ch == "$" and i + 1 < n and body[i + 1] == "(":
+            i, inner = _consume_dollar_paren(body, i)
+            if inner is not None:
+                found.append(inner)
+            continue
+        i += 1
+    return found
+
+
+def _parse_heredoc_delimiter(text: str, start: int) -> tuple[int, tuple[str, bool, bool] | None]:
+    """Parse `<<[- ]DELIM` starting at `<<`; return (end_index, (delim, strip_tabs, quoted) | None)."""
+    n = len(text)
+    i = start + 2
+    strip_tabs = False
+    if i < n and text[i] == "-":
+        strip_tabs = True
+        i += 1
+    while i < n and text[i] in {" ", "\t"}:
+        i += 1
+
+    delim_chars: list[str] = []
+    quoted = False
+    while i < n:
+        ch = text[i]
+        if ch in {" ", "\t", "\n", ";", "|", "&", "<", ">", "(", ")"}:
+            break
+        if ch == "'":
+            quoted = True
+            i += 1
+            while i < n and text[i] != "'":
+                delim_chars.append(text[i])
+                i += 1
+            if i >= n:
+                raise _ShellParseError("unclosed heredoc delimiter quote")
+            i += 1
+        elif ch == '"':
+            quoted = True
+            i += 1
+            while i < n and text[i] != '"':
+                if text[i] == "\\" and i + 1 < n and text[i + 1] in {'"', "\\", "$", "`"}:
+                    delim_chars.append(text[i + 1])
+                    i += 2
+                else:
+                    delim_chars.append(text[i])
+                    i += 1
+            if i >= n:
+                raise _ShellParseError("unclosed heredoc delimiter quote")
+            i += 1
+        elif ch == "\\" and i + 1 < n:
+            quoted = True
+            delim_chars.append(text[i + 1])
+            i += 2
+        else:
+            delim_chars.append(ch)
+            i += 1
+
+    if not delim_chars:
+        return i, None
+    return i, ("".join(delim_chars), strip_tabs, quoted)
+
+
+def _consume_heredocs(text: str, start: int, pending: list[tuple[str, bool, bool]]) -> tuple[int, list[str]]:
+    """Consume pending heredoc bodies starting after newline; return (end_index, nested_expansions)."""
+    i = start
+    n = len(text)
+    expansions: list[str] = []
+    for delim, strip_tabs, quoted in pending:
+        lines: list[str] = []
+        closed = False
+        while i < n:
+            nl = text.find("\n", i)
+            if nl == -1:
+                line = text[i:]
+                i = n
+            else:
+                line = text[i:nl]
+                i = nl + 1
+            check = line.lstrip("\t") if strip_tabs else line
+            if check == delim:
+                closed = True
+                break
+            lines.append(line)
+        if not closed:
+            raise _ShellParseError("unclosed heredoc")
+        if not quoted and lines:
+            expansions.extend(_scan_unquoted_expansions("\n".join(lines)))
+    return i, expansions
+
+
 def _extract_command_substitutions(text: str) -> tuple[list[str], list[str]]:
     """Split a shell string on unquoted operators and collect $(...) / `...` contents."""
     segments: list[str] = []
     nested_raw: list[str] = []
+    pending_heredocs: list[tuple[str, bool, bool]] = []
     buf: list[str] = []
     in_single = False
     in_double = False
@@ -335,72 +512,16 @@ def _extract_command_substitutions(text: str) -> tuple[list[str], list[str]]:
             continue
 
         if ch == "`":
-            end = i + 1
-            inner: list[str] = []
-            closed = False
-            while end < n:
-                c = text[end]
-                if c == "\\" and end + 1 < n:
-                    inner.append(text[end + 1])
-                    end += 2
-                    continue
-                if c == "`":
-                    closed = True
-                    end += 1
-                    break
-                inner.append(c)
-                end += 1
-            if not closed:
-                raise _ShellParseError("unclosed backtick")
-            nested_raw.append("".join(inner))
+            end, inner = _consume_backtick(text, i)
+            nested_raw.append(inner)
             buf.append(text[i:end])
             i = end
             continue
 
         if ch == "$" and i + 1 < n and text[i + 1] == "(":
-            if i + 2 < n and text[i + 2] == "(":
-                # Arithmetic $((...)): copy through matching ))
-                depth = 2
-                end = i + 3
-                while end < n and depth > 0:
-                    if text[end] == "(":
-                        depth += 1
-                    elif text[end] == ")":
-                        depth -= 1
-                    end += 1
-                if depth != 0:
-                    raise _ShellParseError("unclosed arithmetic expansion")
-                buf.append(text[i:end])
-                i = end
-                continue
-            depth = 1
-            end = i + 2
-            sub_single = False
-            sub_double = False
-            while end < n and depth > 0:
-                c = text[end]
-                if sub_single:
-                    if c == "'":
-                        sub_single = False
-                elif c == "\\" and end + 1 < n:
-                    end += 2
-                    continue
-                elif sub_double:
-                    if c == '"':
-                        sub_double = False
-                else:
-                    if c == "'":
-                        sub_single = True
-                    elif c == '"':
-                        sub_double = True
-                    elif c == "(":
-                        depth += 1
-                    elif c == ")":
-                        depth -= 1
-                end += 1
-            if depth != 0:
-                raise _ShellParseError("unclosed command substitution")
-            nested_raw.append(text[i + 2 : end - 1])
+            end, inner = _consume_dollar_paren(text, i)
+            if inner is not None:
+                nested_raw.append(inner)
             buf.append(text[i:end])
             i = end
             continue
@@ -428,12 +549,29 @@ def _extract_command_substitutions(text: str) -> tuple[list[str], list[str]]:
                 i += 1
             continue
 
+        if text.startswith("<<", i) and not text.startswith("<<<", i):
+            end, spec = _parse_heredoc_delimiter(text, i)
+            buf.append(text[i:end])
+            if spec is not None:
+                pending_heredocs.append(spec)
+            i = end
+            continue
+
         if text.startswith("&&", i) or text.startswith("||", i):
             flush()
             i += 2
             continue
 
-        if ch in {";", "|", "&", "\n", "(", ")"}:
+        if ch == "\n":
+            flush()
+            i += 1
+            if pending_heredocs:
+                i, expansions = _consume_heredocs(text, i, pending_heredocs)
+                nested_raw.extend(expansions)
+                pending_heredocs.clear()
+            continue
+
+        if ch in {";", "|", "&", "(", ")"}:
             flush()
             i += 1
             continue
@@ -443,6 +581,8 @@ def _extract_command_substitutions(text: str) -> tuple[list[str], list[str]]:
 
     if in_single or in_double:
         raise _ShellParseError("unclosed quote")
+    if pending_heredocs:
+        raise _ShellParseError("unclosed heredoc")
     flush()
 
     all_segments = list(segments)
@@ -1091,7 +1231,7 @@ def _check_segment_ask(tokens: list[str]) -> str | None:
 def _evaluate_command_line(command_line: str) -> dict[str, str]:
     try:
         segments = _split_shell_segments(command_line)
-    except _ShellParseError:
+    except (_ShellParseError, RecursionError):
         for pat in RAW_FALLBACK_DENY_PATTERNS:
             if pat.search(command_line):
                 return _decision("deny", "Command matched safety deny rule.")

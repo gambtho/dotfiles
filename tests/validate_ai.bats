@@ -82,6 +82,24 @@ make_validator_repo() {
 
   [ "$status" -ne 0 ]
   [[ "$output" == *"agy/config/settings.json: invalid JSON"* ]]
+
+  rm -rf "$VALIDATOR_REPO"
+  make_validator_repo
+  printf '{}\n{}\n' >"$VALIDATOR_REPO/ai/agy/config/settings.json"
+
+  run bash "$VALIDATOR_REPO/libexec/validate-ai"
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"agy/config/settings.json: must contain a single JSON object"* ]]
+
+  rm -rf "$VALIDATOR_REPO"
+  make_validator_repo
+  printf '[]\n' >"$VALIDATOR_REPO/ai/agy/config/settings.json"
+
+  run bash "$VALIDATOR_REPO/libexec/validate-ai"
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"agy/config/settings.json: must contain a single JSON object"* ]]
 }
 
 @test "validator rejects invalid tracked Pi JSON" {

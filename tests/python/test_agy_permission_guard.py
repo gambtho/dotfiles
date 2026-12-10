@@ -89,6 +89,61 @@ class TestAgyPermissionGuardFiles(unittest.TestCase):
         os.symlink(secret, link)
         self.assertEqual(guard.evaluate_tool_call(file_payload("read_file", str(link)), home=self.home)["decision"], "deny")
 
+    def test_workspace_symlink_with_parent_traversal_to_secret_is_denied(self) -> None:
+        ssh_dir = self.home / ".ssh"
+        ssh_dir.mkdir()
+        (ssh_dir / "id_rsa").write_text("secret", encoding="utf-8")
+        nested_dir = ssh_dir / "sub"
+        nested_dir.mkdir()
+        workspace = self.root / "workspace"
+        workspace.mkdir()
+        os.symlink(nested_dir, workspace / "link")
+        res = guard.evaluate_tool_call(
+            file_payload("read_file", "link/../id_rsa", cwd=str(workspace)),
+            home=self.home,
+        )
+        self.assertEqual(res["decision"], "deny")
+
+    def test_symlinked_home_preserves_versions_env_exceptions_and_denies_protected_aliases(self) -> None:
+        real_home = self.root / "real_home"
+        real_home.mkdir()
+        home_link = self.root / "home_link"
+        os.symlink(real_home, home_link)
+
+        versions_dir = real_home / ".dotfiles" / "config"
+        versions_dir.mkdir(parents=True)
+        (versions_dir / "versions.env").write_text("AGY_VERSION=1.0.0\n", encoding="utf-8")
+
+        wt_dir = real_home / ".developerlanes" / "dotfiles" / "worktrees" / "lane-1" / "config"
+        wt_dir.mkdir(parents=True)
+        (wt_dir / "versions.env").write_text("AGY_VERSION=1.0.0\n", encoding="utf-8")
+
+        ssh_dir = real_home / ".ssh"
+        ssh_dir.mkdir()
+        (ssh_dir / "id_ed25519").write_text("secret", encoding="utf-8")
+        alias = self.root / "ssh_alias"
+        os.symlink(ssh_dir / "id_ed25519", alias)
+
+        self.assertEqual(
+            guard.evaluate_tool_call(file_payload("read_file", "~/.dotfiles/config/versions.env"), home=home_link)["decision"],
+            "allow",
+        )
+        self.assertEqual(
+            guard.evaluate_tool_call(file_payload("write_file", "~/.dotfiles/config/versions.env"), home=home_link)["decision"],
+            "deny",
+        )
+        self.assertEqual(
+            guard.evaluate_tool_call(
+                file_payload("read_file", "~/.developerlanes/dotfiles/worktrees/lane-1/config/versions.env"),
+                home=home_link,
+            )["decision"],
+            "force_ask",
+        )
+        self.assertEqual(
+            guard.evaluate_tool_call(file_payload("read_file", str(alias)), home=home_link)["decision"],
+            "deny",
+        )
+
 
 class TestAgyPermissionGuardCommands(unittest.TestCase):
     def assertDecision(self, command_line: str, expected: str) -> None:
@@ -212,6 +267,15 @@ class TestAgyPermissionGuardCommands(unittest.TestCase):
         self.assertDecision("echo $(sudo id)", "deny")
         self.assertDecision("echo 'unterminated", "force_ask")
         self.assertDecision("sudo echo 'unterminated", "deny")
+
+    def test_heredocs_and_deep_nesting_recursion_fallback(self) -> None:
+        self.assertDecision("cat <<'EOF'\nsudo rm -rf /\ngit push --force\nEOF", "allow")
+        self.assertDecision("cat <<-'EOF'\n\tsudo id\n\tEOF", "allow")
+        self.assertDecision("cat <<EOF\nsudo rm -rf /\nEOF", "allow")
+        self.assertDecision("cat <<EOF\n$(sudo id)\nEOF", "deny")
+        self.assertDecision("cat <<EOF\necho hi", "force_ask")
+        deep_cmd = "echo " + "$(" * 1200 + "ok" + ")" * 1200
+        self.assertDecision(deep_cmd, "force_ask")
 
     def test_subprocess_invocation(self) -> None:
         proc = subprocess.run(
