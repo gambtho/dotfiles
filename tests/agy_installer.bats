@@ -239,9 +239,10 @@ JSON
   run bash "$INSTALLER"
   [ "$status" -eq 0 ]
 
-  # Simulate agy normalizing whitespace / key order at startup.
+  # Simulate agy normalizing whitespace / key order at startup while preserving 0600.
   jq -c '{permissions, enableTerminalSandbox, "$schema"}' "$AGY_CONFIG_DIR/settings.json" >"$AGY_CONFIG_DIR/settings.tmp"
   mv "$AGY_CONFIG_DIR/settings.tmp" "$AGY_CONFIG_DIR/settings.json"
+  chmod 0600 "$AGY_CONFIG_DIR/settings.json"
   local inode_settings inode_hooks
   inode_settings=$(stat -c '%i' "$AGY_CONFIG_DIR/settings.json")
   inode_hooks=$(stat -c '%i' "$GEMINI_CONFIG_DIR/hooks.json")
@@ -423,4 +424,64 @@ JSON
   run bash "$INSTALLER"
   [ "$status" -ne 0 ]
   [[ "$output" == *"Refusing to manage non-regular target"* ]]
+}
+
+@test "bootstrap refuses directory or directory symlink at agy destination" {
+  mkdir -p "$HOME/.local/bin/agy"
+  run env ARTIFACT_OS=Linux ARTIFACT_ARCH=x86_64 bash "$INSTALLER"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Refusing to publish over a directory"* ]]
+  [ ! -e "$PAYLOADS/downloads" ]
+
+  rmdir "$HOME/.local/bin/agy"
+  mkdir -p "$TEST_ROOT/real-dir"
+  ln -s "$TEST_ROOT/real-dir" "$HOME/.local/bin/agy"
+  run env ARTIFACT_OS=Linux ARTIFACT_ARCH=x86_64 bash "$INSTALLER"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Refusing to publish over a directory"* ]]
+  [ ! -e "$PAYLOADS/downloads" ]
+}
+
+@test "bootstrap does not expose agy binary when policy convergence fails" {
+  mkdir -p "$AGY_CONFIG_DIR"
+  printf '{broken\n' >"$AGY_CONFIG_DIR/settings.json"
+
+  run env ARTIFACT_OS=Linux ARTIFACT_ARCH=x86_64 bash "$INSTALLER"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"is not valid JSON"* ]]
+  [ ! -e "$HOME/.local/bin/agy" ]
+}
+
+@test "bootstrap does not overwrite an agy binary created concurrently during download" {
+  stub_command curl '
+    set -euo pipefail
+    url="" out=""
+    while (($# > 0)); do
+      case "$1" in
+        --output)
+          out="$2"
+          shift 2
+          ;;
+        -*)
+          shift
+          ;;
+        *)
+          url="$1"
+          shift
+          ;;
+      esac
+    done
+    mkdir -p "$HOME/.local/bin" "$TEST_ROOT/lane-worker"
+    printf "#!/bin/sh\necho lane-worker-agy\n" >"$TEST_ROOT/lane-worker/agy"
+    chmod +x "$TEST_ROOT/lane-worker/agy"
+    ln -s "$TEST_ROOT/lane-worker/agy" "$HOME/.local/bin/agy"
+    asset="${url##*/}"
+    cp "$PAYLOADS/$asset" "$out"
+  '
+
+  run env ARTIFACT_OS=Linux ARTIFACT_ARCH=x86_64 bash "$INSTALLER"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"already exists at $HOME/.local/bin/agy; leaving it untouched"* ]]
+  [ -L "$HOME/.local/bin/agy" ]
+  [ "$("$HOME/.local/bin/agy")" = "lane-worker-agy" ]
 }
