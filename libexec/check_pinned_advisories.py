@@ -12,6 +12,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from itertools import count
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,8 @@ ROOT = Path(__file__).resolve().parents[1]
 OSV_QUERY = os.environ.get("OSV_API_URL", "https://api.osv.dev/v1/query")
 GITHUB_API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 ISSUE_TITLE = "Vulnerable pinned dependencies"
+ISSUE_MARKER = "<!-- dotfiles:pinned-advisories -->"
+ISSUE_AUTHOR = "github-actions[bot]"
 SOURCE_BY_KIND = {
     "runtime": "config/mise/config.toml",
     "npm": "config/mise/config.toml",
@@ -29,6 +32,15 @@ SOURCE_BY_KIND = {
     "git": "ai/pi/settings.json",
     "commit": "config/versions.env",
     "github-actions": ".github/workflows/",
+}
+# Keyed by pin file and name, so an exemption cannot hide a different pin.
+NO_ADVISORY_SOURCE = {
+    ("config/versions.env", "REX_VERSION"): (
+        "Superlogical distributes Rex as vendor binaries with no known OSV source."
+    ),
+    ("config/versions.env", "AGY_VERSION"): (
+        "Antigravity CLI ships binaries; no GitHub advisories or known OSV source."
+    ),
 }
 
 
@@ -45,6 +57,14 @@ class Pin:
         if not self.sources:
             source = SOURCE_BY_KIND.get(self.kind)
             object.__setattr__(self, "sources", (source,) if source else ())
+
+
+@dataclass(frozen=True)
+class UncheckedPin:
+    source: str
+    name: str
+    version: str
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -73,8 +93,23 @@ def _add(pins: dict[tuple[str, str, str], Pin], pin: Pin) -> None:
         pins[key] = pin
 
 
-def discover_mise(root: Path, pins: dict[tuple[str, str, str], Pin]) -> None:
-    path = root / "config/mise/config.toml"
+def _record_unmapped(
+    source: str, name: str, version: str, unchecked: list[UncheckedPin]
+) -> None:
+    reason = NO_ADVISORY_SOURCE.get((source, name))
+    if not reason:
+        raise ValueError(
+            f"{source}: no OSV mapping for {name}; "
+            "add a mapping or a NO_ADVISORY_SOURCE reason"
+        )
+    unchecked.append(UncheckedPin(source, name, version, reason))
+
+
+def discover_mise(
+    root: Path, pins: dict[tuple[str, str, str], Pin], unchecked: list[UncheckedPin]
+) -> None:
+    source = SOURCE_BY_KIND["runtime"]
+    path = root / source
     tools = tomllib.loads(path.read_text()).get("tools", {})
     runtimes = {
         "go": ("Go", "stdlib"),
@@ -126,11 +161,14 @@ def discover_mise(root: Path, pins: dict[tuple[str, str, str], Pin]) -> None:
                 Pin("pypi", name, version, "PyPI", name, ("config/mise/config.toml",)),
             )
         else:
-            raise ValueError(f"{path}: no OSV mapping for mise tool {name}")
+            _record_unmapped(source, name, version, unchecked)
 
 
-def discover_manifest(root: Path, pins: dict[tuple[str, str, str], Pin]) -> None:
-    path = root / "config/versions.env"
+def discover_manifest(
+    root: Path, pins: dict[tuple[str, str, str], Pin], unchecked: list[UncheckedPin]
+) -> None:
+    source = SOURCE_BY_KIND["artifact"]
+    path = root / source
     values: dict[str, str] = {}
     for raw in path.read_text().splitlines():
         line = raw.strip()
@@ -167,7 +205,7 @@ def discover_manifest(root: Path, pins: dict[tuple[str, str, str], Pin]) -> None
             kind = "pypi" if ecosystem == "PyPI" else "artifact"
             _add(pins, Pin(kind, package.rsplit("/", 1)[-1], value, ecosystem, package))
         elif key.endswith("_VERSION"):
-            raise ValueError(f"{path}: no OSV mapping for version variable {key}")
+            _record_unmapped(source, key, value, unchecked)
     channel = values.get("KUBERNETES_CHANNEL")
     if channel:
         _add(
@@ -236,13 +274,17 @@ def discover_actions(root: Path, pins: dict[tuple[str, str, str], Pin]) -> None:
             )
 
 
-def discover_pins(root: Path = ROOT) -> list[Pin]:
+def discover_pins(root: Path = ROOT) -> tuple[list[Pin], list[UncheckedPin]]:
     pins: dict[tuple[str, str, str], Pin] = {}
-    discover_mise(root, pins)
-    discover_manifest(root, pins)
+    unchecked: list[UncheckedPin] = []
+    discover_mise(root, pins, unchecked)
+    discover_manifest(root, pins, unchecked)
     discover_pi(root, pins)
     discover_actions(root, pins)
-    return sorted(pins.values(), key=lambda pin: (pin.kind, pin.name, pin.version))
+    return (
+        sorted(pins.values(), key=lambda pin: (pin.kind, pin.name, pin.version)),
+        sorted(unchecked, key=lambda pin: (pin.source, pin.name)),
+    )
 
 
 def post_json(url: str, payload: dict[str, Any], token: str | None = None) -> Any:
@@ -338,6 +380,8 @@ def scan_pins(pins: Iterable[Pin]) -> list[Finding]:
 
 def issue_body(findings: list[Finding]) -> str:
     lines = [
+        ISSUE_MARKER,
+        "",
         "The weekly pin scan found one or more advisories in repository-owned versions.",
         "",
         "| Pin | Version | Advisory | Fixed | Source |",
@@ -365,20 +409,30 @@ def publish_issue(findings: list[Finding], repository: str, token: str) -> str |
     if not findings:
         return None
     issues_url = f"{GITHUB_API}/repos/{repository}/issues"
-    issues = request_json("GET", f"{issues_url}?state=open&per_page=100", token=token)
-    existing = next(
-        (
+    owned = []
+    for page in count(1):
+        issues = request_json(
+            "GET", f"{issues_url}?state=open&per_page=100&page={page}", token=token
+        )
+        owned.extend(
             item
             for item in issues
-            if item.get("title") == ISSUE_TITLE and "pull_request" not in item
-        ),
-        None,
-    )
+            if item.get("title") == ISSUE_TITLE
+            and "pull_request" not in item
+            and (item.get("user") or {}).get("login") == ISSUE_AUTHOR
+            and (item.get("body") or "").splitlines()[:1] == [ISSUE_MARKER]
+        )
+        if len(owned) > 1:
+            raise ValueError(
+                "multiple open issues carry the pinned-advisories ownership marker"
+            )
+        if len(issues) < 100:
+            break
     body = issue_body(findings)
-    if existing:
+    if owned:
         result = request_json(
             "PATCH",
-            f"{issues_url}/{existing['number']}",
+            f"{issues_url}/{owned[0]['number']}",
             token=token,
             payload={"body": body},
         )
@@ -411,8 +465,9 @@ def main(arguments: list[str] | None = None) -> int:
             if separator != "=" or name != "node" or not version:
                 parser.error("--probe currently supports node=VERSION")
             pins = [Pin("runtime", "node", version, "Bitnami", "node", ("probe",))]
+            unchecked = []
         else:
-            pins = discover_pins()
+            pins, unchecked = discover_pins()
         findings = scan_pins(pins)
         if args.github_issue and findings:
             token = os.environ.get("GITHUB_TOKEN", "")
@@ -427,6 +482,7 @@ def main(arguments: list[str] | None = None) -> int:
                 {
                     "pins": len(pins),
                     "findings": [finding.__dict__ for finding in findings],
+                    "unchecked": [pin.__dict__ for pin in unchecked],
                 },
                 indent=2,
                 sort_keys=True,
