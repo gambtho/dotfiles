@@ -72,15 +72,15 @@ agent-knowledge-sync: ## Explicit stopped-Pi fast-forward and verified pending p
 # Failures are aggregated rather than aborting the loop: one broken installer
 # must not block the rest, but it must still fail the target — a plain loop
 # reports only the last installer's status and hides every earlier failure.
-ai: ## Reconcile Pi, pin the skills plugin for Claude Code, bootstrap Copilot CLI
-	@failed=""; for installer in ai/pi/install.sh ai/claude/install.sh ai/copilot/install.sh; do \
+ai: ## Reconcile Pi, pin Claude Code skills, configure Antigravity CLI, bootstrap Copilot CLI
+	@failed=""; for installer in ai/pi/install.sh ai/claude/install.sh ai/agy/install.sh ai/copilot/install.sh; do \
 		echo "Running $$installer..."; \
 		bash "$$installer" || failed="$$failed $$installer"; \
 	done; \
 	if [ -n "$$failed" ]; then echo "make ai: failed:$$failed" >&2; exit 1; fi
 
 ai-check: ## Dry-run: show what the AI installers would do
-	@failed=""; for installer in ai/pi/install.sh ai/claude/install.sh ai/copilot/install.sh; do \
+	@failed=""; for installer in ai/pi/install.sh ai/claude/install.sh ai/agy/install.sh ai/copilot/install.sh; do \
 		echo "Checking $$installer..."; \
 		bash "$$installer" --check || failed="$$failed $$installer"; \
 	done; \

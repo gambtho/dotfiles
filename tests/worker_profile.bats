@@ -148,6 +148,7 @@ assert_no_github_helpers() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"ai-pi"* ]]
   [[ "$output" == *"ai-claude"* ]]
+  [[ "$output" == *"ai-agy"* ]]
   [[ "$output" != *"ai-copilot"* ]]
 
   printf 'worker\n' >"$HOME/.dotfiles-profile"
