@@ -4,9 +4,58 @@ load test_helper
 
 setup() {
   setup_dotfiles_test
+  unset AGY_CLI_DISABLE_AUTO_UPDATE DOTFILES_PROFILE
   INSTALLER="$REPO_ROOT/ai/agy/install.sh"
   export AGY_CONFIG_DIR="$HOME/.gemini/antigravity-cli"
   export GEMINI_CONFIG_DIR="$HOME/.gemini/config"
+
+  PAYLOADS="$TEST_ROOT/payloads"
+  mkdir -p "$PAYLOADS"
+
+  local pair os arch digest
+  for pair in "linux x64" "linux arm64" "mac x64" "mac arm64"; do
+    os=${pair% *}
+    arch=${pair#* }
+    mkdir -p "$TEST_ROOT/agy-$os-$arch"
+    printf '#!/bin/sh\necho "native-agy %s %s disable=${AGY_CLI_DISABLE_AUTO_UPDATE:-unset}"\n' \
+      "$os" "$arch" >"$TEST_ROOT/agy-$os-$arch/antigravity"
+    chmod +x "$TEST_ROOT/agy-$os-$arch/antigravity"
+    tar -czf "$PAYLOADS/agy_cli_${os}_${arch}.tar.gz" -C "$TEST_ROOT/agy-$os-$arch" antigravity
+  done
+
+  export AGY_VERSIONS_FILE="$TEST_ROOT/versions.env"
+  cat >"$AGY_VERSIONS_FILE" <<EOF
+AGY_VERSION=9.9.9
+AGY_RELEASE_BASE=https://example.test/agy
+AGY_LINUX_X64_SHA256=$(sha256sum "$PAYLOADS/agy_cli_linux_x64.tar.gz" | awk '{print $1}')
+AGY_LINUX_ARM64_SHA256=$(sha256sum "$PAYLOADS/agy_cli_linux_arm64.tar.gz" | awk '{print $1}')
+AGY_MAC_X64_SHA256=$(sha256sum "$PAYLOADS/agy_cli_mac_x64.tar.gz" | awk '{print $1}')
+AGY_MAC_ARM64_SHA256=$(sha256sum "$PAYLOADS/agy_cli_mac_arm64.tar.gz" | awk '{print $1}')
+EOF
+
+  stub_command curl '
+    set -euo pipefail
+    url="" out=""
+    while (($# > 0)); do
+      case "$1" in
+        --output)
+          out="$2"
+          shift 2
+          ;;
+        -*)
+          shift
+          ;;
+        *)
+          url="$1"
+          shift
+          ;;
+      esac
+    done
+    printf "%s\n" "$url" >>"$PAYLOADS/downloads"
+    asset="${url##*/}"
+    cp "$PAYLOADS/$asset" "$out"
+  '
+  export PAYLOADS
 }
 
 @test "unsupported arguments are rejected" {
@@ -15,15 +64,92 @@ setup() {
   [[ "$output" == *"Usage:"* ]]
 }
 
-@test "machine without agy or config directory is skipped cleanly" {
+@test "worker profile without agy or config directory is skipped cleanly without download" {
+  run env DOTFILES_PROFILE=worker bash "$INSTALLER"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Antigravity CLI is not set up on this machine; skipping."* ]]
+  [ ! -e "$HOME/.local/bin/agy" ]
+  [ ! -e "$AGY_CONFIG_DIR" ]
+  [ ! -e "$GEMINI_CONFIG_DIR" ]
+  [ ! -e "$PAYLOADS/downloads" ]
+
+  printf 'worker\n' >"$HOME/.dotfiles-profile"
   run bash "$INSTALLER"
   [ "$status" -eq 0 ]
   [[ "$output" == *"Antigravity CLI is not set up on this machine; skipping."* ]]
-  [ ! -e "$AGY_CONFIG_DIR" ]
-  [ ! -e "$GEMINI_CONFIG_DIR" ]
+  [ ! -e "$PAYLOADS/downloads" ]
 }
 
-@test "with a bare environment, agy in ~/.local/bin is detected and configured" {
+@test "non-worker profile with missing agy reports dry-run bootstrap in check mode without downloading" {
+  run env ARTIFACT_OS=Linux ARTIFACT_ARCH=x86_64 bash "$INSTALLER" --check
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[dry-run] Would bootstrap Antigravity CLI 9.9.9 to $HOME/.local/bin/agy"* ]]
+  [[ "$output" == *"[dry-run] Would update $AGY_CONFIG_DIR/settings.json"* ]]
+  [ ! -e "$HOME/.local/bin/agy" ]
+  [ ! -e "$AGY_CONFIG_DIR/settings.json" ]
+  [ ! -e "$PAYLOADS/downloads" ]
+}
+
+@test "non-worker profile bootstraps verified agy binary without disabling auto-update and converges config" {
+  run env ARTIFACT_OS=Linux ARTIFACT_ARCH=x86_64 bash "$INSTALLER"
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Bootstrapped Antigravity CLI 9.9.9 to $HOME/.local/bin/agy"* ]]
+  [ -x "$HOME/.local/bin/agy" ]
+  [ ! -L "$HOME/.local/bin/agy" ]
+  [ "$("$HOME/.local/bin/agy")" = "native-agy linux x64 disable=unset" ]
+  grep -qx 'https://example.test/agy/agy_cli_linux_x64.tar.gz' "$PAYLOADS/downloads"
+  [ -f "$AGY_CONFIG_DIR/settings.json" ]
+  [ -x "$GEMINI_CONFIG_DIR/hooks/dotfiles-permission-guard.py" ]
+  [ -f "$GEMINI_CONFIG_DIR/hooks.json" ]
+}
+
+@test "bootstrap selects matching asset for Linux arm64 and macOS architectures and rejects unsupported platform" {
+  local case_spec os arch tag
+  for case_spec in \
+    "Linux aarch64 linux arm64" \
+    "Darwin x86_64 mac x64" \
+    "Darwin arm64 mac arm64"; do
+    read -r os arch tag <<<"$case_spec"
+    rm -f "$HOME/.local/bin/agy" "$PAYLOADS/downloads"
+    run env ARTIFACT_OS="$os" ARTIFACT_ARCH="$arch" bash "$INSTALLER"
+    [ "$status" -eq 0 ]
+    [ "$("$HOME/.local/bin/agy")" = "native-agy $tag disable=unset" ]
+  done
+
+  rm -f "$HOME/.local/bin/agy" "$PAYLOADS/downloads"
+  run env ARTIFACT_OS=Linux ARTIFACT_ARCH=ppc64le bash "$INSTALLER"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Unsupported platform"* ]]
+  [ ! -e "$HOME/.local/bin/agy" ]
+}
+
+@test "bootstrap checksum mismatch fails cleanly before publishing agy or settings" {
+  printf 'tampered\n' >>"$PAYLOADS/agy_cli_linux_x64.tar.gz"
+
+  run env ARTIFACT_OS=Linux ARTIFACT_ARCH=x86_64 bash "$INSTALLER"
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"checksum mismatch"* ]]
+  [ ! -e "$HOME/.local/bin/agy" ]
+  [ ! -e "$AGY_CONFIG_DIR/settings.json" ]
+}
+
+@test "existing agy binary is reused without downloading or overwriting" {
+  mkdir -p "$HOME/.local/bin"
+  printf '#!/bin/sh\necho existing-agy\n' >"$HOME/.local/bin/agy"
+  chmod +x "$HOME/.local/bin/agy"
+
+  run env ARTIFACT_OS=Linux ARTIFACT_ARCH=x86_64 bash "$INSTALLER"
+
+  [ "$status" -eq 0 ]
+  [ "$("$HOME/.local/bin/agy")" = "existing-agy" ]
+  [ ! -e "$PAYLOADS/downloads" ]
+  [ -f "$AGY_CONFIG_DIR/settings.json" ]
+}
+
+@test "with a bare environment, existing agy in ~/.local/bin is detected and configured" {
   mkdir -p "$HOME/.local/bin"
   printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/agy"
   chmod +x "$HOME/.local/bin/agy"
@@ -38,7 +164,9 @@ setup() {
 }
 
 @test "fresh install expands __HOME__, preserves auto gating, and sets private permissions" {
-  mkdir -p "$AGY_CONFIG_DIR"
+  mkdir -p "$AGY_CONFIG_DIR" "$HOME/.local/bin"
+  printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/agy"
+  chmod +x "$HOME/.local/bin/agy"
 
   run bash "$INSTALLER"
 
@@ -59,7 +187,9 @@ setup() {
 }
 
 @test "install preserves unrelated settings and hooks and backs up modified files privately" {
-  mkdir -p "$AGY_CONFIG_DIR" "$GEMINI_CONFIG_DIR"
+  mkdir -p "$AGY_CONFIG_DIR" "$GEMINI_CONFIG_DIR" "$HOME/.local/bin"
+  printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/agy"
+  chmod +x "$HOME/.local/bin/agy"
   cat >"$AGY_CONFIG_DIR/settings.json" <<'JSON'
 {
   "model": "Gemini 4 Neon (High)",
@@ -103,7 +233,9 @@ JSON
 }
 
 @test "repeat run is idempotent even after agy-style JSON reformatting" {
-  mkdir -p "$AGY_CONFIG_DIR"
+  mkdir -p "$AGY_CONFIG_DIR" "$HOME/.local/bin"
+  printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/agy"
+  chmod +x "$HOME/.local/bin/agy"
   run bash "$INSTALLER"
   [ "$status" -eq 0 ]
 
@@ -124,7 +256,9 @@ JSON
 }
 
 @test "check mode reports pending updates without writing" {
-  mkdir -p "$AGY_CONFIG_DIR"
+  mkdir -p "$AGY_CONFIG_DIR" "$HOME/.local/bin"
+  printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/agy"
+  chmod +x "$HOME/.local/bin/agy"
 
   run bash "$INSTALLER" --check
 
@@ -137,7 +271,9 @@ JSON
 }
 
 @test "malformed or non-object JSON targets are refused without modification" {
-  mkdir -p "$AGY_CONFIG_DIR" "$GEMINI_CONFIG_DIR"
+  mkdir -p "$AGY_CONFIG_DIR" "$GEMINI_CONFIG_DIR" "$HOME/.local/bin"
+  printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/agy"
+  chmod +x "$HOME/.local/bin/agy"
   printf '{broken\n' >"$AGY_CONFIG_DIR/settings.json"
 
   run bash "$INSTALLER"
@@ -155,7 +291,9 @@ JSON
 }
 
 @test "symlinked destination files are refused" {
-  mkdir -p "$AGY_CONFIG_DIR" "$GEMINI_CONFIG_DIR"
+  mkdir -p "$AGY_CONFIG_DIR" "$GEMINI_CONFIG_DIR" "$HOME/.local/bin"
+  printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/agy"
+  chmod +x "$HOME/.local/bin/agy"
   printf '{}\n' >"$TEST_ROOT/target.json"
   ln -s "$TEST_ROOT/target.json" "$AGY_CONFIG_DIR/settings.json"
 
@@ -169,7 +307,9 @@ JSON
   export HOME="$TEST_ROOT/home with spaces"
   export AGY_CONFIG_DIR="$HOME/.gemini/antigravity-cli"
   export GEMINI_CONFIG_DIR="$HOME/.gemini/config"
-  mkdir -p "$AGY_CONFIG_DIR"
+  mkdir -p "$AGY_CONFIG_DIR" "$HOME/.local/bin"
+  printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/agy"
+  chmod +x "$HOME/.local/bin/agy"
 
   run bash "$INSTALLER"
 

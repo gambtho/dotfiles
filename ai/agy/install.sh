@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Converge Antigravity CLI (agy) permissions, sandbox setting, and PreToolUse hook.
+# Bootstrap Antigravity CLI (agy) when missing on non-worker profiles, and
+# converge permissions, sandbox setting, and PreToolUse hook.
 set -euo pipefail
 
 MODE=apply
@@ -10,6 +11,8 @@ fi
 [[ $# -eq 0 ]] || MODE=check
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+# shellcheck source=libexec/lib/artifacts.sh
+source "$ROOT/libexec/lib/artifacts.sh"
 # shellcheck source=libexec/lib/tool-path.sh
 source "$ROOT/libexec/lib/tool-path.sh"
 prepend_managed_tool_path
@@ -17,10 +20,95 @@ prepend_managed_tool_path
 AGY_CONFIG_DIR="${AGY_CONFIG_DIR:-$HOME/.gemini/antigravity-cli}"
 GEMINI_CONFIG_DIR="${GEMINI_CONFIG_DIR:-$HOME/.gemini/config}"
 BACKUP_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/agy-backups"
+AGY_VERSIONS_FILE="${AGY_VERSIONS_FILE:-$ROOT/config/versions.env}"
 
-if ! command -v agy >/dev/null 2>&1 && [[ ! -d "$AGY_CONFIG_DIR" ]]; then
-  echo "Antigravity CLI is not set up on this machine; skipping."
-  exit 0
+STAGE=""
+cleanup() {
+  [[ -z "$STAGE" ]] || rm -rf -- "$STAGE"
+}
+trap cleanup EXIT
+
+active_profile() {
+  if [[ -n "${DOTFILES_PROFILE:-}" ]]; then
+    printf '%s\n' "$DOTFILES_PROFILE"
+  elif [[ -f "$HOME/.dotfiles-profile" ]]; then
+    tr -d '[:space:]' <"$HOME/.dotfiles-profile"
+  else
+    printf 'personal\n'
+  fi
+}
+
+bootstrap_agy_binary() {
+  local os="${ARTIFACT_OS:-$(uname -s)}"
+  local arch="${ARTIFACT_ARCH:-$(uname -m)}"
+  local asset digest dest="$HOME/.local/bin/agy"
+
+  # shellcheck source=config/versions.env
+  source "$AGY_VERSIONS_FILE"
+
+  case "$os/$arch" in
+    Linux/x86_64)
+      asset=agy_cli_linux_x64.tar.gz
+      digest=$AGY_LINUX_X64_SHA256
+      ;;
+    Linux/aarch64 | Linux/arm64)
+      asset=agy_cli_linux_arm64.tar.gz
+      digest=$AGY_LINUX_ARM64_SHA256
+      ;;
+    Darwin/x86_64)
+      asset=agy_cli_mac_x64.tar.gz
+      digest=$AGY_MAC_X64_SHA256
+      ;;
+    Darwin/arm64 | Darwin/aarch64)
+      asset=agy_cli_mac_arm64.tar.gz
+      digest=$AGY_MAC_ARM64_SHA256
+      ;;
+    *)
+      echo "Unsupported platform for Antigravity CLI bootstrap: $os/$arch" >&2
+      return 1
+      ;;
+  esac
+
+  if [[ "$MODE" == check ]]; then
+    echo "[dry-run] Would bootstrap Antigravity CLI $AGY_VERSION to $dest"
+    return 0
+  fi
+
+  local tool
+  for tool in curl tar; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+      echo "$tool is required to bootstrap Antigravity CLI." >&2
+      return 1
+    fi
+  done
+
+  STAGE=$(mktemp -d)
+  download_verified_artifact "$AGY_RELEASE_BASE/$asset" "$digest" "$STAGE/agy.tar.gz" 0644
+  tar -xzf "$STAGE/agy.tar.gz" -C "$STAGE"
+  if [[ ! -f "$STAGE/antigravity" ]]; then
+    echo "Antigravity CLI archive is missing the antigravity executable." >&2
+    return 1
+  fi
+  chmod 0755 "$STAGE/antigravity"
+  mkdir -p "$(dirname "$dest")"
+  publish_staged_file "$STAGE/antigravity" "$dest"
+  if [[ "$os" == Darwin ]] && command -v xattr >/dev/null 2>&1; then
+    xattr -d com.apple.quarantine "$dest" 2>/dev/null || true
+  fi
+  test -x "$dest"
+  echo "Bootstrapped Antigravity CLI $AGY_VERSION to $dest; later upgrades are handled by agy auto-update or agy update."
+}
+
+PROFILE=$(active_profile)
+if ! command -v agy >/dev/null 2>&1; then
+  if [[ "$PROFILE" == worker ]]; then
+    if [[ ! -d "$AGY_CONFIG_DIR" ]]; then
+      echo "Antigravity CLI is not set up on this machine; skipping."
+      exit 0
+    fi
+  else
+    bootstrap_agy_binary
+  fi
 fi
 
 if ! command -v python3 >/dev/null 2>&1; then
