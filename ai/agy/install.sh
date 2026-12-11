@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bootstrap Antigravity CLI (agy) when missing on non-worker profiles, and
+# Converge the pinned Antigravity CLI (agy) on non-worker profiles, and
 # converge permissions, sandbox setting, and PreToolUse hook.
 set -euo pipefail
 
@@ -22,11 +22,15 @@ GEMINI_CONFIG_DIR="${GEMINI_CONFIG_DIR:-$HOME/.gemini/config}"
 BACKUP_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/agy-backups"
 AGY_VERSIONS_FILE="${AGY_VERSIONS_FILE:-$ROOT/config/versions.env}"
 
+BIN="$HOME/.local/bin/agy"
+STORE="$HOME/.local/share/dotfiles/agy"
 STAGE=""
-BOOTSTRAP_OS=""
-BOOTSTRAP_VERSION=""
+PREVIOUS_LINK=""
+AGY_ACTION=""
 cleanup() {
-  [[ -z "$STAGE" ]] || rm -rf -- "$STAGE"
+  if [[ -n "$STAGE" && $(readlink "$BIN" || true) != "$STAGE/agy" ]]; then
+    rm -rf -- "$STAGE"
+  fi
 }
 trap cleanup EXIT
 
@@ -43,15 +47,7 @@ active_profile() {
 stage_agy_binary() {
   local os="${ARTIFACT_OS:-$(uname -s)}"
   local arch="${ARTIFACT_ARCH:-$(uname -m)}"
-  local asset digest dest="$HOME/.local/bin/agy"
-
-  if [[ -d "$dest" ]]; then
-    echo "Refusing to publish over a directory: $dest" >&2
-    return 1
-  fi
-
-  # shellcheck source=config/versions.env
-  source "$AGY_VERSIONS_FILE"
+  local asset digest tool
 
   case "$os/$arch" in
     Linux/x86_64)
@@ -71,96 +67,144 @@ stage_agy_binary() {
       digest=$AGY_MAC_ARM64_SHA256
       ;;
     *)
-      echo "Unsupported platform for Antigravity CLI bootstrap: $os/$arch" >&2
+      echo "Unsupported platform for Antigravity CLI: $os/$arch" >&2
       return 1
       ;;
   esac
 
-  BOOTSTRAP_OS=$os
-  BOOTSTRAP_VERSION=$AGY_VERSION
-
   if [[ "$MODE" == check ]]; then
-    echo "[dry-run] Would bootstrap Antigravity CLI $AGY_VERSION to $dest"
+    echo "[dry-run] Would $AGY_ACTION Antigravity CLI $AGY_VERSION at $BIN."
     return 0
   fi
 
-  local tool
   for tool in curl tar; do
     if ! command -v "$tool" >/dev/null 2>&1; then
-      echo "$tool is required to bootstrap Antigravity CLI." >&2
+      echo "$tool is required to install Antigravity CLI." >&2
       return 1
     fi
   done
 
-  STAGE=$(mktemp -d)
-  download_verified_artifact "$AGY_RELEASE_BASE/$asset" "$digest" "$STAGE/agy.tar.gz" 0644
+  mkdir -p "$STORE"
+  STAGE=$(mktemp -d "$STORE/$AGY_VERSION.XXXXXX")
+  download_verified_artifact "$AGY_RELEASE_BASE/$asset" "$digest" "$STAGE/agy.tar.gz"
   tar -xzf "$STAGE/agy.tar.gz" -C "$STAGE"
-  if [[ ! -f "$STAGE/antigravity" ]]; then
+  rm -- "$STAGE/agy.tar.gz"
+  if [[ ! -f "$STAGE/antigravity" || -L "$STAGE/antigravity" || ! -x "$STAGE/antigravity" ]]; then
     echo "Antigravity CLI archive is missing the antigravity executable." >&2
     return 1
   fi
-  chmod 0755 "$STAGE/antigravity"
+  if [[ "$os" == Darwin ]] && command -v xattr >/dev/null 2>&1; then
+    xattr -d com.apple.quarantine "$STAGE/antigravity" 2>/dev/null || true
+  fi
+
+  # The updater opt-out travels with the launcher, including in bare shells.
+  # Resolve links as in the lane-worker launcher so the release stays together.
+  rm -f -- "$STAGE/agy"
+  cat >"$STAGE/agy" <<'SCRIPT'
+#!/bin/sh
+export AGY_CLI_DISABLE_AUTO_UPDATE=true
+target=$0
+hops=0
+while [ -L "$target" ]; do
+  hops=$((hops + 1))
+  [ "$hops" -le 40 ] || exit 1
+  next=$(readlink "$target") || exit 1
+  case "$next" in
+    /*) target=$next ;;
+    *) target=$(dirname "$target")/$next ;;
+  esac
+done
+exec "$(dirname "$target")/antigravity" "$@"
+SCRIPT
+  chmod 0755 "$STAGE/agy"
+}
+
+plan_agy_binary() {
+  local link="" relative version found
+  if [[ -d "$BIN" ]]; then
+    echo "Refusing to publish over a directory: $BIN" >&2
+    return 1
+  fi
+  if [[ -L "$BIN" ]]; then
+    link=$(readlink "$BIN")
+  fi
+  relative=${link#"$STORE/"}
+  if [[ "$link" != "$relative" && "$relative" =~ ^([0-9]+\.[0-9]+\.[0-9]+)\.[a-zA-Z0-9]+/agy$ ]]; then
+    version=${BASH_REMATCH[1]}
+    PREVIOUS_LINK=$link
+    local usable=false
+    if [[ -f "$BIN" && -x "$BIN" && -f "${link%/*}/antigravity" && -x "${link%/*}/antigravity" ]]; then
+      usable=true
+    fi
+    if cli_version_is_newer "$version" "$AGY_VERSION"; then
+      if [[ "$usable" != true ]]; then
+        echo "Antigravity CLI $version is broken; restore it or move $BIN aside to use $AGY_VERSION." >&2
+        return 1
+      fi
+      echo "Leaving Antigravity CLI $version in place; not downgrading to $AGY_VERSION."
+    elif [[ "$version" != "$AGY_VERSION" ]]; then
+      AGY_ACTION=upgrade
+    elif [[ "$usable" != true ]]; then
+      AGY_ACTION=repair
+    else
+      echo "Antigravity CLI $version is at the pin."
+    fi
+  elif [[ -e "$BIN" || -L "$BIN" ]]; then
+    if [[ ! -f "$BIN" || ! -x "$BIN" ]]; then
+      echo "Existing entry at $BIN is not a runnable executable; remove or repair it and rerun." >&2
+      return 1
+    fi
+    echo "Leaving external Antigravity CLI at $BIN; move it aside to use the managed pin."
+  elif found=$(command -v agy); then
+    echo "Leaving external Antigravity CLI at $found; remove it from PATH to use the managed pin."
+  else
+    AGY_ACTION=install
+  fi
 }
 
 publish_agy_binary() {
-  local dest="$HOME/.local/bin/agy" dest_dir staged_bin link_status=0
-  if [[ -d "$dest" ]]; then
-    echo "Refusing to publish over a directory: $dest" >&2
-    return 1
-  fi
-  dest_dir=$(dirname "$dest")
-  mkdir -p "$dest_dir"
-  staged_bin=$(mktemp "$dest_dir/.agy.bootstrap.XXXXXX")
-  cp "$STAGE/antigravity" "$staged_bin"
-  chmod 0755 "$staged_bin"
-  if python3 -c '
-import os, sys
-try:
-    os.link(sys.argv[1], sys.argv[2])
-except FileExistsError:
-    sys.exit(17)
-' "$staged_bin" "$dest"; then
-    link_status=0
-  else
-    link_status=$?
-  fi
-  rm -f -- "$staged_bin"
+  local status
+  mkdir -p "${BIN%/*}"
+  if python3 - "$BIN" "$PREVIOUS_LINK" "$STAGE/agy" <<'PY'; then
+import os
+import sys
+import tempfile
+from pathlib import Path
 
-  if ((link_status == 17)); then
-    if [[ -d "$dest" ]]; then
-      echo "Refusing to publish over a directory: $dest" >&2
-      return 1
+bin_path, previous, target = sys.argv[1:]
+if not previous:
+    try:
+        os.symlink(target, bin_path)
+    except FileExistsError:
+        sys.exit(17)
+else:
+    with tempfile.TemporaryDirectory(prefix=".agy-", dir=os.path.dirname(bin_path)) as tmp:
+        staged = Path(tmp) / "agy"
+        staged.symlink_to(target)
+        if not os.path.islink(bin_path) or os.readlink(bin_path) != previous:
+            sys.exit(f"Antigravity CLI destination changed during install: {bin_path}; rerun to reconcile.")
+        os.replace(staged, bin_path)
+PY
+    STAGE=""
+    echo "Antigravity CLI $AGY_VERSION installed at $BIN (background updates disabled)."
+  else
+    status=$?
+    if ((status != 17)); then
+      return "$status"
     fi
-    if [[ -f "$dest" && -x "$dest" ]]; then
-      echo "Antigravity CLI already exists at $dest; leaving it untouched."
+    if [[ -f "$BIN" && -x "$BIN" ]]; then
+      echo "Antigravity CLI already exists at $BIN; leaving it untouched."
       return 0
     fi
-    echo "Existing entry at $dest is not a runnable executable; remove or repair $dest and rerun." >&2
+    echo "Existing entry at $BIN is not a runnable executable; remove or repair it and rerun." >&2
     return 1
   fi
-  ((link_status == 0)) || return "$link_status"
-
-  if [[ "$BOOTSTRAP_OS" == Darwin ]] && command -v xattr >/dev/null 2>&1; then
-    xattr -d com.apple.quarantine "$dest" 2>/dev/null || true
-  fi
-  [[ -f "$dest" && ! -L "$dest" && -x "$dest" ]] || {
-    echo "Published Antigravity CLI at $dest is not a regular executable file." >&2
-    return 1
-  }
-  echo "Bootstrapped Antigravity CLI $BOOTSTRAP_VERSION to $dest; later upgrades are handled by agy auto-update or agy update."
 }
 
 PROFILE=$(active_profile)
-NEED_BOOTSTRAP=false
-if ! command -v agy >/dev/null 2>&1; then
-  if [[ "$PROFILE" == worker ]]; then
-    if [[ ! -d "$AGY_CONFIG_DIR" ]]; then
-      echo "Antigravity CLI is not set up on this machine; skipping."
-      exit 0
-    fi
-  else
-    NEED_BOOTSTRAP=true
-  fi
+if [[ "$PROFILE" == worker ]] && ! command -v agy >/dev/null 2>&1 && [[ ! -d "$AGY_CONFIG_DIR" ]]; then
+  echo "Antigravity CLI is not set up on this machine; skipping."
+  exit 0
 fi
 
 if ! command -v python3 >/dev/null 2>&1; then
@@ -168,8 +212,15 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
-if [[ "$NEED_BOOTSTRAP" == true ]]; then
-  stage_agy_binary
+if [[ "$PROFILE" != worker ]]; then
+  # shellcheck source=config/versions.env
+  source "$AGY_VERSIONS_FILE"
+  # shellcheck source=libexec/lib/cli-version.sh
+  source "$ROOT/libexec/lib/cli-version.sh"
+  plan_agy_binary
+  if [[ -n "$AGY_ACTION" ]]; then
+    stage_agy_binary
+  fi
 fi
 
 # Note: ~/.gemini/config/hooks.json applies globally across Antigravity CLI,
@@ -496,6 +547,6 @@ except BaseException:
 print("Restart agy to load the updated settings and hooks.")
 PY
 
-if [[ "$MODE" == apply && "$NEED_BOOTSTRAP" == true ]]; then
+if [[ "$MODE" == apply && -n "$AGY_ACTION" ]]; then
   publish_agy_binary
 fi

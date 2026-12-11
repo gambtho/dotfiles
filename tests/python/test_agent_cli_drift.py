@@ -37,6 +37,20 @@ class ReleaseTest(unittest.TestCase):
             (name, "1.2.0", "1.10.0", "2026-12-03") for name, _ in drift.NPM.values()
         ])
 
+    def test_weekly_issue_reports_an_antigravity_pin_behind(self):
+        pins = dict.fromkeys((*drift.NPM, "AGY_VERSION"), "1.5.23")
+        with (
+            patch.object(drift, "npm_releases", return_value={"1.5.23": "2026-12-01T00:00:00Z"}),
+            patch.object(drift, "agy_releases", return_value={"1.6.0": "2026-12-03T00:00:00Z"}),
+        ):
+            findings = drift.scan(pins, datetime(2026, 12, 10, tzinfo=timezone.utc))
+        self.assertEqual([item[:4] for item in findings], [
+            ("Antigravity", "1.5.23", "1.6.0", "2026-12-03"),
+        ])
+        with patch.object(drift, "find_open_issue", return_value=None), patch.object(drift, "request_json") as write:
+            drift.sync_issue(findings, "owner/repo", "token")
+        self.assertIn("| [Antigravity](", write.call_args.kwargs["payload"]["body"])
+
     def test_antigravity_uses_only_published_stable_releases(self):
         def release(tag, *, draft=False, prerelease=False):
             return {"tag_name": tag, "published_at": "2026-12-01T00:00:00Z",

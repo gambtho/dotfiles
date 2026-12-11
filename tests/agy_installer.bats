@@ -84,25 +84,67 @@ EOF
   run env ARTIFACT_OS=Linux ARTIFACT_ARCH=x86_64 bash "$INSTALLER" --check
 
   [ "$status" -eq 0 ]
-  [[ "$output" == *"[dry-run] Would bootstrap Antigravity CLI 9.9.9 to $HOME/.local/bin/agy"* ]]
+  [[ "$output" == *"[dry-run] Would install Antigravity CLI 9.9.9 at $HOME/.local/bin/agy"* ]]
   [[ "$output" == *"[dry-run] Would update $AGY_CONFIG_DIR/settings.json"* ]]
   [ ! -e "$HOME/.local/bin/agy" ]
   [ ! -e "$AGY_CONFIG_DIR/settings.json" ]
   [ ! -e "$PAYLOADS/downloads" ]
 }
 
-@test "non-worker profile bootstraps verified agy binary without disabling auto-update and converges config" {
+@test "non-worker profile installs verified agy with background updates disabled and converges config" {
   run env ARTIFACT_OS=Linux ARTIFACT_ARCH=x86_64 bash "$INSTALLER"
 
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Bootstrapped Antigravity CLI 9.9.9 to $HOME/.local/bin/agy"* ]]
+  [[ "$output" == *"Antigravity CLI 9.9.9 installed at $HOME/.local/bin/agy (background updates disabled)."* ]]
   [ -x "$HOME/.local/bin/agy" ]
-  [ ! -L "$HOME/.local/bin/agy" ]
-  [ "$("$HOME/.local/bin/agy")" = "native-agy linux x64 disable=unset" ]
+  [ -L "$HOME/.local/bin/agy" ]
+  run env -i HOME="$HOME" PATH=/usr/bin:/bin "$HOME/.local/bin/agy"
+  [ "$status" -eq 0 ]
+  [ "$output" = "native-agy linux x64 disable=true" ]
   grep -qx 'https://example.test/agy/agy_cli_linux_x64.tar.gz' "$PAYLOADS/downloads"
   [ -f "$AGY_CONFIG_DIR/settings.json" ]
   [ -x "$GEMINI_CONFIG_DIR/hooks/dotfiles-permission-guard.py" ]
   [ -f "$GEMINI_CONFIG_DIR/hooks.json" ]
+}
+
+@test "managed agy upgrades on pin changes, is idempotent, repairs broken links, and does not downgrade" {
+  local launcher="$HOME/.local/bin/agy" old current
+  export ARTIFACT_OS=Linux ARTIFACT_ARCH=x86_64
+  run bash "$INSTALLER"
+  [ "$status" -eq 0 ]
+  old=$(readlink "$launcher")
+
+  printf '\nAGY_VERSION=9.10.0\n' >>"$AGY_VERSIONS_FILE"
+  run bash "$INSTALLER" --check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Would upgrade Antigravity CLI 9.10.0"* ]]
+  [ "$(readlink "$launcher")" = "$old" ]
+  [ "$(wc -l <"$PAYLOADS/downloads")" -eq 1 ]
+
+  run bash "$INSTALLER"
+  [ "$status" -eq 0 ]
+  current=$(readlink "$launcher")
+  [[ "$current" == */9.10.0.*/agy ]]
+  [ -x "$old" ]
+  [ "$("$launcher")" = "native-agy linux x64 disable=true" ]
+  run bash "$INSTALLER"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"9.10.0 is at the pin"* ]]
+
+  printf '\nAGY_VERSION=9.9.9\n' >>"$AGY_VERSIONS_FILE"
+  run bash "$INSTALLER"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"not downgrading to 9.9.9"* ]]
+  [ "$(readlink "$launcher")" = "$current" ]
+  [ "$(wc -l <"$PAYLOADS/downloads")" -eq 2 ]
+
+  rm "$current"
+  printf '\nAGY_VERSION=9.10.0\n' >>"$AGY_VERSIONS_FILE"
+  run bash "$INSTALLER"
+  [ "$status" -eq 0 ]
+  [ -x "$launcher" ]
+  [ "$(readlink "$launcher")" != "$current" ]
+  [ "$(wc -l <"$PAYLOADS/downloads")" -eq 3 ]
 }
 
 @test "bootstrap selects matching asset for Linux arm64 and macOS architectures and rejects unsupported platform" {
@@ -115,7 +157,7 @@ EOF
     rm -f "$HOME/.local/bin/agy" "$PAYLOADS/downloads"
     run env ARTIFACT_OS="$os" ARTIFACT_ARCH="$arch" bash "$INSTALLER"
     [ "$status" -eq 0 ]
-    [ "$("$HOME/.local/bin/agy")" = "native-agy $tag disable=unset" ]
+    [ "$("$HOME/.local/bin/agy")" = "native-agy $tag disable=true" ]
   done
 
   rm -f "$HOME/.local/bin/agy" "$PAYLOADS/downloads"
