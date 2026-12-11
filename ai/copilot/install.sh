@@ -61,9 +61,10 @@ install_copilot() (
 
 target="$HOME/.local/bin/copilot"
 cli=""
-if [[ -e "$target" || -L "$target" ]]; then
+# A dangling local link is a missing install; replace it with the pinned binary.
+if [[ -e "$target" ]]; then
   cli=$target
-else
+elif [[ ! -L "$target" ]]; then
   cli=$(command -v copilot || true)
 fi
 have=""

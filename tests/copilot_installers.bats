@@ -58,11 +58,32 @@ SCRIPT
   run bash "$installer"
   [ "$status" -eq 0 ]
   [[ "$output" == *"at the pin"* ]]
-  fake_copilot "$target" 99.0.0
+  fake_copilot "$TEST_ROOT/newer" 99.0.0
+  rm "$target"
+  ln -s "$TEST_ROOT/newer" "$target"
   run bash "$installer"
   [ "$status" -eq 0 ]
   [[ "$output" == *"not downgrading"* ]]
+  [ "$(readlink "$target")" = "$TEST_ROOT/newer" ]
   [ ! -e "$TEST_ROOT/downloads" ]
+}
+
+@test "Copilot previews and repairs a dangling local symlink" {
+  mkdir -p "${target%/*}"
+  ln -s "$TEST_ROOT/missing" "$target"
+
+  run bash "$installer" --check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[dry-run] Would install Copilot CLI $COPILOT_CLI_VERSION"* ]]
+  [ "$(readlink "$target")" = "$TEST_ROOT/missing" ]
+  [ ! -e "$TEST_ROOT/downloads" ]
+
+  run bash "$installer"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"previous: none"* ]]
+  [ ! -L "$target" ]
+  cmp "$target" "$TEST_ROOT/copilot"
+  [ "$(<"$TEST_ROOT/auto-update")" = false ]
 }
 
 @test "Copilot refuses corrupt downloads without changing an existing binary" {
