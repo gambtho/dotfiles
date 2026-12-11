@@ -265,20 +265,11 @@ JS
           "PI_REASONING_LEVEL",
           "PI_PROVIDER PI_MODEL",
           "PI_PROVIDER PI_MODEL PI_REASONING_LEVEL",
-          "XDG_CONFIG_HOME PI_CODING_AGENT_DIR",
-          "HERDR_ENV",
-          "HERDR_SESSION",
-          "HERDR_SOCKET_PATH",
-          "HERDR_PANE_ID",
-          "HERDR_WORKSPACE_ID",
-          "HERDR_WORKSPACE_ID PI_PROVIDER PI_MODEL",
-          "HERDR_PANE_ID HERDR_ENV",
-          "HERDR_PANE_ID HERDR_WORKSPACE_ID",
-          "HERDR_ENV HERDR_SESSION HERDR_SOCKET_PATH HERDR_PANE_ID HERDR_WORKSPACE_ID"
+          "XDG_CONFIG_HOME PI_CODING_AGENT_DIR"
         ][]; "\($program) \(.)" as $command | $bash[$command] == "allow"
           and ($bash | has($command + "*") | not)))
       and ([$bash | to_entries[] | select(.value == "allow"
-        and (.key | startswith("printenv ") or startswith("/usr/bin/printenv ")))] | length) == 30
+        and (.key | startswith("printenv ") or startswith("/usr/bin/printenv ")))] | length) == 12
       and ([$bash | keys[] | select(contains("ls-remote"))] | length == 0)
       and ($bash | has("gh api *") | not)
       and ($bash | has("*/gh api *") | not)

@@ -11,7 +11,7 @@ setup() {
     "$AGENT/extensions" "$AGENT/agents" \
     "$AGENT/extensions/pi-permission-system" "$XDG_STATE_HOME"
   cp "$REPO_ROOT/tools/lane-worker/worker-health.py" "$FIXTURE/tools/lane-worker/"
-  for name in herdr-agent-state.ts herdr-prompt-state.ts rex-agent-state.ts lane-native-editor.ts lane-permissions.ts worktree-guard.ts; do
+  for name in pi-agent-state.ts pi-prompt-state.ts rex-agent-state.ts lane-native-editor.ts lane-permissions.ts worktree-guard.ts; do
     : >"$FIXTURE/ai/pi/extensions/$name"
     ln -s "$FIXTURE/ai/pi/extensions/$name" "$AGENT/extensions/$name"
   done
@@ -42,11 +42,13 @@ PI
   chmod 600 "$AGENT/auth.json"
 
   stub_command gh 'exit 0'
-  stub_command systemctl '[[ "${1:-} ${2:-} ${3:-}" == "--user is-active --quiet" ]] || exit 0; exit 0'
+  stub_command systemctl 'exit 3'
+  stub_command launchctl 'exit 3'
+  stub_command rex '[[ "$*" == "--autostart=false --timeout 2s whoami --json" ]] || exit 2
+printf "%s\n" '\''{"endpoint":"unix:///local/rex/server.sock","rex_version":"1.0.1","session_count":0}'\'''
   stub_command pgrep 'exit 1'
   stub_command node 'exit 0'
   ln -s /usr/bin/python3 "$STUB_BIN/python3"
-  export WORKER_HEALTH_OS=Linux
   export WORKER_HEALTH_STATE_DIR="$XDG_STATE_HOME/dotfiles-worker-health"
   export WORKER_HEALTH_DISK_FLOOR_GIB=0
   SCRIPT="$FIXTURE/tools/lane-worker/worker-health.py"
@@ -69,11 +71,11 @@ json_status() {
     <"$WORKER_HEALTH_STATE_DIR/worker-health.json"
 }
 
-@test "worker health reports every check and writes secret-free JSON" {
+@test "a Rex-only worker reports healthy and writes secret-free JSON" {
   run env PATH="$STUB_BIN:/usr/bin:/bin" /usr/bin/python3 "$SCRIPT"
 
   [ "$status" -eq 0 ]
-  for check in pi-version pi-resources pi-repair pi-auth gh-auth herdr node-python disk; do
+  for check in pi-version pi-resources pi-repair pi-auth gh-auth rex node-python disk; do
     [[ "$output" == *"ok $check"* ]]
   done
   [[ "$output" == *'"overall": "ok"'* ]]
@@ -351,67 +353,35 @@ SH
   ! grep -Fq hidden-auth-detail <<<"$output"
 }
 
-@test "legacy Herdr systemd unit is active" {
-  stub_command systemctl '[[ "$*" == "--user is-active --quiet dotfiles-herdr.service" ]] || exit 3; exit 0'
-
-  run env PATH="$STUB_BIN:/usr/bin:/bin" /usr/bin/python3 "$SCRIPT"
-
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"ok herdr"* ]]
-}
-
-@test "lane-owned Herdr systemd unit is active" {
-  stub_command systemctl 'case "$*" in "--user is-active --quiet dotfiles-herdr.service") exit 3 ;; "--user list-units --type=service --state=active --plain --no-legend lanes-herdr-*.service") printf "%s\n" "lanes-herdr-0123456789abcdef.service loaded active running lanes Herdr server" ;; *) exit 3 ;; esac'
-
-  run env PATH="$STUB_BIN:/usr/bin:/bin" /usr/bin/python3 "$SCRIPT"
-
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"ok herdr"* ]]
-}
-
-@test "malformed lane-owned Herdr unit is not active" {
-  stub_command systemctl 'case "$*" in "--user is-active --quiet dotfiles-herdr.service") exit 3 ;; *) printf "%s\n" "lanes-herdr-1234.service loaded active running not a lane Herdr server" ;; esac'
-
-  run env PATH="$STUB_BIN:/usr/bin:/bin" /usr/bin/python3 "$SCRIPT"
-
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"needs owner herdr"* ]]
-}
-
-@test "inactive Herdr unit is needs owner" {
-  stub_command systemctl 'exit 3'
-
-  run env PATH="$STUB_BIN:/usr/bin:/bin" /usr/bin/python3 "$SCRIPT"
-
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"needs owner herdr"* ]]
-}
-
-@test "legacy launchd Herdr job is active" {
+@test "a Herdr-only service signal does not satisfy worker health" {
+  stub_command systemctl '[[ "$*" == "--user is-active --quiet dotfiles-herdr.service" ]]'
   stub_command launchctl $'printf -- "1234\\t0\\tio.herdr.server\\n"'
+  stub_command rex 'echo hidden-rex-detail >&2; exit 1'
 
-  run env WORKER_HEALTH_OS=Darwin PATH="$STUB_BIN:/usr/bin:/bin" /usr/bin/python3 "$SCRIPT"
-
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"ok herdr"* ]]
-}
-
-@test "lane-owned launchd Herdr job is active" {
-  stub_command launchctl $'printf -- "1234\\t0\\tlanes.herdr.0123456789abcdef\\n"'
-
-  run env WORKER_HEALTH_OS=Darwin PATH="$STUB_BIN:/usr/bin:/bin" /usr/bin/python3 "$SCRIPT"
-
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"ok herdr"* ]]
-}
-
-@test "crashed launchd Herdr job is not active" {
-  stub_command launchctl $'printf -- "-\\t78\\tio.herdr.server\\n"'
-
-  run env WORKER_HEALTH_OS=Darwin PATH="$STUB_BIN:/usr/bin:/bin" /usr/bin/python3 "$SCRIPT"
-
+  run env PATH="$STUB_BIN:/usr/bin:/bin" /usr/bin/python3 "$SCRIPT"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"needs owner herdr"* ]]
+  [[ "$output" == *"needs owner rex"* ]]
+  ! grep -Fq hidden-rex-detail <<<"$output"
+}
+
+@test "worker health ignores a remote Rex endpoint" {
+  stub_command rex 'printf "%s\n" '\''{"endpoint":"https://remote.example.test","rex_version":"1.0.1"}'\'''
+  run env PATH="$STUB_BIN:/usr/bin:/bin" /usr/bin/python3 "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"needs owner rex"* ]]
+}
+
+@test "timer delegates local socket discovery to Rex without inherited server selectors" {
+  stub_command rex '[[ "$*" == "--autostart=false --timeout 2s whoami --json" ]] || exit 2
+[[ -z ${REX_SERVER+x}${REX_BLOCK+x}${REX_CLIENT+x}${REX_HOME+x} ]] || exit 3
+[[ ${REX_RUNTIME_DIR:-} == "$HOME/runtime" ]] || exit 4
+printf "%s\n" '\''{"endpoint":"unix:///local/rex/server.sock"}'\'''
+
+  run env -u XDG_RUNTIME_DIR PATH="$STUB_BIN:/usr/bin:/bin" \
+    REX_SERVER=remote REX_BLOCK=stale REX_CLIENT=stale REX_HOME=stale REX_RUNTIME_DIR="$HOME/runtime" \
+    /usr/bin/python3 "$SCRIPT" --timer
+  [ "$status" -eq 0 ]
+  grep -Fq 'ok rex' "$WORKER_HEALTH_STATE_DIR/worker-health.log"
 }
 
 @test "timer mode appends output to the selected state log" {

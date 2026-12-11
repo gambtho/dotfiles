@@ -76,15 +76,14 @@ make -C ~/.dotfiles worker-health
 
 The check reports one `ok`, `repaired`, `deferred`, or `needs owner` line for Pi,
 its authored links and permission rules, Copilot sign-in shape, `gh` auth, the
-Herdr unit, `node`/`python3`, and disk space. Pi version is checked against the
-release selected in its managed install metadata. Auth checks parse only the
+local Rex socket, `node`/`python3`, and disk space. Pi version is checked against
+the release selected in its managed install metadata. Auth checks parse only the
 shape of the local Copilot entry; they never print or copy credential values.
 Disk must stay above the 10 GiB fleet floor; `WORKER_HEALTH_DISK_FLOOR_GIB` can
-override that value for a deliberately isolated check. On Linux, the Herdr check
-accepts either the legacy `dotfiles-herdr.service` or a lane-managed
-`lanes-herdr-<16 hex>.service`. On macOS, it recognizes active labels with a
-delimited `herdr` token, including the legacy `io.herdr.server` and lane-managed
-`lanes.herdr.<16 hex>` labels.
+override that value for a deliberately isolated check. Rex must be on the worker
+PATH (including the timer's PATH). Health uses the Rex CLI's local socket lookup
+on Linux and macOS, honors `REX_RUNTIME_DIR` if the job has it, and ignores remote
+server selectors. It does not autostart Rex or require open sessions.
 
 If a Pi install or managed link is missing, the check runs only `ai/pi/install.sh`
 when no Pi process is running. That restores Pi's packages and authored resources
@@ -322,7 +321,7 @@ there. If the reload fails, the next run tries it again.
 ### The docker group needs a new login
 
 The script adds you to the `docker` group, but only sessions that start after
-that have it. Until then `docker` needs `sudo`. Lanes run under Herdr, which can
+that have it. Until then `docker` needs `sudo`. The worker's terminal server can
 outlive a login as a user service, so the simplest step is a reboot. Then check,
 from a lane or a new login:
 

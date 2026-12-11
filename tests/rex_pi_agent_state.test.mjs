@@ -5,20 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import installPiPromptState from "../ai/pi/extensions/herdr-prompt-state.ts";
+import installPiPromptState from "../ai/pi/extensions/pi-prompt-state.ts";
+import installPiAgentState from "../ai/pi/extensions/pi-agent-state.ts";
 import installRexAgentState, {
   rexProgramStatusReport,
 } from "../ai/pi/extensions/rex-agent-state.ts";
-
-for (const name of [
-  "HERDR_ENV",
-  "HERDR_SOCKET_PATH",
-  "HERDR_PANE_ID",
-  "REX_BLOCK",
-]) {
-  delete process.env[name];
-}
-const { default: installPiAgentState } = await import("../ai/pi/extensions/herdr-agent-state.ts");
 
 let harnessNumber = 0;
 
@@ -61,7 +52,7 @@ function createHarness({ agentEnv } = {}) {
   };
 
   installPiPromptState(pi);
-  installPiAgentState(pi, { env: agentEnv });
+  installPiAgentState(pi, { env: agentEnv ?? {} });
   installRexAgentState(pi, {
     env: { REX_BLOCK: rexBlock },
     isTTY: () => true,
@@ -372,19 +363,17 @@ test("no lane card leaves the Rex turn done", async () => {
   assert.equal(writes.at(-1), rexProgramStatusReport({ state: "done" }));
 });
 
-test("lane cards do not change the shared state on Herdr", async () => {
-  const { cwd, cardPath } = createLaneWorkspace("herdr-question-card-");
-  const { lifecycle, writes, stateEvents } = createHarness({
-    agentEnv: { HERDR_ENV: "1", REX_BLOCK: "inherited-block" },
-  });
-  const ctx = laneContext(cwd, "session-herdr-card");
+test("lane cards do not change shared state without a Rex block", async () => {
+  const { cwd, cardPath } = createLaneWorkspace();
+  const { lifecycle, writes, stateEvents } = createHarness();
+  const ctx = laneContext(cwd, "session-no-rex-block");
 
   await lifecycle.get("session_start")({ reason: "new" }, ctx);
   lifecycle.get("agent_start")({}, { ...ctx, isIdle: () => false });
   writeFileSync(cardPath, JSON.stringify({
     id: "00000000-0000-4000-8000-000000000004",
     lane: "example-42",
-    question: "Ignore for Herdr?",
+    question: "Ignore without a Rex block?",
   }));
   lifecycle.get("agent_settled")({}, ctx);
 

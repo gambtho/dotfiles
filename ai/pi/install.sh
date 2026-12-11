@@ -38,7 +38,7 @@ WEB_CONFIG_PATH=""
 AMP_SETTINGS_PATH=""
 CANONICAL_DOTFILES_ROOT=""
 MANAGED_SOURCE_ROOTS=()
-managed_extensions=(herdr-agent-state.ts herdr-prompt-state.ts rex-agent-state.ts lane-native-editor.ts lane-permissions.ts worktree-guard.ts)
+managed_extensions=(pi-agent-state.ts pi-prompt-state.ts rex-agent-state.ts lane-native-editor.ts lane-permissions.ts worktree-guard.ts)
 
 usage() {
   printf 'usage: %s [--check]\n' "$0"

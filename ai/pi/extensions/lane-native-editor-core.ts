@@ -232,9 +232,6 @@ function isTerminalCellSizeResponse(data: string): boolean {
 export function laneSessionBackendKey(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): string | undefined {
-  if (env.HERDR_ENV === "1" && env.HERDR_WORKSPACE_ID && env.HERDR_PANE_ID) {
-    return JSON.stringify(["herdr", env.HERDR_WORKSPACE_ID, env.HERDR_PANE_ID]);
-  }
   if (env.REX_BLOCK) return JSON.stringify(["rex", env.REX_BLOCK]);
   return undefined;
 }
