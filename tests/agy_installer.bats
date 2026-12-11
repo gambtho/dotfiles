@@ -555,6 +555,40 @@ PY
   [ "$("$HOME/.local/bin/agy")" = "lane-worker-agy" ]
 }
 
+@test "host upgrade preserves another writer's launcher published before it acquires the lock" {
+  local bin="$HOME/.local/bin/agy"
+  local old="$HOME/.local/share/dotfiles/agy/0.0.1.old/agy"
+  mkdir -p "${bin%/*}" "${old%/*}" "$TEST_ROOT/competing-publish"
+  ln -s "$old" "$bin"
+  export FIXTURE_EXTERNAL="$TEST_ROOT/competing-publish/agy"
+  printf '#!/bin/sh\necho external-agy\n' >"$FIXTURE_EXTERNAL"
+  chmod +x "$FIXTURE_EXTERNAL"
+  cat >"$TEST_ROOT/competing-publish/sitecustomize.py" <<'PY'
+import fcntl
+import os
+import subprocess
+import sys
+
+flock = fcntl.flock
+
+def publish_first(fd, operation):
+    if sys.argv[0].endswith("/agy-launcher.py") and sys.argv[1] == "publish":
+        env = dict(os.environ)
+        del env["PYTHONPATH"]
+        subprocess.run([sys.executable, *sys.argv[:4], env["FIXTURE_EXTERNAL"]],
+                       env=env, check=True, timeout=10)
+    return flock(fd, operation)
+
+fcntl.flock = publish_first
+PY
+  run env PYTHONPATH="$TEST_ROOT/competing-publish" ARTIFACT_OS=Linux ARTIFACT_ARCH=x86_64 bash "$INSTALLER"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Antigravity CLI destination changed during install"* ]]
+  [ "$(readlink "$bin")" = "$FIXTURE_EXTERNAL" ]
+  [ "$("$bin")" = "external-agy" ]
+  [ -z "$(find "$HOME/.local/share/dotfiles/agy" -name '9.9.9.*')" ]
+}
+
 @test "worker profile file wins over an inherited non-worker DOTFILES_PROFILE" {
   printf 'worker\n' >"$HOME/.dotfiles-profile"
   run env DOTFILES_PROFILE=personal bash "$INSTALLER"

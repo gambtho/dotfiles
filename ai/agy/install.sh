@@ -25,7 +25,7 @@ AGY_VERSIONS_FILE="${AGY_VERSIONS_FILE:-$ROOT/config/versions.env}"
 BIN="$HOME/.local/bin/agy"
 STORE="$HOME/.local/share/dotfiles/agy"
 STAGE=""
-PREVIOUS_LINK=""
+AGY_LAUNCHER="$ROOT/libexec/lib/agy-launcher.py"
 AGY_ACTION=""
 cleanup() {
   if [[ -n "$STAGE" && $(readlink "$BIN" || true) != "$STAGE/agy" ]]; then
@@ -131,7 +131,6 @@ plan_agy_binary() {
   relative=${link#"$STORE/"}
   if [[ "$link" != "$relative" && "$relative" =~ ^([0-9]+\.[0-9]+\.[0-9]+)\.[a-zA-Z0-9]+/agy$ ]]; then
     version=${BASH_REMATCH[1]}
-    PREVIOUS_LINK=$link
     local usable=false
     if [[ -f "$BIN" && -x "$BIN" && -f "${link%/*}/antigravity" && -x "${link%/*}/antigravity" ]]; then
       usable=true
@@ -165,26 +164,7 @@ plan_agy_binary() {
 publish_agy_binary() {
   local status
   mkdir -p "${BIN%/*}"
-  if python3 - "$BIN" "$PREVIOUS_LINK" "$STAGE/agy" <<'PY'; then
-import os
-import sys
-import tempfile
-from pathlib import Path
-
-bin_path, previous, target = sys.argv[1:]
-if not previous:
-    try:
-        os.symlink(target, bin_path)
-    except FileExistsError:
-        sys.exit(17)
-else:
-    with tempfile.TemporaryDirectory(prefix=".agy-", dir=os.path.dirname(bin_path)) as tmp:
-        staged = Path(tmp) / "agy"
-        staged.symlink_to(target)
-        if not os.path.islink(bin_path) or os.readlink(bin_path) != previous:
-            sys.exit(f"Antigravity CLI destination changed during install: {bin_path}; rerun to reconcile.")
-        os.replace(staged, bin_path)
-PY
+  if python3 "$AGY_LAUNCHER" publish "$BIN" "$AGY_LINK_SNAPSHOT" "$STAGE/agy"; then
     STAGE=""
     echo "Antigravity CLI $AGY_VERSION installed at $BIN (background updates disabled)."
   else
@@ -217,8 +197,16 @@ if [[ "$PROFILE" != worker ]]; then
   source "$AGY_VERSIONS_FILE"
   # shellcheck source=libexec/lib/cli-version.sh
   source "$ROOT/libexec/lib/cli-version.sh"
+  if [[ "$MODE" == apply ]]; then
+    AGY_LINK_SNAPSHOT=$(python3 "$AGY_LAUNCHER" snapshot "$BIN")
+  fi
   plan_agy_binary
   if [[ -n "$AGY_ACTION" ]]; then
+    if [[ "$MODE" == apply ]] && { [[ "$AGY_ACTION" == install && "$AGY_LINK_SNAPSHOT" != missing ]] ||
+      [[ "$AGY_ACTION" != install && "$AGY_LINK_SNAPSHOT" == missing ]]; }; then
+      echo "Antigravity CLI destination changed during planning: $BIN; rerun to reconcile." >&2
+      exit 1
+    fi
     stage_agy_binary
   fi
 fi
