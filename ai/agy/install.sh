@@ -280,31 +280,37 @@ def validate_regular_target(path: Path) -> None:
         raise SystemExit(f"Refusing to manage non-regular target: {path}")
 
 
-def stat_snapshot(path: Path) -> tuple[int, int, int, int] | None:
+class ConcurrentModification(SystemExit):
+    pass
+
+
+Snapshot = tuple[int, int, int, int, int]
+
+
+def file_identity(st: os.stat_result) -> Snapshot:
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_mode)
+
+
+def stat_snapshot(path: Path) -> Snapshot | None:
     try:
         st = os.lstat(path)
     except FileNotFoundError:
         return None
     if not stat.S_ISREG(st.st_mode):
         raise SystemExit(f"Refusing to manage non-regular target: {path}")
-    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+    return file_identity(st)
 
 
-def assert_unchanged(path: Path, expected_snapshot: tuple[int, int, int, int] | None) -> None:
+def assert_unchanged(path: Path, expected_snapshot: Snapshot | None) -> None:
     try:
-        st = os.lstat(path)
-    except FileNotFoundError:
-        if expected_snapshot is not None:
-            raise SystemExit(f"Concurrent modification detected on {path}; refusing to overwrite.")
-        return
-    if not stat.S_ISREG(st.st_mode):
-        raise SystemExit(f"Concurrent modification detected on {path}; refusing to overwrite.")
-    current = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+        current = stat_snapshot(path)
+    except SystemExit as exc:
+        raise ConcurrentModification(f"Concurrent modification detected on {path}; refusing to overwrite.") from exc
     if current != expected_snapshot:
-        raise SystemExit(f"Concurrent modification detected on {path}; refusing to overwrite.")
+        raise ConcurrentModification(f"Concurrent modification detected on {path}; refusing to overwrite.")
 
 
-def read_json_object(path: Path) -> tuple[dict, bool, tuple[int, int, int, int] | None]:
+def read_json_object(path: Path) -> tuple[dict, bool, Snapshot | None]:
     snapshot = stat_snapshot(path)
     if snapshot is None:
         return {}, False, None
@@ -353,8 +359,8 @@ def atomic_write(
     path: Path,
     data: bytes,
     file_mode: int,
-    expected_snapshot: tuple[int, int, int, int] | None,
-) -> None:
+    expected_snapshot: Snapshot | None,
+) -> Snapshot:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
     tmp_path = Path(tmp_name)
@@ -362,14 +368,16 @@ def atomic_write(
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
         os.chmod(tmp_path, file_mode)
+        published = file_identity(os.lstat(tmp_path))
         assert_unchanged(path, expected_snapshot)
         os.replace(tmp_path, path)
-    except Exception:
+        return published
+    except BaseException:
         tmp_path.unlink(missing_ok=True)
         raise
 
 
-def backup_file(path: Path, timestamp: str, expected_snapshot: tuple[int, int, int, int] | None) -> None:
+def backup_file(path: Path, timestamp: str, expected_snapshot: Snapshot | None) -> None:
     assert_unchanged(path, expected_snapshot)
     backup_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(backup_dir, 0o700)
@@ -477,26 +485,8 @@ if mode == "check":
 
 ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
 
-def restore_prior_file(path: Path, prior_bytes: bytes | None, prior_mode: int | None) -> None:
-    if prior_bytes is None:
-        path.unlink(missing_ok=True)
-        return
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.revert.", dir=str(path.parent))
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(prior_bytes)
-        if prior_mode is not None:
-            os.chmod(tmp_path, prior_mode)
-        os.replace(tmp_path, path)
-    except Exception:
-        tmp_path.unlink(missing_ok=True)
-        raise
-
-
-hooks_prior_bytes = hooks_dest.read_bytes() if hooks_snapshot is not None else None
-hooks_prior_mode = stat.S_IMODE(os.lstat(hooks_dest).st_mode) if hooks_snapshot is not None else None
-hooks_mutated = False
+hooks_prior_bytes = hooks_dest.read_bytes() if hooks_content_needs_update and hooks_snapshot else None
+hooks_published_snapshot = None
 
 # Publish the PreToolUse hook and registry before settings.json so a hook
 # failure never leaves updated settings active without the guard hook.
@@ -510,13 +500,13 @@ if hooks_content_needs_update:
     merged_hooks = dict(existing_hooks)
     merged_hooks["dotfiles-permission-guard"] = desired_guard_entry
     payload = (json.dumps(merged_hooks, indent=2) + "\n").encode("utf-8")
-    atomic_write(hooks_dest, payload, 0o600, hooks_snapshot)
-    hooks_mutated = True
+    hooks_published_snapshot = atomic_write(hooks_dest, payload, 0o600, hooks_snapshot)
     print(f"Updated {hooks_dest}")
 elif hooks_mode_needs_update:
+    assert hooks_snapshot is not None
     assert_unchanged(hooks_dest, hooks_snapshot)
     os.chmod(hooks_dest, 0o600)
-    hooks_mutated = True
+    hooks_published_snapshot = (*hooks_snapshot[:4], stat.S_IFREG | 0o600)
     print(f"Fixed permissions on {hooks_dest}")
 
 try:
@@ -536,10 +526,19 @@ try:
         os.chmod(settings_dest, 0o600)
         print(f"Fixed permissions on {settings_dest}")
 except BaseException:
-    if hooks_mutated:
+    if hooks_published_snapshot is not None:
         try:
-            restore_prior_file(hooks_dest, hooks_prior_bytes, hooks_prior_mode)
+            if hooks_snapshot is None:
+                assert_unchanged(hooks_dest, hooks_published_snapshot)
+                hooks_dest.unlink()
+            elif hooks_prior_bytes is None:
+                assert_unchanged(hooks_dest, hooks_published_snapshot)
+                os.chmod(hooks_dest, stat.S_IMODE(hooks_snapshot[4]))
+            else:
+                atomic_write(hooks_dest, hooks_prior_bytes, stat.S_IMODE(hooks_snapshot[4]), hooks_published_snapshot)
             print(f"Reverted {hooks_dest} after settings update failure.", file=sys.stderr)
+        except ConcurrentModification as conflict:
+            print(f"WARNING: rollback conflict: {conflict}", file=sys.stderr)
         except Exception as revert_exc:
             print(f"WARNING: failed to revert {hooks_dest}: {revert_exc}", file=sys.stderr)
     raise

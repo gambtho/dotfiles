@@ -299,6 +299,14 @@ class TestAgyPermissionGuardCommands(unittest.TestCase):
         deep_cmd = "echo " + "$(" * 1200 + "ok" + ")" * 1200
         self.assertDecision(deep_cmd, "force_ask")
 
+    def test_heredoc_scans_logical_lines_only_for_unquoted_bodies(self) -> None:
+        body = "$\\\n(printf marker)\nEOF\n"
+        for quoted, expected in ((False, ["printf marker"]), (True, [])):
+            self.assertEqual(
+                guard._consume_heredocs(body, 0, [("EOF", False, quoted)]),
+                (len(body), expected),
+            )
+
     def test_subprocess_invocation(self) -> None:
         proc = subprocess.run(
             [sys.executable, "-B", str(HOOK_PATH)],

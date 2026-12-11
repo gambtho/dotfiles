@@ -590,6 +590,49 @@ JSON
   jq -e '."dotfiles-permission-guard".enabled == false' "$GEMINI_CONFIG_DIR/hooks.json"
 }
 
+@test "failed settings publication rolls back only the registry revision it wrote" {
+  local registry="$GEMINI_CONFIG_DIR/hooks.json" before
+  mkdir -p "$AGY_CONFIG_DIR" "$GEMINI_CONFIG_DIR" "$HOME/.local/bin" "$TEST_ROOT/rollback"
+  printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/agy"
+  chmod +x "$HOME/.local/bin/agy"
+  printf '{}\n' >"$AGY_CONFIG_DIR/settings.json"
+  cat >"$TEST_ROOT/rollback/sitecustomize.py" <<'PY'
+import os
+from pathlib import Path
+
+replace = os.replace
+
+def fail_settings(src, dest):
+    if Path(dest).name == "settings.json":
+        if os.environ["EDIT_REGISTRY"] == "yes":
+            new = Path(os.environ["GEMINI_CONFIG_DIR"]) / "hooks.concurrent"
+            new.write_text('{"concurrent-hook": {}}\n')
+            replace(new, new.with_name("hooks.json"))
+        raise OSError("fixture settings publication failure")
+    return replace(src, dest)
+
+os.replace = fail_settings
+PY
+
+  run env PYTHONPATH="$TEST_ROOT/rollback" EDIT_REGISTRY=no bash "$INSTALLER"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Reverted $registry"* ]]
+  [[ "$output" == *"fixture settings publication failure"* ]]
+  [ ! -e "$registry" ]
+
+  for before in missing existing; do
+    rm -f "$registry"
+    if [[ "$before" == existing ]]; then
+      printf '{"earlier-hook": {}}\n' >"$registry"
+    fi
+    run env PYTHONPATH="$TEST_ROOT/rollback" EDIT_REGISTRY=yes bash "$INSTALLER"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"rollback conflict"* ]]
+    [[ "$output" == *"fixture settings publication failure"* ]]
+    [ "$(<"$registry")" = '{"concurrent-hook": {}}' ]
+  done
+}
+
 @test "hooks.json is reverted if settings.json publication fails" {
   if [[ $(id -u) -eq 0 ]]; then
     skip "root ignores directory write permissions"

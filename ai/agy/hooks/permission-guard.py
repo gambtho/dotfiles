@@ -497,7 +497,6 @@ def _consume_heredocs(text: str, start: int, pending: list[tuple[str, bool, bool
         lines: list[str] = []
         closed = False
         logical_parts: list[str] = []
-        pending_phys: list[str] = []
         while i < n:
             nl = text.find("\n", i)
             if nl == -1:
@@ -510,7 +509,6 @@ def _consume_heredocs(text: str, start: int, pending: list[tuple[str, bool, bool
                 trailing_bs = len(line) - len(line.rstrip("\\"))
                 if trailing_bs % 2 == 1 and i < n:
                     logical_parts.append(line[:-1])
-                    pending_phys.append(line)
                     continue
                 logical_line = "".join(logical_parts) + line
                 logical_parts.clear()
@@ -518,15 +516,11 @@ def _consume_heredocs(text: str, start: int, pending: list[tuple[str, bool, bool
                 if check == delim:
                     closed = True
                     break
-                lines.extend(pending_phys)
-                pending_phys.clear()
-                lines.append(line)
-            else:
-                check = line.lstrip("\t") if strip_tabs else line
-                if check == delim:
-                    closed = True
-                    break
-                lines.append(line)
+                # Expansion scanning must see the same joined lines as Bash.
+                lines.append(check)
+            elif (line.lstrip("\t") if strip_tabs else line) == delim:
+                closed = True
+                break
         if not closed:
             raise _ShellParseError("unclosed heredoc")
         if not quoted and lines:
