@@ -89,6 +89,17 @@ class TestAgyPermissionGuardFiles(unittest.TestCase):
         os.symlink(secret, link)
         self.assertEqual(guard.evaluate_tool_call(file_payload("read_file", str(link)), home=self.home)["decision"], "deny")
 
+    def test_symlinked_protected_root_blocks_both_spellings(self) -> None:
+        private_dir = self.root / "private"
+        private_dir.mkdir()
+        (self.home / ".ssh").symlink_to(private_dir)
+        for path in ("~/.ssh", "~/.ssh/item", str(private_dir), str(private_dir / "item")):
+            for tool in ("read_file", "write_file", "edit_file"):
+                with self.subTest(path=path, tool=tool):
+                    self.assertEqual(guard.evaluate_tool_call(file_payload(tool, path), home=self.home)["decision"], "deny")
+        sibling = str(private_dir.with_name("private-not-protected") / "item")
+        self.assertEqual(guard.evaluate_tool_call(file_payload("read_file", sibling), home=self.home)["decision"], "allow")
+
     def test_workspace_symlink_with_parent_traversal_to_secret_is_denied(self) -> None:
         ssh_dir = self.home / ".ssh"
         ssh_dir.mkdir()
@@ -214,6 +225,10 @@ class TestAgyPermissionGuardCommands(unittest.TestCase):
             "curl -o out.txt https://example.com",
             "curl -fsSLO https://example.com/file",
             "curl -X POST https://example.com/api",
+            "curl -sXPOST https://example.com/api",
+            "curl --request=PATCH https://example.com/api",
+            "curl -sEcert https://example.com",
+            "curl -XGET -E cert https://example.com",
             "curl -H 'Authorization: Bearer tok' https://example.com",
             "curl ftp://example.com/file",
             "npm install lodash",
@@ -227,6 +242,8 @@ class TestAgyPermissionGuardCommands(unittest.TestCase):
             "perl -e 'print 1'",
             "bash",
             "bash -s",
+            "bash -xs script-arg",
+            "bash -x",
             "env",
             "printenv",
             "printenv SECRET_KEY",
@@ -264,8 +281,16 @@ class TestAgyPermissionGuardCommands(unittest.TestCase):
             "gh pr view 123",
             "gh api repos/o/r",
             "curl -fsSL https://example.com",
+            "curl -X GET https://example.com",
+            "curl -XGET https://example.com",
+            "curl -sXGET https://example.com",
+            "curl -sX GET https://example.com",
+            "curl -HExample:value https://example.com",
             "python3 script.py -c config.json",
             "bash scripts/check.sh",
+            "bash -x scripts/check.sh -s",
+            "bash -o pipefail scripts/check.sh -s",
+            "bash -- ./script.sh -xs",
             "printenv PI_PROVIDER PI_MODEL",
             "/usr/bin/printenv HERDR_ENV HERDR_SESSION HERDR_SOCKET_PATH HERDR_PANE_ID HERDR_WORKSPACE_ID",
             "command -v jq",
@@ -298,6 +323,19 @@ class TestAgyPermissionGuardCommands(unittest.TestCase):
         self.assertDecision("echo $(cat <<EOF\n$(sudo id)\nEOF\n)", "deny")
         deep_cmd = "echo " + "$(" * 1200 + "ok" + ")" * 1200
         self.assertDecision(deep_cmd, "force_ask")
+
+    def test_arithmetic_expansions_classify_nested_commands(self) -> None:
+        # Synthetic rule names exercise dispatch without invoking any shell.
+        original = guard.SIMPLE_ASK_COMMANDS
+        self.addCleanup(setattr, guard, "SIMPLE_ASK_COMMANDS", original)
+        guard.SIMPLE_ASK_COMMANDS = {*original, "fixture-confirm"}
+        for expression in ("$(( $(fixture-confirm) + 1 ))", "$(( (2 + `fixture-confirm`) ))",
+                           "$(( 1 + $(( $(fixture-confirm) )) ))"):
+            self.assertDecision(f'echo "{expression}"', "force_ask")
+            self.assertDecision(f"cat <<EOF\n{expression}\nEOF", "force_ask")
+            self.assertDecision(f"cat <<'EOF'\n{expression}\nEOF", "allow")
+        self.assertEqual(guard._split_shell_segments('echo "$(( $(printf \')\') ))"')[-1], "printf ')'")
+        self.assertDecision('echo "$(( (2 + 3) * 4 ))"', "allow")
 
     def test_heredoc_scans_logical_lines_only_for_unquoted_bodies(self) -> None:
         body = "$\\\n(printf marker)\nEOF\n"

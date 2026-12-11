@@ -225,13 +225,13 @@ def _expand_user_path(raw_path: str, home: Path) -> str:
 
 
 def _is_under_or_equal(path_str: str, target_str: str) -> bool:
-    return path_str == target_str or path_str.startswith(target_str + "/")
+    return path_str == target_str or path_str.startswith(target_str.rstrip("/") + "/")
 
 
 def _check_protected_path(candidate: str, home_str: str) -> tuple[str, str | None]:
     for rel in PROTECTED_HOME_PATHS:
         protected = os.path.normpath(os.path.join(home_str, rel))
-        if _is_under_or_equal(candidate, protected):
+        if _is_under_or_equal(candidate, protected) or _is_under_or_equal(candidate, os.path.realpath(protected)):
             return "deny", f"Access to protected path {protected} is denied."
     return "allow", None
 
@@ -330,21 +330,36 @@ def _consume_backtick(text: str, start: int) -> tuple[int, str]:
     raise _ShellParseError("unclosed backtick")
 
 
-def _consume_dollar_paren(text: str, start: int) -> tuple[int, str | None]:
-    """Consume $(...) or $((...)) starting at start; return (end_index, inner_command_or_None)."""
+def _consume_dollar_paren(text: str, start: int) -> tuple[int, list[str]]:
+    """Consume $(...) or $((...)); return (end_index, commands to classify)."""
     n = len(text)
-    if start + 2 < n and text[start + 2] == "(":
-        depth = 2
+    if text.startswith("$((", start):
+        depth = 0
         end = start + 3
-        while end < n and depth > 0:
-            if text[end] == "(":
+        commands: list[str] = []
+        while end < n:
+            ch = text[end]
+            if ch == "\\" and end + 1 < n:
+                end += 2
+                continue
+            if ch == "`":
+                end, inner = _consume_backtick(text, end)
+                commands.append(inner)
+                continue
+            if text.startswith("$(", end):
+                end, nested = _consume_dollar_paren(text, end)
+                commands.extend(nested)
+                continue
+            if ch == "(":
                 depth += 1
-            elif text[end] == ")":
+            elif ch == ")":
+                if depth == 0:
+                    if text.startswith("))", end):
+                        return end + 2, commands
+                    break
                 depth -= 1
             end += 1
-        if depth != 0:
-            raise _ShellParseError("unclosed arithmetic expansion")
-        return end, None
+        raise _ShellParseError("unclosed arithmetic expansion")
 
     depth = 1
     end = start + 2
@@ -405,7 +420,7 @@ def _consume_dollar_paren(text: str, start: int) -> tuple[int, str | None]:
         end += 1
     if depth != 0 or pending_heredocs:
         raise _ShellParseError("unclosed command substitution")
-    return end, text[start + 2 : end - 1]
+    return end, [text[start + 2 : end - 1]]
 
 
 def _scan_unquoted_expansions(body: str) -> list[str]:
@@ -423,9 +438,8 @@ def _scan_unquoted_expansions(body: str) -> list[str]:
             found.append(inner)
             continue
         if ch == "$" and i + 1 < n and body[i + 1] == "(":
-            i, inner = _consume_dollar_paren(body, i)
-            if inner is not None:
-                found.append(inner)
+            i, commands = _consume_dollar_paren(body, i)
+            found.extend(commands)
             continue
         i += 1
     return found
@@ -568,9 +582,8 @@ def _extract_command_substitutions(text: str) -> tuple[list[str], list[str]]:
             continue
 
         if ch == "$" and i + 1 < n and text[i + 1] == "(":
-            end, inner = _consume_dollar_paren(text, i)
-            if inner is not None:
-                nested_raw.append(inner)
+            end, commands = _consume_dollar_paren(text, i)
+            nested_raw.extend(commands)
             buf.append(text[i:end])
             i = end
             continue
@@ -994,15 +1007,18 @@ def _check_segment_deny(tokens: list[str]) -> str | None:
 
 
 def _check_curl_ask(args: list[str]) -> str | None:
-    past_dd = False
-    i = 0
-    while i < len(args):
-        tok = args[i]
-        low = tok.lower()
+    for value in args:
+        low = value.lower()
         if "ftp://" in low or "ftps://" in low:
             return "curl FTP transfer requires confirmation."
         if "authorization:" in low:
             return "curl Authorization header requires confirmation."
+
+    write_methods = {"POST", "PUT", "PATCH", "DELETE"}
+    past_dd = False
+    i = 0
+    while i < len(args):
+        tok = args[i]
         if not past_dd and tok == "--":
             past_dd = True
             i += 1
@@ -1052,17 +1068,30 @@ def _check_curl_ask(args: list[str]) -> str | None:
                 )
             ):
                 return f"curl {tok.split('=', 1)[0]} requires confirmation."
-            if _has_short_flag(tok, "oOdFTubE"):
+            if tok == "--request" and i + 1 < len(args):
+                i += 1
+                if args[i].upper() in write_methods:
+                    return f"curl {tok} {args[i]} requires confirmation."
+            elif tok.startswith("--request=") and tok.split("=", 1)[1].upper() in write_methods:
                 return f"curl {tok} requires confirmation."
-            if tok in {"-X", "--request"} and i + 1 < len(args):
-                if args[i + 1].upper() in {"POST", "PUT", "PATCH", "DELETE"}:
-                    return f"curl {tok} {args[i + 1]} requires confirmation."
-            if tok.startswith("--request="):
-                if tok.split("=", 1)[1].upper() in {"POST", "PUT", "PATCH", "DELETE"}:
-                    return f"curl {tok} requires confirmation."
-            if tok.startswith("-X") and len(tok) > 2:
-                if tok[2:].upper() in {"POST", "PUT", "PATCH", "DELETE"}:
-                    return f"curl {tok} requires confirmation."
+            elif tok.startswith("-") and not tok.startswith("--"):
+                for offset, flag in enumerate(tok[1:], start=1):
+                    if flag in "oOdFTubE":
+                        return f"curl {tok} requires confirmation."
+                    if flag == "X":
+                        method = tok[offset + 1 :]
+                        if not method and i + 1 < len(args):
+                            i += 1
+                            method = args[i]
+                        if method.upper() in write_methods:
+                            return "curl write request method requires confirmation."
+                        break
+                    # These short options also consume the rest of the token
+                    # (or the next token), so a value is never a flag cluster.
+                    if flag in "ACDHhKPUQYcemrtwxyz":
+                        if offset + 1 == len(tok) and i + 1 < len(args):
+                            i += 1
+                        break
         i += 1
     return None
 
@@ -1247,7 +1276,24 @@ def _check_segment_ask(tokens: list[str]) -> str | None:
                 return f"{cmd} -e/--eval requires confirmation."
 
     if cmd in {"sh", "bash", "zsh", "dash", "ksh"}:
-        if not args or any(tok == "-" or _has_short_flag(tok, "s") for tok in args):
+        i = 0
+        while i < len(args):
+            tok = args[i]
+            if tok == "--":
+                i += 1
+                break
+            if tok == "-":
+                return f"Interactive or stdin {cmd} requires confirmation."
+            if not tok.startswith(("-", "+")):
+                break  # remaining arguments belong to the script
+            if _has_short_flag(tok, "s"):
+                return f"Interactive or stdin {cmd} requires confirmation."
+            if _has_short_flag(tok, "c"):
+                break  # remaining arguments belong to the inline command
+            if tok in {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}:
+                i += 1
+            i += 1
+        if i >= len(args):
             return f"Interactive or stdin {cmd} requires confirmation."
 
     if cmd == "az" and positional and positional[0] == "login":
