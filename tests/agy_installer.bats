@@ -485,3 +485,88 @@ JSON
   [ -L "$HOME/.local/bin/agy" ]
   [ "$("$HOME/.local/bin/agy")" = "lane-worker-agy" ]
 }
+
+@test "worker profile file wins over an inherited non-worker DOTFILES_PROFILE" {
+  printf 'worker\n' >"$HOME/.dotfiles-profile"
+  run env DOTFILES_PROFILE=personal bash "$INSTALLER"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Antigravity CLI is not set up on this machine; skipping."* ]]
+  [ ! -e "$HOME/.local/bin/agy" ]
+  [ ! -e "$PAYLOADS/downloads" ]
+}
+
+@test "concurrent non-runnable destination fails with repair advice without overwriting" {
+  stub_command curl '
+    set -euo pipefail
+    url="" out=""
+    while (($# > 0)); do
+      case "$1" in
+        --output)
+          out="$2"
+          shift 2
+          ;;
+        -*)
+          shift
+          ;;
+        *)
+          url="$1"
+          shift
+          ;;
+      esac
+    done
+    mkdir -p "$HOME/.local/bin"
+    ln -s "$TEST_ROOT/missing-target" "$HOME/.local/bin/agy"
+    asset="${url##*/}"
+    cp "$PAYLOADS/$asset" "$out"
+  '
+
+  run env ARTIFACT_OS=Linux ARTIFACT_ARCH=x86_64 bash "$INSTALLER"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"is not a runnable executable; remove or repair"* ]]
+  [ -L "$HOME/.local/bin/agy" ]
+  [ "$(readlink "$HOME/.local/bin/agy")" = "$TEST_ROOT/missing-target" ]
+}
+
+@test "disabling dotfiles-permission-guard in hooks.json is preserved across runs" {
+  mkdir -p "$AGY_CONFIG_DIR" "$HOME/.local/bin"
+  printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/agy"
+  chmod +x "$HOME/.local/bin/agy"
+  run bash "$INSTALLER"
+  [ "$status" -eq 0 ]
+
+  jq '."dotfiles-permission-guard".enabled = false' "$GEMINI_CONFIG_DIR/hooks.json" >"$GEMINI_CONFIG_DIR/hooks.tmp"
+  mv "$GEMINI_CONFIG_DIR/hooks.tmp" "$GEMINI_CONFIG_DIR/hooks.json"
+  chmod 0600 "$GEMINI_CONFIG_DIR/hooks.json"
+
+  run bash "$INSTALLER" --check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"up to date"* ]]
+
+  run bash "$INSTALLER"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"up to date"* ]]
+  jq -e '."dotfiles-permission-guard".enabled == false' "$GEMINI_CONFIG_DIR/hooks.json"
+}
+
+@test "hooks.json is reverted if settings.json publication fails" {
+  if [[ $(id -u) -eq 0 ]]; then
+    skip "root ignores directory write permissions"
+  fi
+  mkdir -p "$AGY_CONFIG_DIR" "$GEMINI_CONFIG_DIR" "$HOME/.local/bin"
+  printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/agy"
+  chmod +x "$HOME/.local/bin/agy"
+
+  printf '{"other-hook": {"Stop": []}}\n' >"$GEMINI_CONFIG_DIR/hooks.json"
+  chmod 0640 "$GEMINI_CONFIG_DIR/hooks.json"
+  printf '{"enableTerminalSandbox": false}\n' >"$AGY_CONFIG_DIR/settings.json"
+  chmod 0555 "$AGY_CONFIG_DIR"
+
+  run bash "$INSTALLER"
+  chmod 0755 "$AGY_CONFIG_DIR"
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Reverted $GEMINI_CONFIG_DIR/hooks.json after settings update failure."* ]]
+  jq -e '."dotfiles-permission-guard" == null' "$GEMINI_CONFIG_DIR/hooks.json"
+  jq -e '."other-hook".Stop == []' "$GEMINI_CONFIG_DIR/hooks.json"
+  [ "$(stat -c '%a' "$GEMINI_CONFIG_DIR/hooks.json")" = 640 ]
+}

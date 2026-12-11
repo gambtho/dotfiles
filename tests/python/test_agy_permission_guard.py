@@ -129,12 +129,27 @@ class TestAgyPermissionGuardFiles(unittest.TestCase):
             "allow",
         )
         self.assertEqual(
+            guard.evaluate_tool_call(file_payload("read_file", str(versions_dir / "versions.env")), home=home_link)["decision"],
+            "allow",
+        )
+        self.assertEqual(
             guard.evaluate_tool_call(file_payload("write_file", "~/.dotfiles/config/versions.env"), home=home_link)["decision"],
+            "deny",
+        )
+        self.assertEqual(
+            guard.evaluate_tool_call(file_payload("write_file", str(versions_dir / "versions.env")), home=home_link)["decision"],
             "deny",
         )
         self.assertEqual(
             guard.evaluate_tool_call(
                 file_payload("read_file", "~/.developerlanes/dotfiles/worktrees/lane-1/config/versions.env"),
+                home=home_link,
+            )["decision"],
+            "force_ask",
+        )
+        self.assertEqual(
+            guard.evaluate_tool_call(
+                file_payload("read_file", str(wt_dir / "versions.env")),
                 home=home_link,
             )["decision"],
             "force_ask",
@@ -274,6 +289,13 @@ class TestAgyPermissionGuardCommands(unittest.TestCase):
         self.assertDecision("cat <<EOF\nsudo rm -rf /\nEOF", "allow")
         self.assertDecision("cat <<EOF\n$(sudo id)\nEOF", "deny")
         self.assertDecision("cat <<EOF\necho hi", "force_ask")
+        self.assertDecision("cat <<< \"hello\"", "allow")
+        self.assertDecision("cat <<< \"$(sudo id)\"", "deny")
+        self.assertDecision("cat <<''\ndon't\n\n", "allow")
+        self.assertDecision("cat <<EOF\nhi\nEO\\\nF", "allow")
+        self.assertDecision("cat <<'EOF'\nEO\\\nF\n$(sudo id)\nEOF", "allow")
+        self.assertDecision("echo $(cat <<'EOF'\n)\nEOF\n)", "allow")
+        self.assertDecision("echo $(cat <<EOF\n$(sudo id)\nEOF\n)", "deny")
         deep_cmd = "echo " + "$(" * 1200 + "ok" + ")" * 1200
         self.assertDecision(deep_cmd, "force_ask")
 
