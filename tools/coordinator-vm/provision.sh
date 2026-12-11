@@ -28,7 +28,7 @@ else
   bash "$DOTFILES_ROOT/libexec/bootstrap" --non-interactive --profile server
 fi
 
-bash "$DOTFILES_ROOT/bin/dot-install"
+DOTFILES_COORDINATOR_VM=1 bash "$DOTFILES_ROOT/bin/dot-install"
 
 # shellcheck source=libexec/lib/artifacts.sh
 source "$DOTFILES_ROOT/libexec/lib/artifacts.sh"
@@ -36,7 +36,7 @@ source "$DOTFILES_ROOT/libexec/lib/artifacts.sh"
 source "$DOTFILES_ROOT/config/versions.env"
 
 # Claude Code runs the coordinator sessions. Full machines no longer install it
-# (ai/README.md); this box exists to run it, as it exists to run Herdr. Its
+# (ai/README.md); this box exists to run it. Its
 # official installer is unpinned, and Claude Code updates itself afterwards.
 if [[ ! -x "$HOME/.local/bin/claude" ]]; then
   ALLOW_REMOTE_INSTALLERS=1 run_remote_installer https://claude.ai/install.sh bash
@@ -71,36 +71,10 @@ if [[ ! -x "$HOME/.local/bin/uv" ]]; then
   rm -rf -- "$uv_stage"
 fi
 
-# dot-install treats Herdr as optional; this box exists to run it.
-if [[ ! -x "$HOME/.local/bin/herdr" ]]; then
-  printf '%s\n' 'provision.sh: Herdr was not installed; see the dot-install output above.' >&2
-  exit 1
-fi
-
-# One Herdr session at boot. cloud-init has already enabled lingering, which is
-# what starts the user manager without a login.
-unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-mkdir -p "$unit_dir"
-install -m 0644 "$DOTFILES_ROOT/tools/coordinator-vm/coordinator-herdr.service" "$unit_dir/coordinator-herdr.service"
-systemctl --user daemon-reload
-systemctl --user enable --now coordinator-herdr.service
-ready=false
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-  if "$HOME/.local/bin/herdr" workspace list >/dev/null 2>&1; then
-    ready=true
-    break
-  fi
-  sleep 2
-done
-if [[ "$ready" != true ]]; then
-  printf '%s\n' 'provision.sh: the Herdr server did not answer; see journalctl --user -u coordinator-herdr.service.' >&2
-  exit 1
-fi
-
-# Rex is installed only after Herdr is enabled and answering, so an upstream or
-# network failure cannot remove the VM's fallback coordinator runtime. The
-# shared installer replaces only the pinned binary; a running service keeps
+# The shared installer replaces only the pinned binary. A running service keeps
 # its old process and is restarted later through make rex-restart.
+# cloud-init has already enabled lingering for the user manager.
+unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 bash "$DOTFILES_ROOT/libexec/rex" install
 rex_service_active=false
 if systemctl --user is-active --quiet rex.service; then

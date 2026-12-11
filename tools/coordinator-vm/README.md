@@ -8,11 +8,9 @@ Everything needed to build it again is in this folder.
 | `azuredeploy.json` | The Azure resources, as one subscription-level template |
 | `deploy.sh` | Previews the template (`what-if`, the default) or creates it (`create`) |
 | `cloud-init.yaml` | First boot: basic packages, a clone of this repository, `provision.sh` |
-| `provision.sh` | Runs bootstrap and `dot-install` with the `server` profile, installs Claude Code, uv and pinned Rex, then enables Herdr and Rex side by side |
+| `provision.sh` | Runs bootstrap and `dot-install` with the `server` profile, installs Claude Code, uv and pinned Rex, and enables Rex at boot |
 | `install-lanes.sh` | After the GitHub sign-in, installs lanes from its main branch with the Relay extra (`make coordinator-lanes`) |
-| `coordinator-herdr.service` | User service that starts one Herdr session at boot |
-| `rex.service.conf` | Rex drop-in: Herdr's terminal environment plus one owner-only tailnet listener |
-| `coordinator-runtime.sh` | Dry-run-first one-project move and rollback between Herdr and Rex |
+| `rex.service.conf` | Rex drop-in: coordinator shell environment and one owner-only tailnet listener |
 | `dotfiles-keyring-unlock.service` | Template for the system service that unlocks the keyring at boot; `make keyring-seal` installs it |
 
 ## What gets created
@@ -79,12 +77,14 @@ commit; `git -C ~/.dotfiles switch main` when you want it to follow main.
 
 cloud-init takes a while (it builds language runtimes). Its log is
 `/var/log/coordinator-provision.log`; `cloud-init status --long` shows the
-result. When it finishes, `~/.local/bin` holds `claude`, `uv` and `rex` as
-well as Herdr. Claude Code comes from its official installer, which is not pinned;
+result. When it finishes, `~/.local/bin` holds `claude`, `uv` and `rex`.
+Rex is the only terminal server provisioned. Claude Code comes from its official
+installer, which is not pinned;
 Claude Code updates itself after that. uv and Rex are pinned, digest-checked
 releases from `config/versions.env`. Rex uses a binary-only install, with no
 package channel or self-update path. Every Linux lane worker gets the same Rex
-pin; `dot-install` recognizes the coordinator through its existing Rex service.
+pin. Later `dot-install` runs detect the coordinator's Rex drop-in and skip
+Herdr installation and release checks.
 macOS continues to use the Rex app's server. Full machines no longer install
 Claude Code either (see `ai/README.md`); this VM
 does because running Claude Code coordinator sessions is its job, and only this
@@ -159,29 +159,12 @@ otherwise drop only the helper lines with `git -C ~/.dotfiles checkout -p`.
   repository. Coordinator folders only: no code clones or worktrees on this box.
 - **Lanes:** `lane init` in that folder.
 
-### 4. Let your own machine reach the VM over Azure Relay
+### 4. Save your workers on the VM
 
-- **Manual:** create two Hybrid Connections in your Relay namespace, both with
-  client authorization required: `coordinator-owner-ssh` and
-  `coordinator-task-status`. Give your user Azure Relay Listener and Azure
-  Relay Sender on each connection, not on the namespace.
-- **Lanes**, on the VM, inside the Herdr session: preview, read it, then repeat
-  with `--yes`.
-
-  ```sh
-  lane machine setup coordinator --relay-id OWNER_SSH_CONNECTION_ARM_ID --tenant TENANT_ID \
-    --status-relay sb://NAMESPACE.servicebus.windows.net/coordinator-task-status \
-    --subscription SUBSCRIPTION_ID --project PROJECT
-  ```
-
-- **Manual:** make a new client key on your own machine, copy its public half
-  to the VM, and compare fingerprints over a channel you trust.
-- **Lanes**, on the VM: `lane machine pair --client-key client-key.pub --fingerprint SHA256:...`
-  writes an offer. **Manual:** copy the offer back.
-- **Lanes**, on your machine: `lane machine pair coordinator --from worker-offer.json --identity /path/to/client-key --fingerprint SHA256:...`,
-  then `lane connect coordinator --check`, then `lane connect coordinator`.
-
-### 5. Save your workers on the VM
+Use Tailscale SSH from your own machine for VM administration. The old inbound
+`lane machine setup --relay-id` workflow for enrolling the coordinator *as a
+worker* is not part of this recipe: it requires a Herdr context. The VM can
+still use Azure Relay as a client to reach its workers.
 
 For each worker the coordinators will use:
 
@@ -193,35 +176,33 @@ For each worker the coordinators will use:
   Never copy a private key between machines.
 - **Lanes:** `lane --host WORKER status PROJECT` to check.
 
-### 6. Rex beside Herdr
+### 5. Start and verify Rex
 
-`provision.sh` keeps `coordinator-herdr.service` installed and enabled, and
-also runs `rex server install` as the admin user. It then enables `rex.service`
-for future boots and leaves its first start to the operator, because Tailscale
-has not been enrolled during first-boot provisioning. A remote tailnet
-connection cannot start Rex through its local `rex.socket`. Lingering keeps the
-user service running without a login session. The managed `rex.service` drop-in carries Herdr's shell, PATH, umask
-and keyring-prompt suppression. It adds only the existing machine's Tailscale
-address on port 7297. The listener admits the node owner; it has no anonymous,
+`provision.sh` runs `rex server install` as the admin user and enables
+`rex.service` for future boots. It disables `rex.socket`: a remote tailnet
+connection cannot start Rex through the local socket. Lingering keeps the user
+service running without a login session. The Rex drop-in sets the coordinator
+windows' shell, PATH, umask and keyring-prompt behavior without relying on a
+login environment. It listens on the existing machine's Tailscale address on
+port 7297. The listener admits the node owner; it has no anonymous,
 identified-tailnet or broad tailnet flag and does not create a second Tailscale
 device.
 
-**Manual, after installing a merged revision:**
+**Manual, after enrolling Tailscale:**
 
 ```sh
-cd ~/.dotfiles
-dot-update
-make rex-restart
+systemctl --user start rex.service
+systemctl --user is-enabled rex.service
 rex version
 rex skill status
 rex server status
-systemctl --user status rex.socket rex.service coordinator-herdr.service
 ```
 
 `rex server status` must show the local owner socket and the intended tailnet
 listener with `admission: tailscale_owner`. `rex skill status` must show Claude's
-skill and hook as current. `dot-update` replaces only the pinned binary and
-prints one restart-pending line; it never restarts a running Rex service.
+skill and hook as current. For Rex updates, `dot-update` replaces only the
+pinned binary and prints a restart-pending line if needed; it never restarts a
+running Rex service.
 `make rex-restart` refuses while the `lanes` or `coordinators` Rex sessions have
 windows, unless explicitly run with `FORCE=1`. It restarts the user service,
 then verifies the pinned server version and tailnet listener. A changed drop-in
@@ -236,86 +217,74 @@ unlocking. The user Rex service intentionally does not wait for the keyring
 system unit: `systemctl --user` cannot order on it reliably. Gate resuming a
 coordinator instead. If a keyring check fails, inspect
 `systemctl status dotfiles-keyring-unlock` and use
-`make -C ~/.dotfiles keyring-unlock` by hand. Herdr and Rex may start before the
-unlock finishes, so never resume coordinator work until the check passes.
+`make -C ~/.dotfiles keyring-unlock` by hand. Rex may start before the unlock
+finishes, so never resume coordinator work until the check passes.
 
-### 7. Pilot and move one project
+### 6. Open coordinator windows in Rex
 
-Keep one Herdr workspace per project until it moves. Moved coordinators share one
-Rex session named `coordinators`, with one project-named Rex window each. The app
-displays that window as a tab. Rex starts Claude outside tmux so Claude's native
-OSC 7501 events show working, blocked and done states in the app.
-
-Push the coordinator folder, finish its current turn, and record the Claude
-session ID and Herdr workspace ID. The workspace ID is visible in
-`herdr workspace list`; this finds the selected workspace's reported Claude
-session ID:
+Use one Rex session named `coordinators`, with one project-named window per
+coordinator. From the VM, use the first command for the first project and the
+second for each additional project:
 
 ```sh
-WORKSPACE=HERDR_WORKSPACE_ID
-herdr agent list | jq -r --arg workspace "$WORKSPACE" \
-  '.result.agents[] | select(.workspace_id == $workspace and .agent == "claude")
-   | .agent_session.value'
+rex session new coordinators --cwd ~/PROJECT_FOLDER --window PROJECT -- claude
+rex window new -s coordinators PROJECT --cwd ~/PROJECT_FOLDER -- claude
 ```
 
-Before changing either runtime, verify the keyring and review the script's
-exact plan. Replace the project label and private coordinator-folder path:
+When restoring an existing transcript already on this VM, use
+`claude --resume CLAUDE_SESSION_ID` in place of `claude` and check that the
+transcript is not already open. Start Claude directly, not inside tmux, so its
+activity events reach Rex. In the Rex app, add `http://TAILNET_NAME:7297` and
+select the project tab in `coordinators`.
+
+## Retire Herdr on an existing coordinator VM
+
+Run this as the VM admin, over a separate Tailscale SSH connection, after
+updating the checkout to the merged Rex-only revision. Do not rerun provisioning
+or restart Rex for this cleanup. First preview the change with these read-only
+checks:
 
 ```sh
-make -C ~/.dotfiles keyring-check
-gh api user --jq .login
-~/.dotfiles/tools/coordinator-vm/coordinator-runtime.sh move \
-  --project PROJECT \
-  --cwd ~/PROJECT_COORDINATOR_FOLDER \
-  --herdr-workspace "$WORKSPACE" \
-  --claude-session CLAUDE_SESSION_ID
+unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+legacy_unit="$unit_dir/coordinator-herdr.service"
+systemctl --user is-active rex.service
+systemctl --user is-enabled rex.service
+rex --autostart=false server status
+rex --autostart=false session list
+systemctl --user show coordinator-herdr.service -p ActiveState -p UnitFileState -p FragmentPath
+systemctl --user list-units --all 'lanes-*' 'dotfiles-*' 'coordinator-herdr.service'
+ls -l -- "$legacy_unit" "$HOME/.local/bin/herdr"
+"$HOME/.local/bin/herdr" pane list
 ```
 
-Nothing changes without `--yes`. The dry run verifies that Herdr knows that
-Claude session and shows the close, Rex window create and one-process checks.
-After reviewing it, repeat the same command with `--yes`. Before closing Herdr,
-the script writes a recovery record under
-`~/.local/state/dotfiles/coordinator-runtime`. It then closes the Herdr
-workspace, refuses if its restore record survives, and resumes `claude` in a
-window labelled for the project. The first move creates the `coordinators` Rex
-session with that project window as its initial window; later moves add one tab
-to the existing session. It checks for one resumed process and refuses if the
-session or window identity is unknown or two resumed copies appear. If the move
-stops after closing Herdr, do not repeat it: run the rollback command below to
-recover from the saved record.
+Confirm the Rex owner-only listener and coordinator windows in the app. The
+Herdr pane list must be empty, and `FragmentPath` must be the legacy unit above.
+Also verify independent SSH access and check whether any local lanes listener,
+Heeler setup or other service still uses Herdr. Do not proceed if anything
+still depends on it or the pane query fails. These steps assume the default
+binary path and the old provisioner's user unit, not a package manager install.
 
-Open the Rex app, add the VM's existing Tailscale address as
-`http://TAILNET_NAME:7297`, and select the `coordinators` session and the project
-window shown as a tab. Run one full coordinator cycle: working, a real blocked
-question or permission, the answer, done, state/report persistence and one
-`lane` command.
-Check that Herdr has no workspace for the project and that the Rex tab holds the
-same transcript and last decision. Pilot only this project until that cycle is
-accepted; then move the next one.
-
-Rollback keeps the same Claude transcript and requires the same single-owner
-check. If Rex is down, check the keyring first and explicitly start `rex.service`
-before rollback; the script refuses to start it itself because that can restore
-other saved sessions. Then:
+Once those checks pass, stop and disable the legacy unit. Only if that succeeds,
+remove its file and the old binary (leave Herdr configuration, migration records
+and Claude transcripts alone):
 
 ```sh
-~/.dotfiles/tools/coordinator-vm/coordinator-runtime.sh rollback --project PROJECT
-~/.dotfiles/tools/coordinator-vm/coordinator-runtime.sh rollback --project PROJECT --yes
+systemctl --user disable --now coordinator-herdr.service &&
+  rm -- "$legacy_unit" "$HOME/.local/bin/herdr" &&
+  systemctl --user daemon-reload
 ```
 
-The first line is a dry run. The applied command closes only the project's Rex
-window and verifies that window is gone; the `coordinators` session and every
-other project tab stay running. It then recreates one Herdr workspace in the same
-folder, starts `claude --resume` there and updates the local move record. The
-record must identify a window in the shared `coordinators` session; rollback
-refuses to guess from per-project sessions. Do not open a fresh Claude conversation when resume fails. Keep
-Herdr installed and enabled through the pilot and every rollback.
+Verify the unit is gone and Rex is still up, then run one normal coordinator
+turn and a `lane` command against a worker:
 
-Use this window-aware version to roll back every move whose record has a
-`rex-window`, `rex-window-moving`, `rex-window-preparing`, or
-`herdr-recovering` runtime before replacing the script with an older copy.
-Older scripts refuse those shared-window markers, so a script-only downgrade
-cannot safely recover those moves.
+```sh
+systemctl --user show coordinator-herdr.service -p LoadState -p ActiveState
+systemctl --user is-active rex.service
+rex --autostart=false server status
+```
+
+Expect `LoadState=not-found` and `ActiveState=inactive` for the old unit. Normal
+`dot-update` runs will not reinstall Herdr on the coordinator.
 
 ## Rebuild or remove
 
@@ -356,11 +325,7 @@ and its Tailscale device, then rename the new device to `coordinator` in the
 Tailscale admin console. `--vm-name` gives the new VM a different name instead,
 for good.
 
-## Not tested yet
+## Verification limits
 
-No VM has been created from this. cloud-init passes `cloud-init schema`, and
-`what-if` accepts the template, but first boot, `dot-install` on a clean
-Ubuntu server, the Tailscale sign-in link through run-command and the
-forwarded-port sign-in have not run for real. Neither have the Claude Code, uv
-and Rex installs in `provision.sh`, the Rex tailnet pilot or `make
-coordinator-lanes`. Expect to fix something on the first build.
+First boot with only Rex and the legacy-unit cleanup have not been exercised
+on a live VM for this change.
