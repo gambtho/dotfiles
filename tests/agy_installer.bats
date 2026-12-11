@@ -58,6 +58,22 @@ EOF
   export PAYLOADS
 }
 
+file_stat() {
+  python3 -c 'import os, stat, sys
+st = os.stat(sys.argv[2])
+print(format(stat.S_IMODE(st.st_mode), "o") if sys.argv[1] == "mode" else st.st_ino)' "$@"
+}
+
+@test "direct installer reports an unsupported Python before staging anything" {
+  mkdir "$TEST_ROOT/old-python"
+  printf 'import sys\nsys.version_info = (3, 8, 20)\n' >"$TEST_ROOT/old-python/sitecustomize.py"
+  run env PYTHONPATH="$TEST_ROOT/old-python" bash "$INSTALLER"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Python 3.9 or newer is required"* ]]
+  [ ! -e "$PAYLOADS/downloads" ]
+  [ ! -e "$HOME/.gemini" ]
+}
+
 @test "unsupported arguments are rejected" {
   run bash "$INSTALLER" --force
   [ "$status" -eq 2 ]
@@ -87,7 +103,7 @@ EOF
   [[ "$output" == *"[dry-run] Would install Antigravity CLI 9.9.9 at $HOME/.local/bin/agy"* ]]
   [[ "$output" == *"[dry-run] Would update $AGY_CONFIG_DIR/settings.json"* ]]
   [ ! -e "$HOME/.local/bin/agy" ]
-  [ ! -e "$AGY_CONFIG_DIR/settings.json" ]
+  [ ! -e "$HOME/.gemini" ]
   [ ! -e "$PAYLOADS/downloads" ]
 }
 
@@ -217,9 +233,9 @@ EOF
   [ ! -L "$GEMINI_CONFIG_DIR/hooks.json" ]
   [ ! -L "$GEMINI_CONFIG_DIR/hooks/dotfiles-permission-guard.py" ]
 
-  [ "$(stat -c '%a' "$AGY_CONFIG_DIR/settings.json")" = 600 ]
-  [ "$(stat -c '%a' "$GEMINI_CONFIG_DIR/hooks.json")" = 600 ]
-  [ "$(stat -c '%a' "$GEMINI_CONFIG_DIR/hooks/dotfiles-permission-guard.py")" = 755 ]
+  [ "$(file_stat mode "$AGY_CONFIG_DIR/settings.json")" = 600 ]
+  [ "$(file_stat mode "$GEMINI_CONFIG_DIR/hooks.json")" = 600 ]
+  [ "$(file_stat mode "$GEMINI_CONFIG_DIR/hooks/dotfiles-permission-guard.py")" = 755 ]
 
   jq -e '.enableTerminalSandbox == true' "$AGY_CONFIG_DIR/settings.json"
   jq -e --arg home "$HOME" '.permissions.deny | index("read_file(" + $home + "/.ssh)") != null' "$AGY_CONFIG_DIR/settings.json"
@@ -266,11 +282,11 @@ JSON
   jq -e '."other-hook".Stop[0].hooks[0].command == "/bin/true"' "$GEMINI_CONFIG_DIR/hooks.json"
   jq -e '."dotfiles-permission-guard".PreToolUse[0].hooks[0].type == "command"' "$GEMINI_CONFIG_DIR/hooks.json"
 
-  [ "$(stat -c '%a' "$XDG_STATE_HOME/dotfiles/agy-backups")" = 700 ]
+  [ "$(file_stat mode "$XDG_STATE_HOME/dotfiles/agy-backups")" = 700 ]
   local backup
   for backup in "$XDG_STATE_HOME/dotfiles/agy-backups"/*.bak.*; do
     [ -f "$backup" ]
-    [ "$(stat -c '%a' "$backup")" = 600 ]
+    [ "$(file_stat mode "$backup")" = 600 ]
   done
 }
 
@@ -286,15 +302,15 @@ JSON
   mv "$AGY_CONFIG_DIR/settings.tmp" "$AGY_CONFIG_DIR/settings.json"
   chmod 0600 "$AGY_CONFIG_DIR/settings.json"
   local inode_settings inode_hooks
-  inode_settings=$(stat -c '%i' "$AGY_CONFIG_DIR/settings.json")
-  inode_hooks=$(stat -c '%i' "$GEMINI_CONFIG_DIR/hooks.json")
+  inode_settings=$(file_stat inode "$AGY_CONFIG_DIR/settings.json")
+  inode_hooks=$(file_stat inode "$GEMINI_CONFIG_DIR/hooks.json")
 
   run bash "$INSTALLER"
 
   [ "$status" -eq 0 ]
   [[ "$output" == *"up to date"* ]]
-  [ "$(stat -c '%i' "$AGY_CONFIG_DIR/settings.json")" = "$inode_settings" ]
-  [ "$(stat -c '%i' "$GEMINI_CONFIG_DIR/hooks.json")" = "$inode_hooks" ]
+  [ "$(file_stat inode "$AGY_CONFIG_DIR/settings.json")" = "$inode_settings" ]
+  [ "$(file_stat inode "$GEMINI_CONFIG_DIR/hooks.json")" = "$inode_hooks" ]
   [ ! -d "$XDG_STATE_HOME/dotfiles/agy-backups" ]
 }
 
@@ -418,8 +434,8 @@ JSON
 
   chmod 0644 "$AGY_CONFIG_DIR/settings.json" "$GEMINI_CONFIG_DIR/hooks.json"
   local inode_settings inode_hooks
-  inode_settings=$(stat -c '%i' "$AGY_CONFIG_DIR/settings.json")
-  inode_hooks=$(stat -c '%i' "$GEMINI_CONFIG_DIR/hooks.json")
+  inode_settings=$(file_stat inode "$AGY_CONFIG_DIR/settings.json")
+  inode_hooks=$(file_stat inode "$GEMINI_CONFIG_DIR/hooks.json")
 
   run bash "$INSTALLER" --check
   [ "$status" -eq 0 ]
@@ -430,10 +446,10 @@ JSON
   [ "$status" -eq 0 ]
   [[ "$output" == *"Fixed permissions on $AGY_CONFIG_DIR/settings.json"* ]]
   [[ "$output" == *"Fixed permissions on $GEMINI_CONFIG_DIR/hooks.json"* ]]
-  [ "$(stat -c '%a' "$AGY_CONFIG_DIR/settings.json")" = 600 ]
-  [ "$(stat -c '%a' "$GEMINI_CONFIG_DIR/hooks.json")" = 600 ]
-  [ "$(stat -c '%i' "$AGY_CONFIG_DIR/settings.json")" = "$inode_settings" ]
-  [ "$(stat -c '%i' "$GEMINI_CONFIG_DIR/hooks.json")" = "$inode_hooks" ]
+  [ "$(file_stat mode "$AGY_CONFIG_DIR/settings.json")" = 600 ]
+  [ "$(file_stat mode "$GEMINI_CONFIG_DIR/hooks.json")" = 600 ]
+  [ "$(file_stat inode "$AGY_CONFIG_DIR/settings.json")" = "$inode_settings" ]
+  [ "$(file_stat inode "$GEMINI_CONFIG_DIR/hooks.json")" = "$inode_hooks" ]
   [ ! -d "$XDG_STATE_HOME/dotfiles/agy-backups" ]
 }
 
@@ -442,19 +458,30 @@ JSON
   printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/agy"
   chmod +x "$HOME/.local/bin/agy"
 
-  printf '{"enableTerminalSandbox": false}\n' >"$AGY_CONFIG_DIR/settings.json"
-  run bash "$INSTALLER"
+  mkdir "$TEST_ROOT/clock"
+  cat >"$TEST_ROOT/clock/sitecustomize.py" <<'PY'
+import datetime
+
+class FixedClock(datetime.datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return cls(2026, 1, 2, 3, 4, 5, tzinfo=tz)
+
+datetime.datetime = FixedClock
+PY
+  local first='{"enableTerminalSandbox": false}'
+  local second='{"enableTerminalSandbox": false, "marker": "second"}'
+  printf '%s\n' "$first" >"$AGY_CONFIG_DIR/settings.json"
+  run env PYTHONPATH="$TEST_ROOT/clock" bash "$INSTALLER"
   [ "$status" -eq 0 ]
 
-  # Force a matching-timestamp collision by pre-seeding all likely second slots
-  # around the current second or running twice inside a single second.
-  printf '{"enableTerminalSandbox": false, "marker": "second"}\n' >"$AGY_CONFIG_DIR/settings.json"
-  run bash "$INSTALLER"
+  printf '%s\n' "$second" >"$AGY_CONFIG_DIR/settings.json"
+  run env PYTHONPATH="$TEST_ROOT/clock" bash "$INSTALLER"
   [ "$status" -eq 0 ]
 
-  local count
-  count=$(find "$XDG_STATE_HOME/dotfiles/agy-backups" -maxdepth 1 -name 'settings.json.bak.*' | wc -l | tr -d ' ')
-  [ "$count" -eq 2 ]
+  local backup="$XDG_STATE_HOME/dotfiles/agy-backups/settings.json.bak.20260102-030405"
+  cmp "$backup" <(printf '%s\n' "$first")
+  cmp "$backup.1" <(printf '%s\n' "$second")
 }
 
 @test "non-regular target such as FIFO is refused before opening" {
@@ -590,6 +617,73 @@ JSON
   jq -e '."dotfiles-permission-guard".enabled == false' "$GEMINI_CONFIG_DIR/hooks.json"
 }
 
+@test "a concurrent apply cannot reuse the registry before the first apply commits or rolls back" {
+  mkdir -p "$AGY_CONFIG_DIR" "$HOME/.local/bin" "$TEST_ROOT/overlap"
+  printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/agy"
+  chmod +x "$HOME/.local/bin/agy"
+  printf '{}\n' >"$AGY_CONFIG_DIR/settings.json"
+  cat >"$TEST_ROOT/overlap/sitecustomize.py" <<'PY'
+import os
+import subprocess
+from pathlib import Path
+
+replace = os.replace
+
+def try_second_apply(src, dest):
+    if Path(dest).name == "settings.json":
+        env = dict(os.environ)
+        del env["PYTHONPATH"]
+        result = subprocess.run(["bash", env["FIXTURE_INSTALLER"]], env=env,
+                                capture_output=True, text=True, timeout=10)
+        assert result.returncode != 0, result.stdout
+        assert "Another Antigravity configuration apply is running" in result.stderr, result.stderr
+        raise OSError("fixture settings publication failure after blocked apply")
+    return replace(src, dest)
+
+os.replace = try_second_apply
+PY
+  run env PYTHONPATH="$TEST_ROOT/overlap" FIXTURE_INSTALLER="$INSTALLER" bash "$INSTALLER"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"fixture settings publication failure after blocked apply"* ]]
+  [ ! -e "$GEMINI_CONFIG_DIR/hooks.json" ]
+  [ "$(<"$AGY_CONFIG_DIR/settings.json")" = '{}' ]
+
+  run bash "$INSTALLER"
+  [ "$status" -eq 0 ]
+  jq -e '.enableTerminalSandbox' "$AGY_CONFIG_DIR/settings.json"
+  jq -e '."dotfiles-permission-guard".PreToolUse' "$GEMINI_CONFIG_DIR/hooks.json"
+}
+
+@test "status output failures after settings commit do not undo the registry" {
+  mkdir -p "$AGY_CONFIG_DIR" "$HOME/.local/bin" "$TEST_ROOT/status-output"
+  printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/agy"
+  chmod +x "$HOME/.local/bin/agy"
+  cat >"$TEST_ROOT/status-output/sitecustomize.py" <<'PY'
+import builtins
+
+print_original = builtins.print
+
+def fail_status(message, *args, **kwargs):
+    if message.endswith("settings.json") and message.startswith(("Updated ", "Fixed permissions on ")):
+        raise BrokenPipeError("fixture status output failure")
+    print_original(message, *args, **kwargs)
+
+builtins.print = fail_status
+PY
+  for change in content mode; do
+    if [[ "$change" == mode ]]; then
+      chmod 0644 "$AGY_CONFIG_DIR/settings.json" "$GEMINI_CONFIG_DIR/hooks.json"
+    fi
+    run env PYTHONPATH="$TEST_ROOT/status-output" bash "$INSTALLER"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"fixture status output failure"* ]]
+    jq -e '.enableTerminalSandbox' "$AGY_CONFIG_DIR/settings.json"
+    jq -e '."dotfiles-permission-guard".PreToolUse' "$GEMINI_CONFIG_DIR/hooks.json"
+    [ "$(file_stat mode "$GEMINI_CONFIG_DIR/hooks.json")" = 600 ]
+    [ "$(file_stat mode "$AGY_CONFIG_DIR/settings.json")" = 600 ]
+  done
+}
+
 @test "failed settings publication rolls back only the registry revision it wrote" {
   local registry="$GEMINI_CONFIG_DIR/hooks.json" before
   mkdir -p "$AGY_CONFIG_DIR" "$GEMINI_CONFIG_DIR" "$HOME/.local/bin" "$TEST_ROOT/rollback"
@@ -653,5 +747,5 @@ PY
   [[ "$output" == *"Reverted $GEMINI_CONFIG_DIR/hooks.json after settings update failure."* ]]
   jq -e '."dotfiles-permission-guard" == null' "$GEMINI_CONFIG_DIR/hooks.json"
   jq -e '."other-hook".Stop == []' "$GEMINI_CONFIG_DIR/hooks.json"
-  [ "$(stat -c '%a' "$GEMINI_CONFIG_DIR/hooks.json")" = 640 ]
+  [ "$(file_stat mode "$GEMINI_CONFIG_DIR/hooks.json")" = 640 ]
 }

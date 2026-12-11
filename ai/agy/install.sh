@@ -207,8 +207,8 @@ if [[ "$PROFILE" == worker ]] && ! command -v agy >/dev/null 2>&1 && [[ ! -d "$A
   exit 0
 fi
 
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "python3 is required to converge Antigravity CLI configuration." >&2
+if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))'; then
+  echo "Python 3.9 or newer is required to converge Antigravity CLI configuration." >&2
   exit 1
 fi
 
@@ -233,7 +233,10 @@ AGY_MODE="$MODE" \
   GEMINI_CONFIG_DIR="$GEMINI_CONFIG_DIR" \
   AGY_BACKUP_DIR="$BACKUP_DIR" \
   python3 - <<'PY'
+from __future__ import annotations
+
 import datetime
+import fcntl
 import json
 import os
 import shlex
@@ -403,6 +406,19 @@ def backup_file(path: Path, timestamp: str, expected_snapshot: Snapshot | None) 
     print(f"Backed up {path} to {backup_path}")
 
 
+if mode == "apply":
+    # One stable inode per home, even if configuration directories are overridden.
+    # Keep it open until this process exits, including through rollback.
+    lock_path = Path(home) / ".gemini" / ".dotfiles-agy-config.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    if not stat.S_ISREG(os.fstat(lock_fd).st_mode):
+        sys.exit(f"Not a regular lock file: {lock_path}")
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit("Another Antigravity configuration apply is running; retry after it finishes.")
+
 for target in (settings_dest, hook_dest, hooks_dest):
     validate_regular_target(target)
 
@@ -487,12 +503,13 @@ ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
 
 hooks_prior_bytes = hooks_dest.read_bytes() if hooks_content_needs_update and hooks_snapshot else None
 hooks_published_snapshot = None
+status_messages: list[str] = []
 
 # Publish the PreToolUse hook and registry before settings.json so a hook
 # failure never leaves updated settings active without the guard hook.
 if hook_needs_update:
     atomic_write(hook_dest, desired_hook_bytes, 0o755, hook_snapshot)
-    print(f"Updated {hook_dest}")
+    status_messages.append(f"Updated {hook_dest}")
 
 if hooks_content_needs_update:
     if hooks_had_content:
@@ -501,13 +518,13 @@ if hooks_content_needs_update:
     merged_hooks["dotfiles-permission-guard"] = desired_guard_entry
     payload = (json.dumps(merged_hooks, indent=2) + "\n").encode("utf-8")
     hooks_published_snapshot = atomic_write(hooks_dest, payload, 0o600, hooks_snapshot)
-    print(f"Updated {hooks_dest}")
+    status_messages.append(f"Updated {hooks_dest}")
 elif hooks_mode_needs_update:
     assert hooks_snapshot is not None
     assert_unchanged(hooks_dest, hooks_snapshot)
     os.chmod(hooks_dest, 0o600)
     hooks_published_snapshot = (*hooks_snapshot[:4], stat.S_IFREG | 0o600)
-    print(f"Fixed permissions on {hooks_dest}")
+    status_messages.append(f"Fixed permissions on {hooks_dest}")
 
 try:
     if settings_content_needs_update:
@@ -520,11 +537,11 @@ try:
         merged_settings["permissions"] = merged_permissions
         payload = (json.dumps(merged_settings, indent=2) + "\n").encode("utf-8")
         atomic_write(settings_dest, payload, 0o600, settings_snapshot)
-        print(f"Updated {settings_dest}")
+        status_messages.append(f"Updated {settings_dest}")
     elif settings_mode_needs_update:
         assert_unchanged(settings_dest, settings_snapshot)
         os.chmod(settings_dest, 0o600)
-        print(f"Fixed permissions on {settings_dest}")
+        status_messages.append(f"Fixed permissions on {settings_dest}")
 except BaseException:
     if hooks_published_snapshot is not None:
         try:
@@ -543,6 +560,9 @@ except BaseException:
             print(f"WARNING: failed to revert {hooks_dest}: {revert_exc}", file=sys.stderr)
     raise
 
+# Reporting must not roll back the registry after settings have committed.
+for message in status_messages:
+    print(message)
 print("Restart agy to load the updated settings and hooks.")
 PY
 
