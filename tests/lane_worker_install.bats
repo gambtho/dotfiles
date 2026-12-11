@@ -19,7 +19,7 @@ setup() {
   export PAYLOADS STATE LANE_WORKER_SYSTEM_PATH="$SYSTEM_BIN"
   mkdir -p "$FIXTURE"/{tools/lane-worker,libexec/lib,config,ai/claude} "$PAYLOADS" "$STATE" "$HOME/.claude" "$SYSTEM_BIN"
   cp "$REPO_ROOT/tools/lane-worker/install.sh" "$FIXTURE/tools/lane-worker/"
-  cp "$REPO_ROOT/libexec/lib/artifacts.sh" "$REPO_ROOT/libexec/lib/tool-path.sh" "$FIXTURE/libexec/lib/"
+  cp "$REPO_ROOT/libexec/lib/"{artifacts,tool-path,cli-version}.sh "$FIXTURE/libexec/lib/"
   cp "$REPO_ROOT/ai/claude/install.sh" "$FIXTURE/ai/claude/"
   INSTALLER="$FIXTURE/tools/lane-worker/install.sh"
   TAG=$(sed -n 's/^SKILLS_TAG=//p' "$FIXTURE/ai/claude/install.sh")
@@ -396,6 +396,54 @@ plugin install gambtho-skills@gambtho-skills --scope user" ]
   [ ! -e "$SHARE/agy-$AGY_VERSION" ]
   grep -qx 'https://example.test/agy/agy_cli_linux_x64.tar.gz' "$PAYLOADS/downloads"
   [ -z "$(find "$SHARE" -mindepth 1 -maxdepth 1 -name '.staging-*')" ]
+}
+
+point_agy_at_newer_fixture() {
+  cp -R "$SHARE/agy-$AGY_VERSION" "$SHARE/agy-99.0.0"
+  ln -sfn "$SHARE/agy-99.0.0/agy" "$HOME/.local/bin/agy"
+  rm -f "$PAYLOADS/downloads"
+}
+
+@test "Antigravity advances an older managed link but does not downgrade a usable newer one" {
+  local agy="$HOME/.local/bin/agy"
+  mkdir -p "$SHARE/agy-0.0.1" "${agy%/*}"
+  ln -s "$SHARE/agy-0.0.1/agy" "$agy"
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$agy")" = "$SHARE/agy-$AGY_VERSION/agy" ]
+  point_agy_at_newer_fixture
+
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"not downgrading"* ]]
+  [ "$(readlink "$agy")" = "$SHARE/agy-99.0.0/agy" ]
+  [ "$("$agy")" = "agy linux x64 auto-update=true" ]
+  [ ! -e "$PAYLOADS/downloads" ]
+}
+
+@test "Antigravity rejects a newer link with a missing launcher or fingerprint mismatch" {
+  local newer="$SHARE/agy-99.0.0"
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  point_agy_at_newer_fixture
+  rm "$newer/agy"
+
+  run bash "$INSTALLER" --check
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"agy 99.0.0 has a missing or unusable launcher"* ]]
+  run bash "$INSTALLER" --apply
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"agy 99.0.0 has a missing or unusable launcher"* ]]
+  [ "$(readlink "$HOME/.local/bin/agy")" = "$newer/agy" ]
+  [ ! -e "$PAYLOADS/downloads" ]
+
+  cp "$SHARE/agy-$AGY_VERSION/agy" "$newer/agy"
+  printf '\n# changed\n' >>"$newer/antigravity"
+  run bash "$INSTALLER" --apply
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"binary fingerprint mismatch"* ]]
+  [ "$(readlink "$HOME/.local/bin/agy")" = "$newer/agy" ]
+  [ ! -e "$PAYLOADS/downloads" ]
 }
 
 @test "an agy binary changed after installation is repaired from the pinned archive" {

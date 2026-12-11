@@ -172,7 +172,7 @@ skills_pins() {
   source "$REPO_ROOT/libexec/lib/artifacts.sh"
   local yq_digest
   yq_digest=$(sha256_file "$CI_YQ_PAYLOAD")
-  printf 'YQ_RELEASE_BASE=https://example.test/yq\nYQ_LINUX_AMD64_SHA256=%s\nYQ_LINUX_ARM64_SHA256=%s\n' "$yq_digest" "$yq_digest" >"$fixture/config/versions.env"
+  printf 'PI_VERSION=3.4.5\nYQ_RELEASE_BASE=https://example.test/yq\nYQ_LINUX_AMD64_SHA256=%s\nYQ_LINUX_ARM64_SHA256=%s\n' "$yq_digest" "$yq_digest" >"$fixture/config/versions.env"
   stub_command curl '
     while (($#)); do
       if [[ "$1" == --output ]]; then cp "$CI_YQ_PAYLOAD" "$2"; exit; fi
@@ -183,7 +183,7 @@ skills_pins() {
   printf '' >"$GITHUB_ENV"
   stub_command npm '
     [[ "$*" == *"--global"* && "$*" == *"--ignore-scripts"* ]] || exit 81
-    [[ "$*" == *"@earendil-works/pi-coding-agent@latest"* && " $* " == *" @gotgenes/pi-permission-system@30.0.0 "* ]] || exit 82
+    [[ "$*" == *"@earendil-works/pi-coding-agent@3.4.5"* && " $* " == *" @gotgenes/pi-permission-system@30.0.0 "* ]] || exit 82
     [[ "$*" == *"@gotgenes/pi-subagents@latest"* && "$*" == *"@narumitw/pi-lsp@latest"* ]] || exit 82
     [[ "$*" == *"--prefix $RUNNER_TEMP/"* && "$npm_config_cache" == "$RUNNER_TEMP/"* ]] || exit 83
     prefix=""

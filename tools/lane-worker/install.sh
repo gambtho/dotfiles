@@ -59,6 +59,8 @@ ORIGINAL_PATH="$PATH"
 
 # shellcheck source=libexec/lib/artifacts.sh
 source "$REPO_ROOT/libexec/lib/artifacts.sh"
+# shellcheck source=libexec/lib/cli-version.sh
+source "$REPO_ROOT/libexec/lib/cli-version.sh"
 # shellcheck source=config/versions.env
 source "$REPO_ROOT/config/versions.env"
 
@@ -157,13 +159,15 @@ agy_binary_current() {
   [[ "$(sha256_file "$dir/antigravity")" == "$expected" ]]
 }
 
-# What to do with one tool. Prints one word, then a path for the last two:
-#   current   ~/.local/bin/<name> links to this version's folder
-#   repair    this script installed the pinned path, but its contents drifted
-#   install   no ~/.local/bin/<name>, and lanes find no <name> elsewhere
-#   replace   ~/.local/bin/<name> links to another version this script installed
-#   foreign   ~/.local/bin/<name> is something this script did not link
-#   external  no ~/.local/bin/<name>, but lanes find <name> elsewhere
+# What to do with one tool. Prints a state and, for some states, a version or path:
+#   current       ~/.local/bin/<name> links to this version's folder
+#   repair        this script installed the pinned path, but its contents drifted
+#   install       no ~/.local/bin/<name>, and lanes find no <name> elsewhere
+#   replace       ~/.local/bin/<name> links to another version this script installed
+#   newer         newer managed agy has an executable wrapper and matching fingerprint
+#   broken-newer  newer managed agy failed verification; do not downgrade it
+#   foreign       ~/.local/bin/<name> is something this script did not link
+#   external      no ~/.local/bin/<name>, but lanes find <name> elsewhere
 tool_state() {
   local name="$1" version="$2" link="$BIN_DIR/$1" target found
   if [[ ! -e "$link" && ! -L "$link" ]]; then
@@ -182,7 +186,19 @@ tool_state() {
       echo current
     fi
   elif [[ "$target" == "$SHARE_DIR/$name-"* ]]; then
-    echo replace
+    local previous=${target#"$SHARE_DIR/$name-"}
+    previous=${previous%%/*}
+    if [[ "$name" == agy && "$previous" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] &&
+      cli_version_is_newer "$previous" "$version"; then
+      if [[ "$target" == "$SHARE_DIR/agy-$previous/agy" && -f "$target" && -x "$target" ]] &&
+        agy_binary_current "$previous"; then
+        echo "newer $previous"
+      else
+        echo "broken-newer $previous"
+      fi
+    else
+      echo replace
+    fi
   else
     echo "foreign $link"
   fi
@@ -309,6 +325,10 @@ converge_tool() {
   case "$state" in
     current) say "$name $version is installed." ;;
     external\ *) say "$name is already at ${state#external }; leaving it." ;;
+    newer\ *) say "Leaving $name ${state#newer } in place; not downgrading to $version." ;;
+    broken-newer\ *)
+      die "$name ${state#broken-newer } has a missing or unusable launcher or a binary fingerprint mismatch. Restore it, or move $BIN_DIR/$name aside and rerun to install $version."
+      ;;
     foreign\ *)
       say "${state#foreign } was not installed by this script; leaving it."
       [[ "$name" == jq || "$name" == git-lfs ]] || say "  Move it aside and rerun to use the pinned $name $version."
@@ -664,12 +684,12 @@ converge_tool jq "$JQ_VERSION"
 
 if [[ "$MODE" == check ]]; then
   if command -v jq >/dev/null 2>&1 && command -v claude >/dev/null 2>&1; then
-    bash "$REPO_ROOT/ai/claude/install.sh" --check
+    bash "$REPO_ROOT/ai/claude/install.sh" --plugin-only --check
   else
     say "[dry-run] Would install the pinned gambtho-skills plugin for Claude Code (needs claude and jq)."
   fi
 else
-  bash "$REPO_ROOT/ai/claude/install.sh"
+  bash "$REPO_ROOT/ai/claude/install.sh" --plugin-only
 fi
 
 converge_tool codex "$CODEX_VERSION"

@@ -12,7 +12,7 @@ source "$ROOT/libexec/common.sh"
 source "$PINS_FILE"
 
 usage() {
-  echo "Usage: libexec/versions {list|check|check-herdr|update}" >&2
+  echo "Usage: libexec/versions {list|check|check-agent-clis [--github-issue]|check-herdr|update}" >&2
 }
 
 list_mise() {
@@ -56,6 +56,9 @@ list_pins() {
   printf 'artifact tree-sitter-cli %s\n' "$TREE_SITTER_VERSION"
   printf 'artifact codex %s\n' "$CODEX_VERSION"
   printf 'artifact coderabbit %s\n' "$CODERABBIT_CLI_VERSION"
+  printf 'artifact pi %s\n' "$PI_VERSION"
+  printf 'artifact claude-code %s\n' "$CLAUDE_CODE_VERSION"
+  printf 'artifact copilot-cli %s\n' "$COPILOT_CLI_VERSION"
   printf 'artifact agy %s\n' "$AGY_VERSION"
   printf 'artifact jq %s\n' "$JQ_VERSION"
   printf 'artifact git-lfs %s\n' "$GIT_LFS_VERSION"
@@ -289,6 +292,10 @@ update_pins() {
 case "${1:-}" in
   list) list_pins ;;
   check) check_pins ;;
+  check-agent-clis)
+    shift
+    exec python3 "$ROOT/libexec/check_agent_cli_drift.py" "$@"
+    ;;
   check-herdr) check_herdr_update ;;
   update) update_pins ;;
   *)

@@ -273,6 +273,9 @@ def discover_manifest(
         "NVIM_VERSION": ("GIT", "github.com/neovim/neovim"),
         "TREE_SITTER_VERSION": ("GIT", "github.com/tree-sitter/tree-sitter"),
         "CODEX_VERSION": ("GIT", "github.com/openai/codex"),
+        "PI_VERSION": ("npm", "@earendil-works/pi-coding-agent"),
+        "CLAUDE_CODE_VERSION": ("npm", "@anthropic-ai/claude-code"),
+        "COPILOT_CLI_VERSION": ("npm", "@github/copilot"),
         "CODERABBIT_CLI_VERSION": ("GIT", "github.com/coderabbitai/coderabbit"),
         "JQ_VERSION": ("GIT", "github.com/jqlang/jq"),
         "GIT_LFS_VERSION": ("GIT", "github.com/git-lfs/git-lfs"),
@@ -500,34 +503,38 @@ def issue_body(findings: list[Finding]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def publish_issue(findings: list[Finding], repository: str, token: str) -> str | None:
-    if not findings:
-        return None
-    issues_url = f"{GITHUB_API}/repos/{repository}/issues"
+def find_open_issue(issues_url: str, token: str, title: str, marker: str) -> dict | None:
     owned = []
     for page in count(1):
         issues = request_json(
             "GET", f"{issues_url}?state=open&per_page=100&page={page}", token=token
         )
+        if not isinstance(issues, list):
+            raise ValueError("GitHub issue response is not a list")
         owned.extend(
             item
             for item in issues
-            if item.get("title") == ISSUE_TITLE
+            if item.get("title") == title
             and "pull_request" not in item
             and (item.get("user") or {}).get("login") == ISSUE_AUTHOR
-            and (item.get("body") or "").splitlines()[:1] == [ISSUE_MARKER]
+            and (item.get("body") or "").splitlines()[:1] == [marker]
         )
         if len(owned) > 1:
-            raise ValueError(
-                "multiple open issues carry the pinned-advisories ownership marker"
-            )
+            raise ValueError(f"multiple open issues carry the ownership marker {marker}")
         if len(issues) < 100:
-            break
+            return owned[0] if owned else None
+
+
+def publish_issue(findings: list[Finding], repository: str, token: str) -> str | None:
+    if not findings:
+        return None
+    issues_url = f"{GITHUB_API}/repos/{repository}/issues"
+    owned = find_open_issue(issues_url, token, ISSUE_TITLE, ISSUE_MARKER)
     body = issue_body(findings)
     if owned:
         result = request_json(
             "PATCH",
-            f"{issues_url}/{owned[0]['number']}",
+            f"{issues_url}/{owned['number']}",
             token=token,
             payload={"body": body},
         )

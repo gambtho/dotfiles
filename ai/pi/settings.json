@@ -4,6 +4,7 @@
   "defaultThinkingLevel": "medium",
   "theme": "dark",
   "showCacheMissNotices": true,
+  "selfUpdateCommand": ["echo", "Pi is pinned by dotfiles. Update the pin and run make ai to upgrade."],
   "powerline": {
     "queue": { "compactPromptMode": "native" },
     "cache_read": { "format": "both" }

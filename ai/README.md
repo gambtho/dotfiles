@@ -444,7 +444,7 @@ Immutable guidance, keybindings, named agents, and the six authored extensions a
 
 | Tracked baseline | Runtime destination | Routine install behavior |
 |---|---|---|
-| `ai/pi/settings.json` | `~/.pi/agent/settings.json` | merges only `.packages`; preserves every other runtime key |
+| `ai/pi/settings.json` | `~/.pi/agent/settings.json` | owns `.packages` and `.selfUpdateCommand`; preserves other runtime keys |
 | `ai/pi/config/modes.json` | `~/.pi/agent/modes.json` | installs when missing; preserves drift |
 | `ai/pi/config/permission-system.json` | `~/.pi/agent/extensions/pi-permission-system/config.json` | repository-owned permission map and permission-review logging are republished on `make ai`; valid runtime `yoloMode` and `debugLog` values are preserved; publication refuses active YOLO |
 | `ai/pi/config/subagents.json` | `~/.pi/agent/subagents.json` | installs when missing; removes ignored top-level `graceTurns`; preserves turn/concurrency preferences; normalizes exact owned child exclusions |
@@ -487,7 +487,7 @@ The installer refuses a production-agent-dir apply—including one reached throu
 
 Packages may advance during ordinary installation. Pi owns npm installation, Git tracking/ref behavior, dependency locks and cache reconciliation; cached files may be replaced. There is no repository package-health manager, exact tested-graph promotion, custom default-branch tracking or automatic package recovery. Missing or incompatible permission artifacts fail nonzero with native `pi install npm:@gotgenes/pi-permission-system` repair advice. Never weaken a schema gate to make a new package compatible.
 
-An existing managed Pi host is reused; host self-update stays operator-owned through `pi update`. First installation uses Pi's managed installer. Native iPhone access uses Herdr and SSH directly, without a separately managed browser runtime.
+Pi installs or upgrades through its official managed installer using `PI_VERSION` from `config/versions.env`. A newer managed Pi is kept with a warning. The managed `selfUpdateCommand` tells `pi update` to use the dotfiles pin instead of replacing the host; `pi update --extensions` still works independently. Native iPhone access uses Herdr and SSH directly, without a separately managed browser runtime.
 
 For standalone package updates, stop Pi sessions and use the supported native interface:
 

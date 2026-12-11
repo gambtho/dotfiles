@@ -6,7 +6,9 @@ load test_helper
 # files, and logs every call that changes them.
 setup() {
   setup_dotfiles_test
-  unset CLAUDE_CONFIG_DIR
+  unset CLAUDE_CONFIG_DIR ALLOW_REMOTE_INSTALLERS
+  source "$REPO_ROOT/config/versions.env"
+  export CLAUDE_CODE_VERSION
   INSTALLER="$REPO_ROOT/ai/claude/install.sh"
   TAG=$(sed -n 's/^SKILLS_TAG=//p' "$INSTALLER")
   STATE="$TEST_ROOT/claude-state"
@@ -15,6 +17,7 @@ setup() {
   stub_command claude '
     set -euo pipefail
     case "$*" in
+      "--version") printf "%s (Claude Code)\n" "${HAVE_CLAUDE_VERSION:-$CLAUDE_CODE_VERSION}" ;;
       "plugin marketplace list --json")
         if [[ -f "$STATE/ref" ]]; then
           jq -n --arg ref "$(cat "$STATE/ref")" "[{name: \"gambtho-skills\", source: \"github\", repo: \"gambtho/gambtho-skills\", ref: \$ref}]"
@@ -60,6 +63,34 @@ legacy_links() {
 assert_only_unrelated_skills_remain() {
   [ "$(ls "$HOME/.claude/skills" | tr '\n' ' ')" = "elsewhere own-skill " ]
   [ "$(cat "$XDG_STATE_HOME/dotfiles/claude-legacy-links.txt")" = $'polish-core\npr-closeout\npr-text' ]
+}
+
+@test "Claude dry-run reports an upgrade and apply keeps a newer CLI" {
+  run env HAVE_CLAUDE_VERSION=0.0.1 bash "$INSTALLER" --check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Would upgrade Claude Code from 0.0.1 to $CLAUDE_CODE_VERSION"* ]]
+  [ ! -e "$HOME/.claude/settings.json" ]
+  run env HAVE_CLAUDE_VERSION=99.0.0 bash "$INSTALLER"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"not downgrading"* ]]
+  jq -e '.env.DISABLE_AUTOUPDATER == "1"' "$HOME/.claude/settings.json"
+}
+
+@test "Claude upgrades the CLI to the pin before using it for plugin convergence" {
+  cp "$STUB_BIN/claude" "$TEST_ROOT/current-claude"
+  stub_command claude '
+    case "$*" in
+      --version) echo "0.0.1 (Claude Code)" ;;
+      "install $CLAUDE_CODE_VERSION")
+        [[ "$DISABLE_AUTOUPDATER" == 1 ]] || exit 81
+        mkdir -p "$HOME/.local/bin"
+        cp "$TEST_ROOT/current-claude" "$HOME/.local/bin/claude" ;;
+      *) exit 82 ;;
+    esac'
+  run bash "$INSTALLER"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Installed Claude Code $CLAUDE_CODE_VERSION"* ]]
+  [ "$(cat "$STATE/version")" = "${TAG#v}" ]
 }
 
 @test "the pin is a release tag" {
@@ -188,6 +219,18 @@ plugin install gambtho-skills@gambtho-skills --scope user" ]
   [[ "$output" == *"Claude Code is not set up on this machine; skipping"* ]]
 }
 
+@test "consented Claude bootstrap passes the exact target version" {
+  mv "$STUB_BIN/claude" "$TEST_ROOT/claude-payload"
+  stub_command curl '
+    [[ "${@: -3:1}" == https://claude.ai/install.sh ]] || exit 93
+    printf "#!/bin/sh\nset -eu\n[ \"\$1\" = \"\$CLAUDE_CODE_VERSION\" ]\n[ \"\$DISABLE_AUTOUPDATER\" = 1 ]\nmkdir -p \"\$HOME/.local/bin\"\ncp \"\$TEST_ROOT/claude-payload\" \"\$HOME/.local/bin/claude\"\n" >"${!#}"
+  '
+  run env ALLOW_REMOTE_INSTALLERS=1 bash "$INSTALLER"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Installed Claude Code $CLAUDE_CODE_VERSION"* ]]
+  jq -e '.env.DISABLE_AUTOUPDATER == "1"' "$HOME/.claude/settings.json"
+}
+
 @test "a machine that had Claude Code fails loudly when claude is missing, and keeps the old links" {
   if [[ -x /usr/bin/claude || -x /bin/claude ]]; then
     skip "this host has a system claude"
@@ -210,7 +253,7 @@ plugin install gambtho-skills@gambtho-skills --scope user" ]
   mv "$STUB_BIN/claude" "$HOME/.local/bin/claude"
   ln -s "$(command -v jq)" "$HOME/.local/bin/jq"
 
-  run env -i HOME="$HOME" XDG_STATE_HOME="$XDG_STATE_HOME" STATE="$STATE" PATH=/usr/bin:/bin \
+  run env -i HOME="$HOME" XDG_STATE_HOME="$XDG_STATE_HOME" STATE="$STATE" CLAUDE_CODE_VERSION="$CLAUDE_CODE_VERSION" PATH=/usr/bin:/bin \
     bash "$INSTALLER"
 
   [ "$status" -eq 0 ]
@@ -224,7 +267,7 @@ plugin install gambtho-skills@gambtho-skills --scope user" ]
   run bash "$INSTALLER"
 
   [ "$status" -eq 0 ]
-  [ "$(jq -c . "$CLAUDE_CONFIG_DIR/settings.json")" = '{"attribution":{"commit":"","pr":"","sessionUrl":false}}' ]
+  [ "$(jq -c . "$CLAUDE_CONFIG_DIR/settings.json")" = '{"attribution":{"commit":"","pr":"","sessionUrl":false},"env":{"DISABLE_AUTOUPDATER":"1"}}' ]
 }
 
 @test "turning off attribution keeps every other setting" {
@@ -235,7 +278,7 @@ plugin install gambtho-skills@gambtho-skills --scope user" ]
 
   [ "$status" -eq 0 ]
   [[ "$output" == *"Turned off Claude Code commit and pull request attribution"* ]]
-  [ "$(jq -c . "$HOME/.claude/settings.json")" = '{"theme":"auto","tui":"fullscreen","attribution":{"commit":"","extra":1,"pr":"","sessionUrl":false}}' ]
+  [ "$(jq -c . "$HOME/.claude/settings.json")" = '{"theme":"auto","tui":"fullscreen","attribution":{"commit":"","extra":1,"pr":"","sessionUrl":false},"env":{"DISABLE_AUTOUPDATER":"1"}}' ]
   [ "$(cat "$HOME/.claude/other.json")" = keep ]
   [ "$(ls "$HOME/.claude" | tr '\n' ' ')" = "other.json settings.json skills " ]
 }
@@ -300,7 +343,7 @@ plugin install gambtho-skills@gambtho-skills --scope user" ]
   run bash "$INSTALLER"
 
   [ "$status" -eq 0 ]
-  [ "$(jq -c . "$HOME/.claude/settings.json")" = '{"attribution":{"commit":"","pr":"","sessionUrl":false}}' ]
+  [ "$(jq -c . "$HOME/.claude/settings.json")" = '{"attribution":{"commit":"","pr":"","sessionUrl":false},"env":{"DISABLE_AUTOUPDATER":"1"}}' ]
 }
 
 @test "a machine without Claude Code gets no settings file" {

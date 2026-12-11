@@ -674,7 +674,7 @@ run the full test suite, and display the resulting version diff for review.
 Run `make pins-advisories` to check exact repository-owned versions against
 [OSV](https://osv.dev/). The `pinned advisories` workflow runs this scan weekly
 and by manual dispatch; when it finds a hit, it creates or updates one issue
-without changing a pin. It uses only the Actions `GITHUB_TOKEN`.
+without changing a pin. A separate job opens, updates, or closes one **Agent CLI pins behind** issue based on stable releases published at least seven days ago. Preview it locally with `bash libexec/versions check-agent-clis`. Neither job opens PRs; they use only the Actions `GITHUB_TOKEN`.
 Checksum-reviewed artifacts such as Herdr and Rex still require a manual
 version/digest update. On a Linux lane worker, `dot-update` replaces the pinned
 Rex binary but never restarts the running server.
@@ -773,29 +773,30 @@ This repository configures Pi, installs the shared skills package for Pi and Cla
 
 ```text
 ai/
-  claude/install.sh       # pins the gambtho-skills plugin for Claude Code
-  copilot/install.sh      # standalone Copilot CLI bootstrap; upgrades via copilot update
+  claude/install.sh       # pins Claude Code and its gambtho-skills plugin
+  copilot/install.sh      # installs or upgrades the standalone Copilot CLI pin
   pi/                     # settings, global guidance, keybindings, extensions, installer
 ```
 
 ### Setup
 
 ```bash
-make ai                  # converge Pi/update extensions, pin the Claude skills plugin, bootstrap missing Copilot CLI
+make ai                  # converge Pi, Claude Code, Copilot CLI and managed packages
 make ai-check            # dry-run without changing the machine
 make skills-update       # git pull --ff-only, then make ai (stop Pi sessions first)
 make skills-pin VERSION=v0.3.2  # move the skills pin for Pi and Claude Code (in a PR)
 pi update --extensions   # independently update extension packages (stop Pi sessions first)
-pi update                # update the managed Pi release independently of make ai
 ```
 
-On first use, `make ai` runs Pi's official managed installer, which installs the latest release with locked dependencies and migrates a user-local npm Pi installation if present. Later runs reuse that managed installation without downgrading or updating Pi itself. The full installer also runs Pi setup during Phase 9. Both `make ai` and the full installer bootstrap standalone Copilot CLI when missing; that first installation requires reviewed remote-installer consent (`ALLOW_REMOTE_INSTALLERS=1`). Later CLI upgrades use `copilot update`; Pi authenticates independently. Authentication remains machine-local: start `pi`, run `/login`, and choose **GitHub Copilot**. Use `/model` to select any Copilot model enabled for the subscription and Ctrl+S to save the highlighted model as the default.
+`make ai` and the full installer use the agent CLI pins in `config/versions.env`. Pi uses its official managed installer with locked dependencies and can migrate a user-local npm installation; Copilot CLI uses the checksummed upstream release archive. Installers upgrade older copies and report newer ones without downgrading them. The Antigravity pin is applied separately by `make lane-worker` to worker-managed copies. Pi's self-update is redirected to the dotfiles workflow, and Claude Code, Copilot CLI, and the worker-managed `agy` launcher disable background CLI updates. Bump the pins in dotfiles and rerun the relevant installer instead of running a vendor update command.
+
+Authentication remains machine-local: start `pi`, run `/login`, and choose **GitHub Copilot**. Use `/model` to select any Copilot model enabled for the subscription and Ctrl+S to save the highlighted model as the default.
 
 GPT-6 Astra now uses Pi's native Copilot transport. The installer retires only the obsolete Astra override with a private backup and migration receipt, preserving unrelated custom models and provider settings. Ordinary `make ai` delegates extension reconciliation to `pi update --extensions --no-approve`; packages may advance and cached files may be replaced. The permission evaluator is pinned to an exact release in `ai/pi/settings.json`: `pi update` leaves it alone, and `make ai` reinstalls the pin when the installed copy differs. Installed permission schema/evaluator checks precede policy publication. Stop Pi sessions before applying. See [AI setup documentation](ai/README.md) for mutable ownership, native updates, and configuration backups.
 
 The installer keeps a real machine-local extensions directory and links the six authored extension files individually; `ai/pi/settings.json` loads the pinned skills package. The guard blocks Pi's direct file-write tools in primary checkouts; use a linked worktree, or place an intentional exception in `~/.pi/worktree-guard-allow`.
 
-Review, planning, document-understanding, and lane-coordination prompts and skills come from [gambtho/gambtho-skills](https://github.com/gambtho/gambtho-skills), pinned to one release tag. Pi loads its skills and prompts; Claude Code loads its skills as the `gambtho-skills` plugin, installed by `ai/claude/install.sh` from `make ai` and the full installer. That script skips with a notice on a machine without Claude Code; where `~/.claude` exists but `claude` cannot be found, it fails with the fix. Once Claude Code shows the plugin at the pinned version, it removes `~/.claude/skills` links into `~/.dotfiles` and records their names in `~/.local/state/dotfiles/claude-legacy-links.txt`. See `AGENTS.md` for repository conventions.
+Review, planning, document-understanding, and lane-coordination prompts and skills come from [gambtho/gambtho-skills](https://github.com/gambtho/gambtho-skills), pinned to one release tag. Pi loads its skills and prompts; Claude Code loads its skills as the `gambtho-skills` plugin, installed by `ai/claude/install.sh` from `make ai` and the full installer. For a fresh Claude Code install, review `https://claude.ai/install.sh` and run `ALLOW_REMOTE_INSTALLERS=1 make ai`. Without consent it skips a machine that has never had Claude Code and reports a missing binary as an error on an already configured machine. On a worker, `make lane-worker` configures only the Claude skills plugin, not the host CLI. Once Claude Code shows the plugin at the pinned version, it removes `~/.claude/skills` links into `~/.dotfiles` and records their names in `~/.local/state/dotfiles/claude-legacy-links.txt`. See `AGENTS.md` for repository conventions.
 
 Pi's always-loaded global working agreement is `ai/pi/AGENTS.md`; project instructions override it through repository `AGENTS.md` files. Native iPhone access to the actual default Herdr/Pi terminal uses the opt-in [Heeler setup](tools/herdr/heeler/README.md), with explicit boot preparation and operator-only SSH publication. No browser backend, reverse proxy or DNS-provider API credential is required.
 

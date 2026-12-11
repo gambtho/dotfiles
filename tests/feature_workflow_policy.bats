@@ -78,7 +78,7 @@ setup() {
   done
   run grep -F 'six mutable runtime files' "$readme"
   [ "$status" -eq 0 ]
-  run grep -F 'merges only `.packages`' "$readme"
+  run grep -F 'owns `.packages` and `.selfUpdateCommand`' "$readme"
   [ "$status" -eq 0 ]
   run grep -F 'PI_AI_RESET_MUTABLE_CONFIG=1' "$readme"
   [ "$status" -eq 0 ]
