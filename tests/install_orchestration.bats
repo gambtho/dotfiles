@@ -502,22 +502,18 @@ run_install_main_for_lane_worker() {
   [ "$(<"$fixture/copilot-args")" = --check ]
 }
 
-@test "make ai skips missing Copilot without consent but fails on a consented download error" {
+@test "make ai propagates a Copilot artifact download failure" {
   local fixture="$TEST_ROOT/make-ai"
-  mkdir -p "$fixture/ai/"{pi,claude,copilot} "$fixture/libexec/lib"
+  mkdir -p "$fixture/ai/"{pi,claude,copilot} "$fixture/libexec/lib" "$fixture/config"
   cp "$REPO_ROOT/Makefile" "$fixture/Makefile"
   cp "$REPO_ROOT/ai/copilot/install.sh" "$fixture/ai/copilot/install.sh"
-  cp "$REPO_ROOT/libexec/lib/artifacts.sh" "$fixture/libexec/lib/artifacts.sh"
+  cp "$REPO_ROOT/libexec/lib/"{artifacts,cli-version}.sh "$fixture/libexec/lib/"
+  cp "$REPO_ROOT/config/versions.env" "$fixture/config/"
   printf 'exit 0\n' >"$fixture/ai/pi/install.sh"
   printf 'exit 0\n' >"$fixture/ai/claude/install.sh"
   stub_command curl 'echo "fixture download failed" >&2; exit 22'
 
-  run env ALLOW_REMOTE_INSTALLERS=0 make -C "$fixture" ai
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"Copilot CLI not installed"* ]]
-  [[ "$output" != *"fixture download failed"* ]]
-
-  run env ALLOW_REMOTE_INSTALLERS=1 make -C "$fixture" ai
+  run make -C "$fixture" ai
   [ "$status" -ne 0 ]
   [[ "$output" == *"fixture download failed"* ]]
   [[ "$output" == *"make ai: failed: ai/copilot/install.sh"* ]]

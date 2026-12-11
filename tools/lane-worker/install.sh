@@ -59,6 +59,8 @@ ORIGINAL_PATH="$PATH"
 
 # shellcheck source=libexec/lib/artifacts.sh
 source "$REPO_ROOT/libexec/lib/artifacts.sh"
+# shellcheck source=libexec/lib/cli-version.sh
+source "$REPO_ROOT/libexec/lib/cli-version.sh"
 # shellcheck source=config/versions.env
 source "$REPO_ROOT/config/versions.env"
 
@@ -182,7 +184,14 @@ tool_state() {
       echo current
     fi
   elif [[ "$target" == "$SHARE_DIR/$name-"* ]]; then
-    echo replace
+    local previous=${target#"$SHARE_DIR/$name-"}
+    previous=${previous%%/*}
+    if [[ "$name" == agy && "$previous" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] &&
+      cli_version_is_newer "$previous" "$version"; then
+      echo "newer $previous"
+    else
+      echo replace
+    fi
   else
     echo "foreign $link"
   fi
@@ -309,6 +318,7 @@ converge_tool() {
   case "$state" in
     current) say "$name $version is installed." ;;
     external\ *) say "$name is already at ${state#external }; leaving it." ;;
+    newer\ *) say "Leaving $name ${state#newer } in place; not downgrading to $version." ;;
     foreign\ *)
       say "${state#foreign } was not installed by this script; leaving it."
       [[ "$name" == jq || "$name" == git-lfs ]] || say "  Move it aside and rerun to use the pinned $name $version."
@@ -664,12 +674,12 @@ converge_tool jq "$JQ_VERSION"
 
 if [[ "$MODE" == check ]]; then
   if command -v jq >/dev/null 2>&1 && command -v claude >/dev/null 2>&1; then
-    bash "$REPO_ROOT/ai/claude/install.sh" --check
+    bash "$REPO_ROOT/ai/claude/install.sh" --plugin-only --check
   else
     say "[dry-run] Would install the pinned gambtho-skills plugin for Claude Code (needs claude and jq)."
   fi
 else
-  bash "$REPO_ROOT/ai/claude/install.sh"
+  bash "$REPO_ROOT/ai/claude/install.sh" --plugin-only
 fi
 
 converge_tool codex "$CODEX_VERSION"

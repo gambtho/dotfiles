@@ -14,8 +14,7 @@ setup() {
   setup_dotfiles_test
   export DOTFILES="$REPO_ROOT"
   source "$REPO_ROOT/config/versions.env"
-  # Fixture host identity is independent of optional application runtime pins.
-  export PI_VERSION=1.2.0
+  export PI_VERSION COPILOT_CLI_VERSION
   FIXTURE_PERMISSION_VERSION=$(jq -r '.packages[] | strings | select(startswith("npm:@gotgenes/pi-permission-system@")) | sub(".*@"; "")' "$REPO_ROOT/ai/pi/settings.json")
   mkdir -p "$HOME/.pi/agent"
   export npm_config_prefix="$TEST_ROOT/global-prefix" npm_config_cache="$TEST_ROOT/npm-cache"
@@ -208,6 +207,7 @@ stub_pi_install() {
   cat >"$TEST_ROOT/managed-installer.sh" <<'SCRIPT'
 #!/bin/sh
 set -eu
+printf '%s\n' "$PI_INSTALLER_API_BASE/latest" >"$HOME/pi-release-url"
 printf '%s\n' "$PATH" >"$HOME/install-path"
 mkdir -p "$HOME/.pi/agent/bin" "$HOME/.pi/agent/install"
 cp "$TEST_ROOT/pi-fixture" "$HOME/.pi/agent/bin/pi"
@@ -233,9 +233,6 @@ SCRIPT
 @test "normal make ai removes ignored graceTurns without changing subagent budgets" {
   export PI_VERSION PI_AI_REFRESH_PREFERENCES=0
   stub_existing_pi
-  # This fixture owns Pi migration, not the separate CLI bootstrap.
-  mkdir -p "$HOME/.local/bin"
-  cp /bin/true "$HOME/.local/bin/copilot"
   local subagents="$HOME/.pi/agent/subagents.json" before
   jq '.defaultMaxTurns = 55 | .graceTurns = 5 | del(.wrapUpTurns) | .custom = {"graceTurns":9}' \
     "$REPO_ROOT/ai/pi/config/subagents.json" >"$subagents"
@@ -247,6 +244,7 @@ SCRIPT
   [[ "$output" == *"Would back up and migrate $subagents"* ]]
   [ "$before" = "$(snapshot_home)" ]
 
+  stub_pinned_copilot
   run make -C "$REPO_ROOT" ai
   [ "$status" -eq 0 ]
   jq -e '(has("graceTurns") | not) and (has("wrapUpTurns") | not) and .defaultMaxTurns == 55 and .custom == {"graceTurns":9}' "$subagents"
@@ -255,11 +253,20 @@ SCRIPT
   [ "$(stat -c %a "$subagents.backup")" = 600 ]
 }
 
+stub_pinned_copilot() {
+  stub_command copilot '
+    case "$*" in
+      --version) printf "%s\n" "$COPILOT_CLI_VERSION" ;;
+      "config --global autoUpdate") echo false ;;
+      *) exit 1 ;;
+    esac'
+}
+
 @test "normal make ai removes retired Herdr launcher artifacts but keeps user files" {
   export PI_VERSION
   stub_existing_pi
   mkdir -p "$HOME/.local/bin" "$XDG_DATA_HOME/dotfiles/.herdr-lanes-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  cp /bin/true "$HOME/.local/bin/copilot"
+  stub_pinned_copilot
   ln -s "$REPO_ROOT/tools/herdr/lanes/lane.py" "$HOME/.local/bin/herdr-lane"
   printf 'user lane\n' >"$HOME/.local/bin/lane"
   ln -s "$XDG_DATA_HOME/dotfiles/.herdr-lanes-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" \
@@ -284,7 +291,7 @@ SCRIPT
   export PI_VERSION HERDR_INSTALL_DIR="$TEST_ROOT/custom-bin"
   stub_existing_pi
   mkdir -p "$HERDR_INSTALL_DIR" "$HOME/.local/bin"
-  cp /bin/true "$HOME/.local/bin/copilot"
+  stub_pinned_copilot
   ln -s "$REPO_ROOT/tools/herdr/lanes/lane.py" "$HERDR_INSTALL_DIR/herdr-lane"
 
   run make -C "$REPO_ROOT" ai
@@ -567,10 +574,29 @@ JS
 
   [ "$status" -eq 0 ]
   [ ! -e "$HOME/curl-invocation" ]
+  [[ "$output" == *"not downgrading"* ]]
   [ -f "$TEST_ROOT/validator-events" ]
 }
 
-@test "Pi installer migrates the user-local npm copy without installing a repo-pinned Pi" {
+@test "Pi upgrades an older managed launcher using the exact release selector" {
+  stub_pi_install
+  cp "$TEST_ROOT/pi-fixture" "$HOME/.pi/agent/bin/pi"
+  printf '{"kind":"pi-managed-install","schemaVersion":1,"layout":"releases-v1"}\n' \
+    >"$HOME/.pi/agent/install/managed-install.json"
+  sed -i 's/"$PI_VERSION"/0.1.0/' "$HOME/.pi/agent/bin/pi"
+
+  run bash "$REPO_ROOT/ai/pi/install.sh" --check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Would upgrade managed Pi from 0.1.0 to $PI_VERSION"* ]]
+  [ ! -e "$HOME/pi-release-url" ]
+  run bash "$REPO_ROOT/ai/pi/install.sh"
+  [ "$status" -eq 0 ]
+  [ "$(<"$HOME/pi-release-url")" = "https://pi.dev/api/installer/releases/$PI_VERSION" ]
+  [ "$("$HOME/.pi/agent/bin/pi" --version)" = "$PI_VERSION" ]
+  jq -e '.selfUpdateCommand[0] == "echo"' "$HOME/.pi/agent/settings.json"
+}
+
+@test "Pi installer migrates the user-local npm copy to the pinned release" {
   export PI_VERSION
   stub_pi_install
   mkdir -p "$HOME/.local/bin"
@@ -584,6 +610,7 @@ JS
   [ -x "$HOME/.pi/agent/bin/pi" ]
   [ -f "$HOME/.pi/agent/install/managed-install.json" ]
   [[ "$(<"$HOME/curl-invocation")" == '-fsSL https://pi.dev/install.sh -o '* ]]
+  [ "$(<"$HOME/pi-release-url")" = "https://pi.dev/api/installer/releases/$PI_VERSION" ]
   [ -z "$(find "$TEST_ROOT" -name 'pi-managed-installer.*' -print)" ]
   [[ "$(<"$HOME/install-path")" == "$HOME/.local/bin:$HOME/.pi/agent/bin:"* ]]
   [ ! -e "$HOME/npm-invocation" ]
@@ -609,7 +636,7 @@ JS
 @test "Pi installer cleans up the downloaded script when it fails" {
   export PI_VERSION
   stub_pi_install
-  stub_command curl 'printf "#!/bin/sh\nprintf script-ran >%s\nexit 42\n" "$HOME/script-ran" >"${@: -1}"'
+  stub_command curl 'printf "#!/bin/sh\n: \"\$PI_INSTALLER_API_BASE/latest\"\nprintf script-ran >%s\nexit 42\n" "$HOME/script-ran" >"${@: -1}"'
 
   run env HOME="$HOME" PATH="$PATH" TMPDIR="$TEST_ROOT" PI_VERSION="$PI_VERSION" \
     bash "$REPO_ROOT/ai/pi/install.sh"

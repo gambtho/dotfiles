@@ -19,6 +19,12 @@ source "$ROOT/libexec/lib/pi-runtime.sh"
 source "$ROOT/ai/pi/migrate-runtime-config.sh"
 # shellcheck source=libexec/lib/tool-path.sh
 source "$ROOT/libexec/lib/tool-path.sh"
+# shellcheck source=libexec/lib/cli-version.sh
+source "$ROOT/libexec/lib/cli-version.sh"
+PI_PIN=$(
+  source "$ROOT/config/versions.env"
+  printf '%s\n' "$PI_VERSION"
+)
 
 MODE=apply
 PI_HOST_ROOT=""
@@ -572,7 +578,7 @@ remove_retired_sandbox_exclusion() {
 settings_candidate_contents() {
   local source=$1 destination=$2 use_runtime=$3
   if [[ "$use_runtime" == true ]]; then
-    jq -s '.[0] as $runtime | .[1] as $baseline | $runtime + {packages: $baseline.packages}' \
+    jq -s '.[0] as $runtime | .[1] as $baseline | $runtime + {packages: $baseline.packages, selfUpdateCommand: $baseline.selfUpdateCommand}' \
       "$destination" "$source"
   else
     cat "$source"
@@ -611,7 +617,7 @@ reconcile_pi_settings() {
 
   if [[ -f "$destination" && ! -L "$destination" ]] &&
     cmp -s <(settings_candidate_contents "$source" "$destination" "$use_runtime") "$destination"; then
-    log_info "Pi settings packages already match the tracked baseline at $destination"
+    log_info "Managed Pi settings already match the tracked baseline at $destination"
     return 0
   fi
 
@@ -619,7 +625,7 @@ reconcile_pi_settings() {
     if [[ -L "$destination" ]]; then
       log_info "[dry-run] Would convert Pi settings to a regular file at $destination"
     elif [[ -e "$destination" ]]; then
-      log_info "[dry-run] Would reconcile Pi settings packages at $destination"
+      log_info "[dry-run] Would reconcile Pi packages and host update policy at $destination"
     else
       log_info "[dry-run] Would install Pi settings baseline at $destination"
     fi
@@ -640,7 +646,7 @@ reconcile_pi_settings() {
     return 1
   fi
   rm -f "$raw"
-  log_success "Reconciled tracked Pi packages while preserving runtime settings at $destination"
+  log_success "Reconciled Pi packages and host update policy at $destination"
 }
 
 reconcile_private_runtime_directory() {
@@ -766,7 +772,7 @@ reconcile_ui_drive() {
     "WSL desktop driver" backup "$MODE"
 }
 
-managed_pi_launcher_is_ready() {
+managed_pi_launcher_agent() {
   local launcher=$1 resolved target directory marker links=0
   [[ -n "$launcher" && -x "$launcher" ]] || return 1
   resolved=$launcher
@@ -785,8 +791,12 @@ managed_pi_launcher_is_ready() {
   marker="${directory%/bin}/install/managed-install.json"
   [[ -f "$marker" && ! -L "$marker" ]] &&
     jq -e '.kind == "pi-managed-install" and .schemaVersion == 1 and .layout == "releases-v1"' \
-      "$marker" >/dev/null 2>&1 &&
-    "$launcher" --version >/dev/null 2>&1
+      "$marker" >/dev/null 2>&1 || return 1
+  printf '%s\n' "${directory%/bin}"
+}
+
+managed_pi_launcher_is_ready() {
+  managed_pi_launcher_agent "$1" >/dev/null && "$1" --version >/dev/null 2>&1
 }
 
 managed_pi_is_ready() {
@@ -811,8 +821,9 @@ managed_pi_is_ready() {
 }
 
 install_pi() {
-  local legacy_path="$HOME/.local/bin/pi" existing_pi
-  existing_pi=$(PATH="$HOME/.local/bin:$PI_AGENT_DIR/bin:$PATH" command -v pi || true)
+  local legacy_path="$HOME/.local/bin/pi" existing_pi installer_path have install_agent=$PI_AGENT_DIR
+  installer_path="${PI_BINARY:+${PI_BINARY%/*}:}$HOME/.local/bin:$PI_AGENT_DIR/bin:$PATH"
+  existing_pi=$(PATH="$installer_path" command -v pi || true)
   if [[ -n "$existing_pi" && "$existing_pi" != "$legacy_path" ]] &&
     ! managed_pi_launcher_is_ready "$existing_pi"; then
     log_warning "Refusing to migrate unrelated Pi at $existing_pi; remove or update it explicitly first."
@@ -822,23 +833,68 @@ install_pi() {
     log_warning "curl and npm are required to install managed Pi."
     return 1
   fi
-  # Put the legacy user-local npm install ahead of mise or other npm copies so
-  # Pi's installer migrates the intended copy; offer our agent bin as its new
-  # managed launcher destination.
-  local installer status=0
-  installer=$(mktemp "${TMPDIR:-/tmp}/pi-managed-installer.XXXXXX") || return 1
-  if ! PATH="$HOME/.local/bin:$PI_AGENT_DIR/bin:$PATH" \
-    curl -fsSL https://pi.dev/install.sh -o "$installer"; then
-    rm -f -- "$installer"
+  if [[ -n "$PI_BINARY" ]]; then
+    install_agent=$(managed_pi_launcher_agent "$PI_BINARY") || return
+  elif [[ "$existing_pi" == "$legacy_path" ]]; then
+    have=$(cli_version "$existing_pi") || return
+    if cli_version_is_newer "$have" "$PI_PIN"; then
+      log_warning "Leaving legacy Pi $have in place; not downgrading to $PI_PIN. Migrate it explicitly before rerunning."
+      return 1
+    fi
+  fi
+  local stage installer status=0 selector='"$PI_INSTALLER_API_BASE/latest"'
+  stage=$(mktemp -d "${TMPDIR:-/tmp}/pi-managed-installer.XXXXXX") || return 1
+  installer="$stage/upstream.sh"
+  # Upstream only offers a latest selector. Change just that metadata request,
+  # otherwise keep upstream's locked npm ci, validation and migration logic.
+  if ! curl -fsSL https://pi.dev/install.sh -o "$installer" ||
+    [[ $(grep -Fc "$selector" "$installer") != 1 ]] ||
+    ! sed 's|"\$PI_INSTALLER_API_BASE/latest"|"$PI_INSTALLER_API_BASE/'"$PI_PIN"'"|' \
+      "$installer" >"$stage/install.sh"; then
+    log_warning "Could not prepare Pi's installer for the exact $PI_PIN release."
+    rm -rf -- "$stage"
     return 1
   fi
-  PATH="$HOME/.local/bin:$PI_AGENT_DIR/bin:$PATH" sh "$installer" || status=$?
-  rm -f -- "$installer"
+  (
+    unset PI_MANAGED_INSTALL_ROOT PI_LEGACY_INSTALL
+    export PATH="$installer_path" PI_CODING_AGENT_DIR="$install_agent"
+    PI_INSTALLER_API_BASE=https://pi.dev/api/installer/releases sh "$stage/install.sh"
+  ) || status=$?
+  rm -rf -- "$stage"
   ((status == 0)) || return "$status"
   managed_pi_is_ready || {
     log_warning "Pi's installer did not create a managed launcher at $PI_AGENT_DIR/bin/pi."
     return 1
   }
+  have=$(cli_version "$PI_BINARY") || return
+  if [[ "$have" != "$PI_PIN" ]]; then
+    log_warning "Pi installer left version $have at $PI_BINARY; expected $PI_PIN."
+    return 1
+  fi
+  log_success "Installed managed Pi $PI_PIN at $PI_BINARY."
+}
+
+converge_pi() {
+  local have prefix=""
+  [[ "$MODE" != check ]] || prefix='[dry-run] Would '
+  if managed_pi_is_ready; then
+    have=$(cli_version "$PI_BINARY") || return
+    if [[ "$have" == "$PI_PIN" ]]; then
+      log_info "Managed Pi $have is at the pin: $PI_BINARY."
+      return 0
+    elif cli_version_is_newer "$have" "$PI_PIN"; then
+      log_warning "Leaving managed Pi $have in place; not downgrading to $PI_PIN."
+      return 0
+    fi
+    log_info "${prefix}upgrade managed Pi from $have to $PI_PIN at $PI_BINARY."
+  else
+    if [[ -e "$PI_AGENT_DIR/bin/pi" || -L "$PI_AGENT_DIR/bin/pi" ]]; then
+      log_warning "Refusing to replace an unrecognized Pi launcher at $PI_AGENT_DIR/bin/pi."
+      return 1
+    fi
+    log_info "${prefix}install or migrate managed Pi $PI_PIN to $PI_AGENT_DIR/bin/pi."
+  fi
+  [[ "$MODE" == check ]] || install_pi
 }
 
 update_pi_extensions() {
@@ -947,27 +1003,13 @@ main() {
   require_permission_validation_dependencies
   assert_safe_pi_source
   preflight_destinations
+  converge_pi
 
   if [[ "$MODE" == check ]]; then
     cleanup_retired_herdr_artifacts check "$ROOT" "${HERDR_INSTALL_DIR:-$HOME/.local/bin}" \
       "${XDG_DATA_HOME:-$HOME/.local/share}/dotfiles"
     log_info "[dry-run] Would remove positively identified Vekil, Claude, and Codex integration remnants"
-    if managed_pi_is_ready; then
-      log_info "[dry-run] Would reuse managed Pi at $PI_BINARY"
-    else
-      log_info "[dry-run] Would install or migrate latest managed Pi to $PI_AGENT_DIR/bin/pi"
-    fi
   else
-    if managed_pi_is_ready; then
-      log_info "Managed Pi is already installed at $PI_BINARY; run pi update to upgrade it."
-    else
-      if [[ -e "$PI_AGENT_DIR/bin/pi" || -L "$PI_AGENT_DIR/bin/pi" ]]; then
-        log_warning "Refusing to replace an unrecognized Pi launcher at $PI_AGENT_DIR/bin/pi."
-        return 1
-      fi
-      install_pi
-      log_success "Installed managed Pi."
-    fi
     cleanup_legacy_ai
     cleanup_retired_herdr_artifacts apply "$ROOT" "${HERDR_INSTALL_DIR:-$HOME/.local/bin}" \
       "${XDG_DATA_HOME:-$HOME/.local/share}/dotfiles"

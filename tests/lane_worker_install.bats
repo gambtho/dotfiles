@@ -19,7 +19,7 @@ setup() {
   export PAYLOADS STATE LANE_WORKER_SYSTEM_PATH="$SYSTEM_BIN"
   mkdir -p "$FIXTURE"/{tools/lane-worker,libexec/lib,config,ai/claude} "$PAYLOADS" "$STATE" "$HOME/.claude" "$SYSTEM_BIN"
   cp "$REPO_ROOT/tools/lane-worker/install.sh" "$FIXTURE/tools/lane-worker/"
-  cp "$REPO_ROOT/libexec/lib/artifacts.sh" "$REPO_ROOT/libexec/lib/tool-path.sh" "$FIXTURE/libexec/lib/"
+  cp "$REPO_ROOT/libexec/lib/"{artifacts,tool-path,cli-version}.sh "$FIXTURE/libexec/lib/"
   cp "$REPO_ROOT/ai/claude/install.sh" "$FIXTURE/ai/claude/"
   INSTALLER="$FIXTURE/tools/lane-worker/install.sh"
   TAG=$(sed -n 's/^SKILLS_TAG=//p' "$FIXTURE/ai/claude/install.sh")
@@ -396,6 +396,20 @@ plugin install gambtho-skills@gambtho-skills --scope user" ]
   [ ! -e "$SHARE/agy-$AGY_VERSION" ]
   grep -qx 'https://example.test/agy/agy_cli_linux_x64.tar.gz' "$PAYLOADS/downloads"
   [ -z "$(find "$SHARE" -mindepth 1 -maxdepth 1 -name '.staging-*')" ]
+}
+
+@test "Antigravity advances an older managed link but does not downgrade a newer one" {
+  local share="$HOME/.local/share/lane-worker" bin="$HOME/.local/bin"
+  mkdir -p "$share/agy-0.0.1" "$share/agy-99.0.0" "$bin"
+  ln -s "$share/agy-0.0.1/agy" "$bin/agy"
+  run bash "$FIXTURE/tools/lane-worker/install.sh" --apply
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$bin/agy")" = "$share/agy-$AGY_VERSION/agy" ]
+  ln -sfn "$share/agy-99.0.0/agy" "$bin/agy"
+  run bash "$FIXTURE/tools/lane-worker/install.sh" --apply
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"not downgrading"* ]]
+  [ "$(readlink "$bin/agy")" = "$share/agy-99.0.0/agy" ]
 }
 
 @test "an agy binary changed after installation is repaired from the pinned archive" {

@@ -4,98 +4,92 @@ load test_helper
 
 setup() {
   setup_dotfiles_test
-  export TMPDIR="$TEST_ROOT/tmp"
-  unset ALLOW_REMOTE_INSTALLERS
-  mkdir -p "$TMPDIR"
+  source "$REPO_ROOT/config/versions.env"
+  export COPILOT_CLI_VERSION
+  installer="$REPO_ROOT/ai/copilot/install.sh"
+  target="$HOME/.local/bin/copilot"
+  asset=copilot-linux-x64.tar.gz
+  stub_command uname 'case "$1" in -s) echo Linux;; -m) echo x86_64;; *) exit 91;; esac'
+  stub_command getconf '[[ "$1" == GNU_LIBC_VERSION ]]'
+  fake_copilot "$TEST_ROOT/copilot" "$COPILOT_CLI_VERSION"
+  tar -czf "$TEST_ROOT/archive" -C "$TEST_ROOT" copilot
+  printf '%s  %s\n' "$(sha256sum "$TEST_ROOT/archive" | awk '{print $1}')" "$asset" >"$TEST_ROOT/checksums"
   stub_command curl '
-    [[ "$*" == "--fail --show-error --location --connect-timeout 10 --max-time 120 --retry 3 https://gh.io/copilot-install --output "* ]] || exit 91
-    printf "downloaded\n" >>"$TEST_ROOT/downloads"
-    cp "$TEST_ROOT/installer" "${!#}"
+    case "${@: -3:1}" in
+      "https://github.com/github/copilot-cli/releases/download/v$COPILOT_CLI_VERSION/SHA256SUMS.txt") file=checksums ;;
+      "https://github.com/github/copilot-cli/releases/download/v$COPILOT_CLI_VERSION/copilot-linux-x64.tar.gz") file=archive ;;
+      *) exit 92 ;;
+    esac
+    echo "$file" >>"$TEST_ROOT/downloads"
+    cp "$TEST_ROOT/$file" "${!#}"
   '
 }
 
-@test "Copilot already installed is reused without download or execution" {
-  mkdir -p "$HOME/.local/bin"
-  printf '#!/bin/sh\nexit 99\n' >"$HOME/.local/bin/copilot"
-  chmod +x "$HOME/.local/bin/copilot"
-  run env ALLOW_REMOTE_INSTALLERS=1 bash "$REPO_ROOT/ai/copilot/install.sh"
+fake_copilot() {
+  mkdir -p "$(dirname "$1")"
+  cat >"$1" <<SCRIPT
+#!/bin/sh
+[ "\$COPILOT_AUTO_UPDATE" = false ] || exit 93
+case "\$*" in
+  --version) printf 'GitHub Copilot CLI %s.\\nRun copilot update to check for updates.\\n' '$2' ;;
+  'config --global autoUpdate') cat "\$TEST_ROOT/auto-update" ;;
+  'config --global autoUpdate false') echo false >"\$TEST_ROOT/auto-update" ;;
+  *) exit 94 ;;
+esac
+SCRIPT
+  chmod +x "$1"
+}
+
+@test "Copilot installs the verified, exact release and disables updates on a fresh install" {
+  run bash "$installer"
   [ "$status" -eq 0 ]
-  [ "$output" = 'Copilot CLI already installed; use copilot update to upgrade it.' ]
+  [[ "$output" == *"Installed Copilot CLI $COPILOT_CLI_VERSION"* ]]
+  [ "$(<"$TEST_ROOT/downloads")" = $'checksums\narchive' ]
+  [ "$(<"$TEST_ROOT/auto-update")" = false ]
+  cmp "$target" "$TEST_ROOT/copilot"
+}
+
+@test "Copilot upgrades older but leaves equal and newer copies alone" {
+  fake_copilot "$target" 0.9.9
+  run bash "$installer"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"previous: 0.9.9"* ]]
+  rm "$TEST_ROOT/downloads"
+  run bash "$installer"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"at the pin"* ]]
+  fake_copilot "$target" 99.0.0
+  run bash "$installer"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"not downgrading"* ]]
   [ ! -e "$TEST_ROOT/downloads" ]
 }
 
-@test "Copilot rejects unsupported arguments before checking installation or causing side effects" {
-  export ALLOW_REMOTE_INSTALLERS=1
-  printf 'touch "$TEST_ROOT/executed"\n' >"$TEST_ROOT/installer"
-  local state args
-  for state in missing installed; do
-    if [[ "$state" == installed ]]; then
-      mkdir -p "$HOME/.local/bin"
-      printf '#!/bin/sh\nexit 99\n' >"$HOME/.local/bin/copilot"
-      chmod +x "$HOME/.local/bin/copilot"
-    fi
-    for args in --help --chekc --check-extra ''; do
-      run bash "$REPO_ROOT/ai/copilot/install.sh" "$args"
-      [ "$status" -eq 2 ]
-      [[ "$output" == *"Usage:"* ]]
-    done
-    run bash "$REPO_ROOT/ai/copilot/install.sh" --check extra
-    [ "$status" -eq 2 ]
-    [[ "$output" == *"Usage:"* ]]
-    [ ! -e "$TEST_ROOT/downloads" ]
-    [ ! -e "$TEST_ROOT/executed" ]
-    [ -z "$(ls -A "$TMPDIR")" ]
-    if [[ "$state" == missing ]]; then
-      [ ! -e "$HOME/.local" ]
-    fi
-  done
+@test "Copilot refuses corrupt downloads without changing an existing binary" {
+  fake_copilot "$target" 0.9.9
+  cp "$target" "$TEST_ROOT/old"
+  printf 'corrupt\n' >>"$TEST_ROOT/archive"
+  run bash "$installer"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"checksum mismatch"* ]]
+  cmp "$target" "$TEST_ROOT/old"
+  [ -z "$(find "${target%/*}" -name '.copilot-install.*')" ]
 }
 
-@test "exact Copilot check is nonmutating with or without an installation" {
-  run bash "$REPO_ROOT/ai/copilot/install.sh" --check
+@test "Copilot check and invalid arguments are nonmutating" {
+  run bash "$installer" --check
   [ "$status" -eq 0 ]
-  [[ "$output" == *"[dry-run]"* ]]
+  [[ "$output" == *"[dry-run] Would install Copilot CLI $COPILOT_CLI_VERSION"* ]]
   [ ! -e "$HOME/.local" ]
-  mkdir -p "$HOME/.local/bin"
-  printf '#!/bin/sh\nexit 99\n' >"$HOME/.local/bin/copilot"
-  chmod +x "$HOME/.local/bin/copilot"
-  run bash "$REPO_ROOT/ai/copilot/install.sh" --check
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"already installed"* ]]
   [ ! -e "$TEST_ROOT/downloads" ]
-  [ -z "$(ls -A "$TMPDIR")" ]
-}
-
-@test "missing Copilot skips with one notice unless consent is exactly 1" {
-  local consent
-  for consent in unset '' 0 yes; do
-    if [[ "$consent" == unset ]]; then
-      run bash "$REPO_ROOT/ai/copilot/install.sh"
-    else
-      run env ALLOW_REMOTE_INSTALLERS="$consent" bash "$REPO_ROOT/ai/copilot/install.sh"
-    fi
-    [ "$status" -eq 0 ]
-    [ "$output" = 'Copilot CLI not installed; to install it, run ALLOW_REMOTE_INSTALLERS=1 make ai.' ]
-    [ ! -e "$TEST_ROOT/downloads" ]
-    [ ! -e "$HOME/.local" ]
-  done
-}
-
-@test "missing Copilot uses the official installer at the user prefix with consent" {
-  printf 'test "$PREFIX" = "$HOME/.local" && test "$VERSION" = latest || exit 92\nmkdir -p "$PREFIX/bin"\nprintf "#!/bin/sh\\nexit 0\\n" >"$PREFIX/bin/copilot"\nchmod +x "$PREFIX/bin/copilot"\n' >"$TEST_ROOT/installer"
-  export ALLOW_REMOTE_INSTALLERS=1
-  run bash "$REPO_ROOT/ai/copilot/install.sh"
+  fake_copilot "$target" 0.9.9
+  run bash "$installer" --check
   [ "$status" -eq 0 ]
-  [ -x "$HOME/.local/bin/copilot" ]
-  [ "$(wc -l <"$TEST_ROOT/downloads" | tr -d ' ')" -eq 1 ]
-  [ -z "$(ls -A "$TMPDIR")" ]
-}
-
-@test "Copilot installer failure propagates and cleans the downloaded script" {
-  printf 'exit 42\n' >"$TEST_ROOT/installer"
-  export ALLOW_REMOTE_INSTALLERS=1
-  run bash "$REPO_ROOT/ai/copilot/install.sh"
-  [ "$status" -eq 42 ]
-  [ ! -e "$HOME/.local/bin/copilot" ]
-  [ -z "$(ls -A "$TMPDIR")" ]
+  [[ "$output" == *"installed: 0.9.9"* ]]
+  run bash "$installer" --check extra
+  [ "$status" -eq 2 ]
+  run bash "$installer" --chekc
+  [ "$status" -eq 2 ]
+  [ ! -e "$TEST_ROOT/downloads" ]
+  [ ! -e "$TEST_ROOT/auto-update" ]
 }

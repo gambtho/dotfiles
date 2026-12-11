@@ -8,8 +8,8 @@ This repository manages Pi as the coding-agent harness under `ai/`, and installs
 
 ```text
 ai/
-  claude/install.sh           # Install or re-pin the skills plugin for Claude Code
-  copilot/install.sh          # Bootstrap standalone Copilot CLI when missing
+  claude/install.sh           # Converge Claude Code and its skills plugin
+  copilot/install.sh          # Converge standalone Copilot CLI
   pi/
     settings.json             # First-install/reset baseline; package inventory is authoritative
     keybindings.json          # Global Pi shortcuts
@@ -30,7 +30,7 @@ ai/
     install.sh                # Managed Pi configuration and native extension update
 ```
 
-Stop Pi before changing resources. `make ai` converges Pi configuration, installs or re-pins the skills plugin for Claude Code, and bootstraps the standalone Copilot CLI when missing; first CLI installation requires reviewed remote-installer consent. `bash ai/pi/install.sh` handles Pi only. Pi convergence runs native `pi update --extensions --no-approve`; packages may advance and native reconciliation may replace cached files. Host self-update remains operator-owned through `pi update`. See `ai/README.md` for installed compatibility gates, selective refresh and per-file configuration backups. Do not deploy from an implementation worktree.
+Stop Pi before changing resources. `make ai` converges the Pi, Claude Code and standalone Copilot CLI host versions to `config/versions.env` without downgrading newer copies. A fresh Claude Code bootstrap requires reviewed remote-installer consent. `bash ai/pi/install.sh` handles Pi only. Pi convergence runs native `pi update --extensions --no-approve`; packages may advance and native reconciliation may replace cached files. Dotfiles owns Pi's `selfUpdateCommand` to prevent host self-updates; change the pin to upgrade. See `ai/README.md` for installed compatibility gates, selective refresh and per-file configuration backups. Do not deploy from an implementation worktree.
 
 The installer links immutable authored resources, publishes runtime-mutated settings and security configuration as regular machine-local files, and leaves authentication, sessions, trust decisions, package caches, user plans, logs, and generated model catalogs machine-local. Tracked mutable baselines such as `ai/pi/config/modes.json`, `ai/pi/config/subagents.json`, `ai/pi/config/file-context.json`, and `ai/pi/config/web-search.json` remain first-install/reset inputs whose runtime drift is preserved, except removal of the ignored top-level `graceTurns` key, exact owned child-exclusion normalization, and explicit selective preference refresh. `ai/pi/config/permission-system.json` is different: its repository-owned permission map and stable fields are republished on `make ai` while valid runtime `yoloMode` and `debugLog` controls are preserved; `permissionReviewLog` is repository-owned because the weekly prompt report depends on it. Active YOLO blocks normal publication.
 

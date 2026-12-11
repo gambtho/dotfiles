@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install or re-pin the gambtho-skills plugin for Claude Code at the pinned tag.
+# Converge Claude Code and the gambtho-skills plugin to their repository pins.
 #
 # The same tag is pinned for Pi in ai/pi/settings.json; `make skills-pin`
 # rewrites both and tests/dependency_pins.bats keeps them equal. Once
@@ -17,8 +17,13 @@ MARKETPLACE=gambtho-skills
 PLUGIN=gambtho-skills@gambtho-skills
 
 MODE=apply
+PLUGIN_ONLY=false
+if [[ ${1:-} == --plugin-only ]]; then
+  PLUGIN_ONLY=true
+  shift
+fi
 if (($# > 1)) || { (($# == 1)) && [[ "$1" != --check ]]; }; then
-  echo "Usage: ${0##*/} [--check]" >&2
+  echo "Usage: ${0##*/} [--plugin-only] [--check]" >&2
   exit 2
 fi
 [[ $# -eq 0 ]] || MODE=check
@@ -30,11 +35,60 @@ VERSION=${SKILLS_TAG#v}
 # shellcheck source=libexec/lib/tool-path.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../libexec/lib/tool-path.sh"
 prepend_managed_tool_path
-check_claude_tool
-if ! command -v claude >/dev/null 2>&1; then
-  echo "Claude Code is not set up on this machine; skipping the $MARKETPLACE plugin."
-  exit 0
+
+claude_cli=$(command -v claude || true)
+if [[ "$PLUGIN_ONLY" == false ]]; then
+  ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+  # shellcheck source=config/versions.env
+  source "$ROOT/config/versions.env"
+  # shellcheck source=libexec/lib/cli-version.sh
+  source "$ROOT/libexec/lib/cli-version.sh"
+  export DISABLE_AUTOUPDATER=1
 fi
+
+converge_claude() {
+  local have target="$HOME/.local/bin/claude"
+  if [[ -z "$claude_cli" ]]; then
+    if [[ "$MODE" == check ]]; then
+      echo "[dry-run] Would install Claude Code $CLAUDE_CODE_VERSION with ALLOW_REMOTE_INSTALLERS=1."
+      return 0
+    fi
+    if [[ "${ALLOW_REMOTE_INSTALLERS:-0}" != 1 ]]; then
+      check_claude_tool || return
+      echo "Claude Code is not set up on this machine; skipping the $MARKETPLACE plugin. To install $CLAUDE_CODE_VERSION, review https://claude.ai/install.sh and run ALLOW_REMOTE_INSTALLERS=1 make ai."
+      return 0
+    fi
+    # shellcheck source=libexec/lib/artifacts.sh
+    source "$ROOT/libexec/lib/artifacts.sh"
+    run_remote_installer https://claude.ai/install.sh bash '{}' "$CLAUDE_CODE_VERSION" || return
+  else
+    have=$(cli_version "$claude_cli") || return
+    if [[ "$have" == "$CLAUDE_CODE_VERSION" ]]; then
+      echo "Claude Code $have is at the pin."
+      return 0
+    elif cli_version_is_newer "$have" "$CLAUDE_CODE_VERSION"; then
+      echo "Leaving Claude Code $have in place; not downgrading to $CLAUDE_CODE_VERSION."
+      return 0
+    elif [[ "$MODE" == check ]]; then
+      echo "[dry-run] Would upgrade Claude Code from $have to $CLAUDE_CODE_VERSION."
+      return 0
+    fi
+    "$claude_cli" install "$CLAUDE_CODE_VERSION" || return
+  fi
+  if [[ $(cli_version "$target") != "$CLAUDE_CODE_VERSION" ]]; then
+    echo "Claude Code did not install the pin $CLAUDE_CODE_VERSION at $target." >&2
+    return 1
+  fi
+  claude_cli=$target
+  echo "Installed Claude Code $CLAUDE_CODE_VERSION at $target."
+}
+
+if [[ "$PLUGIN_ONLY" == true ]]; then
+  check_claude_tool
+else
+  converge_claude
+fi
+[[ -n "$claude_cli" ]] || exit 0
 if ! command -v jq >/dev/null 2>&1; then
   echo "jq is required to install the $MARKETPLACE plugin for Claude Code." >&2
   exit 1
@@ -49,8 +103,10 @@ NO_ATTRIBUTION='{"commit": "", "pr": "", "sessionUrl": false}'
 
 attribution_is_off() {
   [[ -f "$SETTINGS" ]] &&
-    jq -e '.attribution | type == "object" and .commit == "" and .pr == "" and .sessionUrl == false' \
-      "$SETTINGS" >/dev/null 2>&1
+    jq -e --argjson pluginOnly "$PLUGIN_ONLY" '
+      (.attribution | type == "object" and .commit == "" and .pr == "" and .sessionUrl == false)
+      and ($pluginOnly or .env.DISABLE_AUTOUPDATER == "1")
+    ' "$SETTINGS" >/dev/null 2>&1
 }
 
 # One JSON object, or an empty file.
@@ -67,25 +123,28 @@ turn_off_attribution() {
   [[ ! -L "$target" ]] || target=$(readlink -f -- "$target")
   mkdir -p "$(dirname "$target")"
   tmp=$(mktemp "$target.XXXXXX")
+  local input=/dev/null
   if [[ -e "$target" ]]; then
     cp -p -- "$target" "$tmp"
-    jq -s --argjson want "$NO_ATTRIBUTION" \
-      '(.[0] // {}) | .attribution = ((if (.attribution | type) == "object" then .attribution else {} end) + $want)' \
-      "$target" >"$tmp" || {
-      rm -f -- "$tmp"
-      return 1
-    }
-  else
-    jq -n --argjson want "$NO_ATTRIBUTION" '{attribution: $want}' >"$tmp"
+    input=$target
   fi
+  jq -s --argjson want "$NO_ATTRIBUTION" --argjson pluginOnly "$PLUGIN_ONLY" '
+    (.[0] // {}) | .attribution = ((if (.attribution | type) == "object" then .attribution else {} end) + $want)
+    | if $pluginOnly then . else .env.DISABLE_AUTOUPDATER = "1" end
+  ' "$input" >"$tmp" || {
+    rm -f -- "$tmp"
+    return 1
+  }
   mv -- "$tmp" "$target"
   echo "Turned off Claude Code commit and pull request attribution in $SETTINGS."
+  [[ "$PLUGIN_ONLY" == true ]] || echo "Disabled Claude Code background updates in $SETTINGS."
 }
 
 settings_usable
 if ! attribution_is_off; then
   if [[ "$MODE" == check ]]; then
     echo "[dry-run] Would turn off Claude Code commit and pull request attribution in $SETTINGS"
+    [[ "$PLUGIN_ONLY" == true ]] || echo "[dry-run] Would disable Claude Code background updates in $SETTINGS"
   else
     turn_off_attribution
   fi
@@ -93,14 +152,14 @@ fi
 
 # Prints "<repo> <ref>" for the marketplace, or nothing when it is absent.
 marketplace_pin() {
-  claude plugin marketplace list --json |
+  "$claude_cli" plugin marketplace list --json |
     jq -r --arg name "$MARKETPLACE" '.[] | select(.name == $name) | "\(.repo // "") \(.ref // "")"'
 }
 
 # Prints "<version> <enabled>" for the user-scope plugin, or nothing when it is
 # absent. A project-scope install does not replace the global links.
 plugin_state() {
-  claude plugin list --json |
+  "$claude_cli" plugin list --json |
     jq -r --arg id "$PLUGIN" '.[] | select(.id == $id and .scope == "user") | "\(.version // "") \(.enabled)"'
 }
 
@@ -169,18 +228,18 @@ if [[ "$repin" == true ]]; then
   echo "Re-pinning the $MARKETPLACE marketplace from ${pin:-?} to $SKILLS_REPO@$SKILLS_TAG..."
   # Removing the marketplace also uninstalls its plugin. Only the user
   # declaration is ours to change; one in project settings is reported.
-  if ! claude plugin marketplace remove "$MARKETPLACE" --scope user; then
+  if ! "$claude_cli" plugin marketplace remove "$MARKETPLACE" --scope user; then
     echo "The $MARKETPLACE marketplace at ${pin:-?} is not declared in user settings; change it where it is declared. Keeping the old skill links." >&2
     exit 1
   fi
   pin=""
 fi
 if [[ -z "$pin" ]]; then
-  claude plugin marketplace add "$SKILLS_REPO@$SKILLS_TAG" --scope user
+  "$claude_cli" plugin marketplace add "$SKILLS_REPO@$SKILLS_TAG" --scope user
 fi
 state=$(plugin_state)
 if [[ -z "$state" ]]; then
-  claude plugin install "$PLUGIN" --scope user
+  "$claude_cli" plugin install "$PLUGIN" --scope user
   state=$(plugin_state)
 fi
 
