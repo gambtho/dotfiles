@@ -1043,16 +1043,57 @@ EOF
   [ ! -e "$TEST_ROOT/systemctl-invocations" ]
 }
 
-@test "Pi installer preserves machine-local authentication" {
-  printf '{"github-copilot":{"type":"oauth"}}\n' >"$HOME/.pi/agent/auth.json"
+@test "Pi bootstrap makes the default agent directory private without changing authentication" {
+  local agent="$HOME/.pi/agent"
+  printf '{"github-copilot":{"type":"oauth"}}\n' >"$agent/auth.json"
+  chmod 0600 "$agent/auth.json"
+  cp "$agent/auth.json" "$TEST_ROOT/auth-before"
   export PI_VERSION
   stub_pi_install
+  chmod 0775 "$agent"
 
-  run env HOME="$HOME" PATH="$PATH" PI_VERSION="$PI_VERSION" bash "$REPO_ROOT/ai/pi/install.sh"
-
+  run bash "$REPO_ROOT/ai/pi/install.sh"
   [ "$status" -eq 0 ]
-  grep -Fq 'github-copilot' "$HOME/.pi/agent/auth.json"
-  [ ! -L "$HOME/.pi/agent/auth.json" ]
+  [ "$(stat -c %a "$agent")" = 700 ]
+  [ "$(stat -c %a "$agent/auth.json")" = 600 ]
+  [ ! -L "$agent/auth.json" ]
+  cmp "$TEST_ROOT/auth-before" "$agent/auth.json"
+}
+
+@test "Pi update creates and tightens a custom agent directory but check mode does not" {
+  stub_existing_pi
+  ln -s "$HOME/.pi/agent/bin/pi" "$STUB_BIN/pi"
+  export PI_CODING_AGENT_DIR="$TEST_ROOT/custom parent/agent"
+  umask 002
+
+  run bash "$REPO_ROOT/ai/pi/install.sh" --check
+  [ "$status" -eq 0 ]
+  [ ! -e "$PI_CODING_AGENT_DIR" ]
+  run bash "$REPO_ROOT/ai/pi/install.sh"
+  [ "$status" -eq 0 ]
+  [ "$(stat -c %a "$PI_CODING_AGENT_DIR")" = 700 ]
+
+  chmod 0775 "$PI_CODING_AGENT_DIR"
+  run bash "$REPO_ROOT/ai/pi/install.sh" --check
+  [ "$status" -eq 0 ]
+  [ "$(stat -c %a "$PI_CODING_AGENT_DIR")" = 775 ]
+  run bash "$REPO_ROOT/ai/pi/install.sh"
+  [ "$status" -eq 0 ]
+  [ "$(stat -c %a "$PI_CODING_AGENT_DIR")" = 700 ]
+}
+
+@test "Pi apply refuses a symlinked agent directory without changing its target" {
+  stub_existing_pi
+  local target="$TEST_ROOT/foreign-agent" link="$TEST_ROOT/agent-link"
+  mkdir -m 0775 "$target"
+  ln -s "$target" "$link"
+
+  run env PI_CODING_AGENT_DIR="$link/" bash "$REPO_ROOT/ai/pi/install.sh"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"refusing symlink in managed path"* ]]
+  assert_symlink_target "$link" "$target"
+  [ "$(stat -c %a "$target")" = 775 ]
+  [ -z "$(ls -A "$target")" ]
 }
 
 @test "Pi keybindings retain message copy and model-clear shortcuts" {

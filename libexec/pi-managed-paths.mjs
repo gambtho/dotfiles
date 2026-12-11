@@ -1,4 +1,4 @@
-import { lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -47,9 +47,29 @@ export function assertManagedPath(path, directoriesOnly = false) {
   }
 }
 
+/** Tighten a directory without following a substituted final symlink.
+ * @param {string} path
+ */
+function ensurePrivateDirectory(path) {
+  path = resolve(path);
+  assertManagedPath(path, true);
+  mkdirSync(path, { recursive: true, mode: 0o700 });
+  const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    if ((fstatSync(fd).mode & 0o7777) !== 0o700) fchmodSync(fd, 0o700);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    for (const path of process.argv.slice(2)) assertManagedPath(path, true);
+    const args = process.argv.slice(2);
+    if (args[0] === "--ensure-private-dir" && args.length === 2) {
+      ensurePrivateDirectory(args[1]);
+    } else {
+      for (const path of args) assertManagedPath(path, true);
+    }
   } catch (error) {
     console.error(`error: ${error.message}`);
     process.exitCode = 1;

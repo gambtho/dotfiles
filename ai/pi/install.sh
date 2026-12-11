@@ -1004,6 +1004,10 @@ main() {
   assert_safe_pi_source
   preflight_destinations
   converge_pi
+  if [[ "$MODE" == apply ]]; then
+    # Protect the directory holding auth.json before updating packages.
+    node "$ROOT/libexec/pi-managed-paths.mjs" --ensure-private-dir "$PI_AGENT_DIR"
+  fi
 
   if [[ "$MODE" == check ]]; then
     cleanup_retired_herdr_artifacts check "$ROOT" "${HERDR_INSTALL_DIR:-$HOME/.local/bin}" \
