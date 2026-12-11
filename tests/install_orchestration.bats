@@ -287,9 +287,13 @@ write_fixture_installer() {
 }
 
 @test "normal Linux install checks Herdr updates as an optional phase only" {
-  local os
-  for os in WSL Ubuntu macOS; do
-    INSTALL_SOURCE_ONLY=1 run bash -c '
+  local os mode
+  for mode in ordinary first-boot existing-vm; do
+    for os in WSL Ubuntu macOS; do
+      if [[ "$mode" != ordinary && "$os" != Ubuntu ]]; then
+        continue
+      fi
+      INSTALL_SOURCE_ONLY=1 run bash -c '
       source "$1/bin/dot-install"
       detect_os() { OS="$TEST_OS"; }
       install_platform_packages() { :; }
@@ -304,24 +308,41 @@ write_fixture_installer() {
       setup_wt_theme() { :; }
       setup_work() { :; }
       setup_ai() { :; }
+      setup_rex() { printf "REX_INSTALL_CALLED\n"; }
       bash() {
-        if [[ "$*" == "$DOTFILES_ROOT/libexec/versions check-herdr" ]]; then
-          printf "HERDR_ADVISORY_CALLED\n"
-          return 22
-        fi
-        [[ "$*" == "$DOTFILES_ROOT/tools/herdr/install.sh" ]]
+        case "$*" in
+          "$DOTFILES_ROOT/libexec/versions check-herdr") printf "HERDR_ADVISORY_CALLED\n"; return 22 ;;
+          "$DOTFILES_ROOT/tools/herdr/install.sh") printf "HERDR_INSTALL_CALLED\n" ;;
+          *) return 97 ;;
+        esac
       }
       TEST_OS="$2"
+      case "$3" in
+        first-boot) export DOTFILES_COORDINATOR_VM=1 ;;
+        existing-vm)
+          mkdir -p "$XDG_CONFIG_HOME/systemd/user/rex.service.d"
+          touch "$XDG_CONFIG_HOME/systemd/user/rex.service.d/50-coordinator-vm.conf"
+          ;;
+      esac
       main
-    ' _ "$REPO_ROOT" "$os"
-    [ "$status" -eq 0 ]
-    if [[ "$os" == macOS ]]; then
-      [[ "$output" != *"HERDR_ADVISORY_CALLED"* ]]
-    else
-      [[ "$output" == *"HERDR_ADVISORY_CALLED"* ]]
-      [[ "$output" == *"WARNING: herdr-update"* ]]
-    fi
-    [[ "$output" != *"FAILED:"* ]]
+      ' _ "$REPO_ROOT" "$os" "$mode"
+      [ "$status" -eq 0 ]
+      if [[ "$mode" == ordinary ]]; then
+        [[ "$output" == *"HERDR_INSTALL_CALLED"* ]]
+      else
+        [[ "$output" != *"HERDR_INSTALL_CALLED"* ]]
+      fi
+      if [[ "$mode" == ordinary && "$os" != macOS ]]; then
+        [[ "$output" == *"HERDR_ADVISORY_CALLED"* ]]
+        [[ "$output" == *"WARNING: herdr-update"* ]]
+      else
+        [[ "$output" != *"HERDR_ADVISORY_CALLED"* ]]
+      fi
+      if [[ "$mode" == existing-vm ]]; then
+        [[ "$output" == *"REX_INSTALL_CALLED"* ]]
+      fi
+      [[ "$output" != *"FAILED:"* ]]
+    done
   done
 }
 

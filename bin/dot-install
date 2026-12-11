@@ -385,10 +385,15 @@ main() {
     fi
   fi
   run_phase optional work setup_work
-  run_phase optional herdr bash "$DOTFILES_ROOT/tools/herdr/install.sh"
-  case "$OS" in
-    Ubuntu | WSL) run_phase optional herdr-update bash "$DOTFILES_ROOT/libexec/versions" check-herdr ;;
-  esac
+  # The coordinator uses only Rex. Provisioning identifies the first run;
+  # the installed drop-in identifies later updates. Other hosts are unchanged.
+  if [[ "${DOTFILES_COORDINATOR_VM:-0}" != 1 &&
+    ! -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/rex.service.d/50-coordinator-vm.conf" ]]; then
+    run_phase optional herdr bash "$DOTFILES_ROOT/tools/herdr/install.sh"
+    case "$OS" in
+      Ubuntu | WSL) run_phase optional herdr-update bash "$DOTFILES_ROOT/libexec/versions" check-herdr ;;
+    esac
+  fi
   run_phase optional agent-knowledge setup_agent_knowledge
   setup_ai
 
