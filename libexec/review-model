@@ -216,6 +216,32 @@ def load_config(path: Path) -> dict[str, Any]:
 
 
 def candidates(config: dict[str, Any], mode: str, author_family: str, profile: str) -> list[dict[str, Any]]:
+    gateway = os.environ.get("LANES_GATEWAY_REVIEW_ROUTE")
+    if gateway is not None:
+        # Lanes exports an empty value when the grant has no separate review route.
+        # Never fall back to worker credentials in a gateway lane.
+        if not gateway:
+            return []
+        try:
+            grant = json.loads(gateway)
+        except json.JSONDecodeError:
+            raise ReviewModelError("invalid gateway review route") from None
+        if not isinstance(grant, dict) or set(grant) != {"model", "family"} or not all(
+            isinstance(value, str) for value in grant.values()
+        ):
+            raise ReviewModelError("invalid gateway review route")
+        family = FAMILIES.get(grant["family"].strip().lower())
+        if (profile, author_family, grant["model"], family) != ("review", "gpt", "mai-code-2", "mai"):
+            return []
+        return [{
+            "id": "mai-code-2",
+            "family": "mai",
+            "route": "pi",
+            "executable": "pi",
+            "provider": "lanes-gateway",
+            "model": "lanes-gateway/mai-code-2",
+            "profiles": ["review"],
+        }]
     return [
         route
         for route in config["modes"][mode]
