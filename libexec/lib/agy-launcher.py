@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Publish an agy launcher for either repository installer on Linux or macOS."""
 
 import fcntl
