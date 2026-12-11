@@ -236,23 +236,26 @@ def _check_protected_path(candidate: str, home_str: str) -> tuple[str, str | Non
     return "allow", None
 
 
-def _check_sensitive_filename(candidate: str, is_write: bool, home_str: str) -> tuple[str, str | None]:
+def _check_sensitive_filename(
+    candidate: str, is_write: bool, home_variants: tuple[str, ...]
+) -> tuple[str, str | None]:
     basename = os.path.basename(candidate)
     if basename.endswith(".env.example"):
         return "allow", None
 
-    versions_env = os.path.normpath(os.path.join(home_str, ".dotfiles/config/versions.env"))
-    if candidate == versions_env:
-        if is_write:
-            return "deny", "Writing ~/.dotfiles/config/versions.env is denied."
-        return "allow", None
+    for home_str in home_variants:
+        versions_env = os.path.normpath(os.path.join(home_str, ".dotfiles/config/versions.env"))
+        if candidate == versions_env:
+            if is_write:
+                return "deny", "Writing ~/.dotfiles/config/versions.env is denied."
+            return "allow", None
 
-    worktree_pattern = re.compile(
-        re.escape(os.path.normpath(home_str))
-        + r"/\.developerlanes/dotfiles/worktrees/[^/]+/config/versions\.env"
-    )
-    if worktree_pattern.fullmatch(candidate):
-        return "force_ask", "Accessing worktree versions.env requires confirmation."
+        worktree_pattern = re.compile(
+            re.escape(os.path.normpath(home_str))
+            + r"/\.developerlanes/dotfiles/worktrees/[^/]+/config/versions\.env"
+        )
+        if worktree_pattern.fullmatch(candidate):
+            return "force_ask", "Accessing worktree versions.env requires confirmation."
 
     if (
         basename == ".env"
@@ -298,12 +301,9 @@ def _evaluate_file_tool(tool_name: str, args: dict[str, object], cwd: str, home:
         for cand_home in home_variants:
             record(*_check_protected_path(cand_path, cand_home))
 
-    # Exception / glob checks pair lexical paths with lexical home and real paths with real home.
-    aligned_pairs: list[tuple[str, str]] = [(lexical, home_str)]
-    if (real, home_real) != (lexical, home_str):
-        aligned_pairs.append((real, home_real))
-    for cand_path, cand_home in aligned_pairs:
-        record(*_check_sensitive_filename(cand_path, is_write, cand_home))
+    # Exception / glob checks preserve versions.env exceptions for both symlinked and real home spellings.
+    for cand_path in path_variants:
+        record(*_check_sensitive_filename(cand_path, is_write, home_variants))
 
     return _decision(best_kind, best_reason)
 
@@ -350,28 +350,60 @@ def _consume_dollar_paren(text: str, start: int) -> tuple[int, str | None]:
     end = start + 2
     sub_single = False
     sub_double = False
+    pending_heredocs: list[tuple[str, bool, bool]] = []
     while end < n and depth > 0:
         c = text[end]
         if sub_single:
             if c == "'":
                 sub_single = False
-        elif c == "\\" and end + 1 < n:
+            end += 1
+            continue
+        if c == "\\" and end + 1 < n:
             end += 2
             continue
-        elif sub_double:
+        if c == "`":
+            end, _ = _consume_backtick(text, end)
+            continue
+        if c == "$" and end + 1 < n and text[end + 1] == "(":
+            end, _ = _consume_dollar_paren(text, end)
+            continue
+        if sub_double:
             if c == '"':
                 sub_double = False
-        else:
-            if c == "'":
-                sub_single = True
-            elif c == '"':
-                sub_double = True
-            elif c == "(":
-                depth += 1
-            elif c == ")":
-                depth -= 1
+            end += 1
+            continue
+        if c == "'":
+            sub_single = True
+            end += 1
+            continue
+        if c == '"':
+            sub_double = True
+            end += 1
+            continue
+        if c == "#" and (end == start + 2 or text[end - 1].isspace()):
+            while end < n and text[end] != "\n":
+                end += 1
+            continue
+        if text.startswith("<<<", end):
+            end += 3
+            continue
+        if text.startswith("<<", end):
+            end, spec = _parse_heredoc_delimiter(text, end)
+            if spec is not None:
+                pending_heredocs.append(spec)
+            continue
+        if c == "\n":
+            end += 1
+            if pending_heredocs:
+                end, _ = _consume_heredocs(text, end, pending_heredocs)
+                pending_heredocs.clear()
+            continue
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
         end += 1
-    if depth != 0:
+    if depth != 0 or pending_heredocs:
         raise _ShellParseError("unclosed command substitution")
     return end, text[start + 2 : end - 1]
 
@@ -412,12 +444,14 @@ def _parse_heredoc_delimiter(text: str, start: int) -> tuple[int, tuple[str, boo
 
     delim_chars: list[str] = []
     quoted = False
+    saw_token = False
     while i < n:
         ch = text[i]
         if ch in {" ", "\t", "\n", ";", "|", "&", "<", ">", "(", ")"}:
             break
         if ch == "'":
             quoted = True
+            saw_token = True
             i += 1
             while i < n and text[i] != "'":
                 delim_chars.append(text[i])
@@ -427,6 +461,7 @@ def _parse_heredoc_delimiter(text: str, start: int) -> tuple[int, tuple[str, boo
             i += 1
         elif ch == '"':
             quoted = True
+            saw_token = True
             i += 1
             while i < n and text[i] != '"':
                 if text[i] == "\\" and i + 1 < n and text[i + 1] in {'"', "\\", "$", "`"}:
@@ -440,13 +475,15 @@ def _parse_heredoc_delimiter(text: str, start: int) -> tuple[int, tuple[str, boo
             i += 1
         elif ch == "\\" and i + 1 < n:
             quoted = True
+            saw_token = True
             delim_chars.append(text[i + 1])
             i += 2
         else:
+            saw_token = True
             delim_chars.append(ch)
             i += 1
 
-    if not delim_chars:
+    if not saw_token:
         return i, None
     return i, ("".join(delim_chars), strip_tabs, quoted)
 
@@ -459,6 +496,8 @@ def _consume_heredocs(text: str, start: int, pending: list[tuple[str, bool, bool
     for delim, strip_tabs, quoted in pending:
         lines: list[str] = []
         closed = False
+        logical_parts: list[str] = []
+        pending_phys: list[str] = []
         while i < n:
             nl = text.find("\n", i)
             if nl == -1:
@@ -467,11 +506,27 @@ def _consume_heredocs(text: str, start: int, pending: list[tuple[str, bool, bool
             else:
                 line = text[i:nl]
                 i = nl + 1
-            check = line.lstrip("\t") if strip_tabs else line
-            if check == delim:
-                closed = True
-                break
-            lines.append(line)
+            if not quoted:
+                trailing_bs = len(line) - len(line.rstrip("\\"))
+                if trailing_bs % 2 == 1 and i < n:
+                    logical_parts.append(line[:-1])
+                    pending_phys.append(line)
+                    continue
+                logical_line = "".join(logical_parts) + line
+                logical_parts.clear()
+                check = logical_line.lstrip("\t") if strip_tabs else logical_line
+                if check == delim:
+                    closed = True
+                    break
+                lines.extend(pending_phys)
+                pending_phys.clear()
+                lines.append(line)
+            else:
+                check = line.lstrip("\t") if strip_tabs else line
+                if check == delim:
+                    closed = True
+                    break
+                lines.append(line)
         if not closed:
             raise _ShellParseError("unclosed heredoc")
         if not quoted and lines:
@@ -549,7 +604,12 @@ def _extract_command_substitutions(text: str) -> tuple[list[str], list[str]]:
                 i += 1
             continue
 
-        if text.startswith("<<", i) and not text.startswith("<<<", i):
+        if text.startswith("<<<", i):
+            buf.append("<<<")
+            i += 3
+            continue
+
+        if text.startswith("<<", i):
             end, spec = _parse_heredoc_delimiter(text, i)
             buf.append(text[i:end])
             if spec is not None:
