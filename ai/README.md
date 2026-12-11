@@ -245,6 +245,26 @@ Gotgenes children inherit permission-system and worktree-guard, with restrictive
 
 Do not put secrets in the agent environment, run Pi against untrusted code, enable YOLO for interactive work, or describe these controls as a security boundary. Keep extension selection and installed compatibility under review.
 
+### Staging the coordinator file policy
+
+`ai/pi/coordinator/guard.ts` is a standalone library, not a Pi extension that
+loads on startup. The installer does not copy or load it, and worker policy is
+unchanged. For a coordinator deployment, stage the unmodified module from a
+reviewed commit and the reviewed `lane-coordinator` skill bundle (including its
+references) in the locations required by the trusted launcher. Pin and verify
+the module and skill before loading them. Any skill tree exposed to the model's
+file tools must be outside protected runtime directories.
+
+Version 1 requires Linux procfs for directory-relative file access. The launcher
+supplies canonical roots and protected paths; do not derive these from the
+model, its current directory or worker metadata. The tools read text from the
+approved roots and write only named Markdown/text data files or Markdown/text
+files beneath approved, pre-created draft directories. They do not create
+parent directories. The launcher must disable built-in tools, shell input and
+unreviewed resource discovery, and refuse to start if it cannot verify the
+active tool set. The library does not isolate other code running as the same
+user.
+
 ## Deliberate efficiency preferences
 
 Fresh installs enable Pi-native `showCacheMissNotices`, footer
