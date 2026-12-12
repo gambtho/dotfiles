@@ -300,6 +300,20 @@ class TestAgyPermissionGuardCommands(unittest.TestCase):
         for cmd in allowed:
             self.assertDecision(cmd, "allow")
 
+    def test_shell_plus_options_confirm_stdin_but_leave_script_args_alone(self) -> None:
+        for options in ("+s", "+xs", "+sx", "+o pipefail +s", "+xo pipefail +s", "+O extglob +s"):
+            with self.subTest(options=options):
+                self.assertDecision(f"printf 'echo marker\\n' | bash {options} fixture-arg", "force_ask")
+        for invocation in (
+            "bash +x scripts/check.sh +s",
+            "bash +o pipefail scripts/check.sh +s",
+            "bash +xo pipefail scripts/check.sh +xs",
+            "bash +O extglob scripts/check.sh +s",
+            "bash -- scripts/check.sh +s",
+            "bash +c 'printf marker' fixture +s",
+        ):
+            self.assertDecision(invocation, "allow")
+
     def test_chaining_wrappers_and_unparseable_quotes(self) -> None:
         self.assertDecision("git status && sudo id", "deny")
         self.assertDecision("git status && rm temp.txt", "force_ask")

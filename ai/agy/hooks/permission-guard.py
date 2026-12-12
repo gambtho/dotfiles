@@ -1286,11 +1286,14 @@ def _check_segment_ask(tokens: list[str]) -> str | None:
                 return f"Interactive or stdin {cmd} requires confirmation."
             if not tok.startswith(("-", "+")):
                 break  # remaining arguments belong to the script
-            if _has_short_flag(tok, "s"):
+            # Shell invocation accepts both signs for short options; Bash reads
+            # stdin for +s as well as -s, even when operands follow.
+            short_opts = "" if tok.startswith(("--", "++")) else tok[1:]
+            if "s" in short_opts:
                 return f"Interactive or stdin {cmd} requires confirmation."
-            if _has_short_flag(tok, "c"):
+            if "c" in short_opts:
                 break  # remaining arguments belong to the inline command
-            if tok in {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}:
+            if "o" in short_opts or "O" in short_opts or tok in {"--rcfile", "--init-file"}:
                 i += 1
             i += 1
         if i >= len(args):
