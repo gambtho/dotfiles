@@ -7,8 +7,6 @@ import fcntl
 import json
 import math
 import os
-import platform
-import re
 import shutil
 import signal
 import subprocess
@@ -33,10 +31,9 @@ LOG_FILE = STATE_DIR / "worker-health.log"
 LOCK_FILE = STATE_DIR / "worker-health.lock"
 DISK_FLOOR_GIB = float(os.environ.get("WORKER_HEALTH_DISK_FLOOR_GIB", "10"))
 REPAIR_TIMEOUT = float(os.environ.get("WORKER_HEALTH_REPAIR_TIMEOUT", "1200"))
-PLATFORM = os.environ.get("WORKER_HEALTH_OS") or platform.system()
 EXTENSIONS = (
-    "herdr-agent-state.ts",
-    "herdr-prompt-state.ts",
+    "pi-agent-state.ts",
+    "pi-prompt-state.ts",
     "rex-agent-state.ts",
     "lane-native-editor.ts",
     "lane-permissions.ts",
@@ -283,45 +280,30 @@ def check_gh() -> dict[str, str]:
     )
 
 
-def check_herdr() -> dict[str, str]:
-    if PLATFORM == "Darwin":
-        code, output = run(["launchctl", "list"], timeout=30)
-        active = False
-        if code == 0:
-            for line in output.splitlines():
-                columns = line.split(None, 2)
-                if len(columns) != 3 or not columns[0].isdigit():
-                    continue
-                label = columns[2].lower()
-                if int(columns[0]) > 0 and re.search(r"(^|[.:_-])herdr($|[.:_-])", label):
-                    active = True
-                    break
-    else:
-        code, _ = run(
-            ["systemctl", "--user", "is-active", "--quiet", "dotfiles-herdr.service"],
-            timeout=30,
-        )
-        active = code == 0
-        if not active:
-            code, output = run(
-                [
-                    "systemctl",
-                    "--user",
-                    "list-units",
-                    "--type=service",
-                    "--state=active",
-                    "--plain",
-                    "--no-legend",
-                    "lanes-herdr-*.service",
-                ],
-                timeout=30,
-            )
-            active = code == 0 and any(
-                re.fullmatch(r"lanes-herdr-[0-9a-f]{16}\.service", line.split()[0])
-                for line in output.splitlines()
-                if line.split()
-            )
-    return result("ok" if active else "needs owner", "Herdr lane unit is active" if active else "Herdr lane unit is not active")
+def check_rex() -> dict[str, str]:
+    # Without a server selector or terminal context, the CLI uses the same
+    # platform-specific socket lookup as the local Rex server. Do not guess a
+    # path from the timer's environment. Keep only the local runtime override.
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("REX_") or key == "REX_RUNTIME_DIR"
+    }
+    code, output = run(
+        ["rex", "--autostart=false", "--timeout", "2s", "whoami", "--json"],
+        timeout=5,
+        environment=env,
+    )
+    if code == 0:
+        try:
+            identity = json.loads(output)
+        except json.JSONDecodeError:
+            identity = None
+        if isinstance(identity, dict):
+            endpoint = identity.get("endpoint")
+            if isinstance(endpoint, str) and endpoint.startswith("unix:///"):
+                return result("ok", "local Rex socket is responding")
+    return result("needs owner", "local Rex socket is unavailable (check Rex and its CLI)")
 
 
 def check_node_python() -> dict[str, str]:
@@ -403,7 +385,7 @@ def run_checks(timer: bool, lock_descriptor: int) -> int:
         "pi-repair": repair,
         "pi-auth": check_auth(),
         "gh-auth": check_gh(),
-        "herdr": check_herdr(),
+        "rex": check_rex(),
         "node-python": check_node_python(),
         "disk": check_disk(),
     }

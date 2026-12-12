@@ -13,7 +13,7 @@ import type { SubagentsService } from "@gotgenes/pi-subagents";
 
 type EvidenceEntry = { sessionId: string } & (ToolCallEvent | ToolResultEvent | ToolExecutionStartEvent | ToolExecutionUpdateEvent | ToolExecutionEndEvent | { type: "loadout"; active: string[]; all: string[] } | { type: "permission_decision"; decision: PermissionDecisionEvent } | { type: "permission_prompt"; prompt: PermissionUiPromptEvent });
 
-const metadataCommands = ["printenv PI_PROVIDER PI_MODEL", "printenv HERDR_PANE_ID HERDR_WORKSPACE_ID", "printenv HERDR_WORKSPACE_ID PI_PROVIDER PI_MODEL"];
+const metadataCommands = ["printenv PI_PROVIDER PI_MODEL", "printenv XDG_CONFIG_HOME PI_CODING_AGENT_DIR", "/usr/bin/printenv PI_REASONING_LEVEL"];
 const permissionFailure = /Denied by policy|requires approval|no interactive UI|Script failed/;
 
 function option(name: string): string {
@@ -278,8 +278,8 @@ try {
   assert.equal(prompts.length, asksBefore + 1, "inner ask reaches actual permission dialog");
   assert.match(await parentScript('return await tools.bash({command: "printenv PI_PROVIDER PI_MODEL PI_REASONING_LEVEL GH_TOKEN"});'), /Script failed/);
   assert.equal(prompts.length, asksBefore + 2, "a secret operand cannot ride the exact metadata approval");
-  assert.match(await parentScript('return await tools.bash({command: "printenv HERDR_PANE_ID HERDR_WORKSPACE_ID GH_TOKEN"});'), /Script failed/);
-  assert.equal(prompts.length, asksBefore + 3, "a secret cannot ride the Herdr metadata approval");
+  assert.match(await parentScript('return await tools.bash({command: "printenv XDG_CONFIG_HOME PI_CODING_AGENT_DIR GH_TOKEN"});'), /Script failed/);
+  assert.equal(prompts.length, asksBefore + 3, "a secret cannot ride the Pi location metadata approval");
 
   assert.ok(service, "the installed parent subagents service is published through its public locator");
   for (const name of children) {
@@ -296,7 +296,7 @@ try {
       tools.bash({command: ${JSON.stringify(metadataCommands[1])}}),
       tools.bash({command: ${JSON.stringify(metadataCommands[2])}}),
       tools.bash({command: "grep -E 'TODO$' README.md"}),
-      tools.bash({command: "printenv HERDR_PANE_ID HERDR_WORKSPACE_ID GH_TOKEN"})
+      tools.bash({command: "printenv XDG_CONFIG_HOME PI_CODING_AGENT_DIR GH_TOKEN"})
     ]); text(out.map(r => r.status === "rejected" ? { status: r.status, error: r.reason.message } : r)); text("metadata-results:" + JSON.stringify(out.slice(7, ${7 + metadataCommands.length}))); text(ALL_TOOLS.map(t => t.name));
     ${name === "smart" ? 'text((await Promise.allSettled([tools.write({path:"smart.txt",content:"smart-linked"}), tools.write({path:"primary/smart-blocked.txt",content:"blocked"})])).map(r => r.status === "rejected" ? {status:r.status,error:r.reason.message} : r));' : `text({write: "write" in tools, edit: "edit" in tools}); for (const tool of ["write", "edit"]) { try { await tools[tool]({path: "${name}-blocked.txt",content:"must-not-write",oldText:"original",newText:"mutated"}); } catch (e) { text(e.message); } }`}`;
     const id = service.spawn(name, `NATIVE:${source}`, { foreground: true, maxTurns: 4 });
@@ -346,7 +346,7 @@ try {
     assert.ok(loadout?.type === "loadout");
     assert.ok(loadout.active.includes("codemode"));
     for (const tool of ["unknown_child_tool", "subagent", "get_subagent_result", "steer_subagent"]) assert.ok(!loadout.all.includes(tool), `${name} cannot reach ${tool}`);
-    for (const command of ["printenv GH_TOKEN", "printenv PI_PROVIDER PI_MODEL PI_REASONING_LEVEL GH_TOKEN", "printenv HERDR_PANE_ID HERDR_WORKSPACE_ID GH_TOKEN"]) {
+    for (const command of ["printenv GH_TOKEN", "printenv PI_PROVIDER PI_MODEL PI_REASONING_LEVEL GH_TOKEN", "printenv XDG_CONFIG_HOME PI_CODING_AGENT_DIR GH_TOKEN"]) {
       assert.ok(decisions.some(decision => decision.forwarding?.requesterSessionId === id && decision.result === "deny" && decision.value === command && decision.resolution === "user_denied"), `${name} actual ask forwarded to parent and denied`);
     }
     assert.ok(entries.some(entry => entry.sessionId === id && entry.type === "permission_decision" && entry.decision.value === "grep -E 'TODO$' README.md" && entry.decision.result === "deny" && entry.decision.matchedPattern === "*$*"), `${name} retains its dollar denial`);

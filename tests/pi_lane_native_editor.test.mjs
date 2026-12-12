@@ -186,12 +186,12 @@ function sessionHarness(name, editor, initialEditorText = "", identity = {}) {
   };
 }
 
-test("lane backend detection covers Herdr and Rex without treating ordinary Pi as a lane", () => {
+test("lane detection requires Rex and a lane name", () => {
   assert.equal(isLaneSession("dotfiles-6", {
     HERDR_ENV: "1",
     HERDR_PANE_ID: "lane:p1",
     HERDR_WORKSPACE_ID: "lane",
-  }), true, "Herdr lane detection is unchanged");
+  }), false, "stale Herdr variables do not bind a lane");
   assert.equal(isLaneSession("dotfiles-6", { REX_BLOCK: "block-1" }), true, "Rex lane is detected");
   assert.equal(isLaneSession("Refactor auth", { REX_BLOCK: "block-1" }), false, "Rex non-lane Pi is not detected");
   assert.equal(isLaneSession("dotfiles-6", {}), false, "plain terminal Pi is not detected");
@@ -244,9 +244,7 @@ test("lane bash cleanup matches Pi's Windows environment casing", () => {
 });
 
 test("lane-started Pi preserves normalized Bash settings", async () => {
-  process.env.HERDR_ENV = "1";
-  process.env.HERDR_PANE_ID = "lane:p1";
-  process.env.HERDR_WORKSPACE_ID = "lane";
+  process.env.REX_BLOCK = "lane-block";
   const cwd = laneCheckout();
   const lane = sessionHarness("dotfiles-6", undefined, "", {
     cwd,
@@ -264,9 +262,7 @@ test("lane-started Pi preserves normalized Bash settings", async () => {
 });
 
 test("lane identity survives new sessions and duplicate live instances", async () => {
-  process.env.HERDR_ENV = "1";
-  process.env.HERDR_PANE_ID = "lane:p1";
-  process.env.HERDR_WORKSPACE_ID = "lane";
+  process.env.REX_BLOCK = "lane-block";
   const cwd = laneCheckout();
   const first = sessionHarness("dotfiles-6", undefined, "", {
     cwd,
@@ -400,9 +396,7 @@ test("lane-started Pi strips agent directories from bash children only in lanes"
     bashEnv,
     "printf '%s|%s\\n' \"$PI_CODING_AGENT_DIR\" \"$PI_CODING_AGENT_SESSION_DIR\" >&2\n",
   );
-  process.env.HERDR_ENV = "1";
-  process.env.HERDR_PANE_ID = "lane:p1";
-  process.env.HERDR_WORKSPACE_ID = "lane";
+  process.env.REX_BLOCK = "lane-block";
   process.env.PI_CODING_AGENT_DIR = "/shared/pi-agent";
   process.env.PI_CODING_AGENT_SESSION_DIR = "/shared/pi-sessions";
   process.env.BASH_ENV = bashEnv;
@@ -490,10 +484,7 @@ test("lane-started Pi strips agent directories from bash children only in lanes"
 });
 
 test("Rex lane-started Pi uses the native editor", async () => {
-  const saved = Object.fromEntries(["HERDR_ENV", "HERDR_PANE_ID", "HERDR_WORKSPACE_ID", "REX_BLOCK"].map((name) => [name, process.env[name]]));
-  delete process.env.HERDR_ENV;
-  delete process.env.HERDR_PANE_ID;
-  delete process.env.HERDR_WORKSPACE_ID;
+  const saved = process.env.REX_BLOCK;
   process.env.REX_BLOCK = "block-1";
   const cwd = laneCheckout();
   try {
@@ -502,10 +493,8 @@ test("Rex lane-started Pi uses the native editor", async () => {
     assert.equal(lane.ui.editor, undefined, "a Rex lane must use Pi's native editor");
   } finally {
     rmSync(cwd, { recursive: true, force: true });
-    for (const [name, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
+    if (saved === undefined) delete process.env.REX_BLOCK;
+    else process.env.REX_BLOCK = saved;
   }
 });
 
@@ -513,9 +502,7 @@ test("lane-started Pi rejects custom editors but keeps ordinary sessions unchang
   const original = Symbol("original editor");
   const late = Symbol("late editor");
 
-  process.env.HERDR_ENV = "1";
-  process.env.HERDR_PANE_ID = "lane:p1";
-  process.env.HERDR_WORKSPACE_ID = "lane";
+  process.env.REX_BLOCK = "lane-block";
   const lane = sessionHarness("dotfiles-183", original);
   await lane.start();
   assert.equal(lane.ui.editor, undefined, "a lane must start with Pi's native editor");

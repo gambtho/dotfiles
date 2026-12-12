@@ -1031,15 +1031,6 @@ for (const agentName of [undefined, "rush", "smart", "inspector", "deep", "revie
     "PI_PROVIDER PI_MODEL",
     "PI_PROVIDER PI_MODEL PI_REASONING_LEVEL",
     "XDG_CONFIG_HOME PI_CODING_AGENT_DIR",
-    "HERDR_ENV",
-    "HERDR_SESSION",
-    "HERDR_SOCKET_PATH",
-    "HERDR_PANE_ID",
-    "HERDR_WORKSPACE_ID",
-    "HERDR_WORKSPACE_ID PI_PROVIDER PI_MODEL",
-    "HERDR_PANE_ID HERDR_ENV",
-    "HERDR_PANE_ID HERDR_WORKSPACE_ID",
-    "HERDR_ENV HERDR_SESSION HERDR_SOCKET_PATH HERDR_PANE_ID HERDR_WORKSPACE_ID",
   ].map((operands) => `${program} ${operands}`))) {
     QUERY_PIPELINE_CASES.push(
       { label: `${agentName ?? "global"} exact metadata: ${command}`, command, agentName, expected: "allow", raw: true },
@@ -1049,7 +1040,7 @@ for (const agentName of [undefined, "rush", "smart", "inspector", "deep", "revie
       { label: `${agentName ?? "global"} metadata protected chain: ${command}`, command: `${command} && cat ~/.ssh/config`, agentName, expected: "deny", surface: "path_read" },
     );
   }
-  for (const command of ["printenv", "/usr/bin/printenv", "env", "/usr/bin/env", "printenv GH_TOKEN", "printenv HERDR_PANE", "printenv HERDR_SPACE_ID", "printenv HERDR_ENV_EXTRA", "printenv HERDR_WORKSPACE_ID PI_PROVIDER UNKNOWN_NAME", "printenv PI_PROVIDER PI_MODEL HERDR_WORKSPACE_ID", "/usr/bin/printenv PI_PROVIDER PI_MODEL HERDR_WORKSPACE_ID", "printenv --null HERDR_ENV", "printenv PI_PROVIDER PI_MODEL PI_REASONING_LEVEL_EXTRA"]) {
+  for (const command of ["printenv", "/usr/bin/printenv", "env", "/usr/bin/env", "printenv GH_TOKEN", "printenv HERDR_PANE_ID", "/usr/bin/printenv HERDR_PANE_ID HERDR_WORKSPACE_ID", "printenv PI_PROVIDER PI_MODEL UNKNOWN_NAME", "printenv --null PI_PROVIDER", "printenv PI_PROVIDER PI_MODEL PI_REASONING_LEVEL_EXTRA"]) {
     QUERY_PIPELINE_CASES.push({ label: `${agentName ?? "global"} environment still asks: ${command}`, command, agentName, expected: "ask", raw: true });
   }
   for (const [toolName, input] of [

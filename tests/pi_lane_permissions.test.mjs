@@ -20,11 +20,8 @@ import installLanePermissions, {
 } from "../ai/pi/extensions/lane-permissions.ts";
 
 const SESSION_NAME = "test-42";
-const LANE_ENV = {
-  HERDR_ENV: "1",
-  HERDR_PANE_ID: "pane",
-  HERDR_WORKSPACE_ID: "workspace",
-};
+const LANE_ENV = { REX_BLOCK: "lane-block" };
+const LEGACY_ENV = { HERDR_ENV: "1", HERDR_PANE_ID: "pane", HERDR_WORKSPACE_ID: "workspace" };
 const REX_LANE_ENV = { REX_BLOCK: "block-42" };
 const LANE_CONTEXT = { sessionId: "session-42", sessionName: SESSION_NAME, env: LANE_ENV };
 const REX_LANE_CONTEXT = { sessionId: "session-42", sessionName: SESSION_NAME, env: REX_LANE_ENV };
@@ -95,13 +92,14 @@ test("lane authorizer requires a real named lane session in its linked worktree"
     {},
     { sessionName: SESSION_NAME, env: {} },
     { sessionName: "other-7", env: LANE_ENV },
-    { sessionName: SESSION_NAME, env: { ...LANE_ENV, HERDR_PANE_ID: "" } },
+    { sessionName: SESSION_NAME, env: { REX_BLOCK: "" } },
   ]) {
     assert.deepEqual(authorizeLaneBashCommand("git push", worktree, context), { kind: "defer" });
   }
   assert.deepEqual(laneCommand("git push", primary), { kind: "defer" });
   assert.deepEqual(laneCommand("git push"), { kind: "defer" });
   assert.deepEqual(laneCommand("git push", worktree), { kind: "allow" });
+  assert.deepEqual(laneCommand("git push", worktree, { env: LEGACY_ENV }), { kind: "defer" });
 });
 
 test("lane authorizer accepts creation-bound own branches only", (t) => {
@@ -1474,15 +1472,13 @@ test("lane authorizer allows canonical existing deletion only in registered root
   assert.throws(() => registerLaneScratchRoot({
     sessionId: "session-42",
     sessionName: SESSION_NAME,
-    workspaceId: LANE_ENV.HERDR_WORKSPACE_ID,
-    paneId: LANE_ENV.HERDR_PANE_ID,
+    rexBlock: LANE_ENV.REX_BLOCK,
     repoRoot: worktree,
   }, "/"), /filesystem root/);
   const unregister = registerLaneScratchRoot({
     sessionId: "session-42",
     sessionName: SESSION_NAME,
-    workspaceId: LANE_ENV.HERDR_WORKSPACE_ID,
-    paneId: LANE_ENV.HERDR_PANE_ID,
+    rexBlock: LANE_ENV.REX_BLOCK,
     repoRoot: worktree,
   }, scratch);
   assert.deepEqual(laneCommand(`rm ${join(scratch, "artifact.txt")}`, worktree), { kind: "allow" });
@@ -1491,15 +1487,14 @@ test("lane authorizer allows canonical existing deletion only in registered root
   assert.deepEqual(authorizeLaneBashCommand(`rm ${join(scratch, "artifact.txt")}`, worktree, {
     ...LANE_CONTEXT,
     sessionId: "other-session",
-    env: { ...LANE_ENV, HERDR_WORKSPACE_ID: "other-workspace" },
+    env: { ...LANE_ENV, REX_BLOCK: "other-block" },
   }), { kind: "defer" });
   assert.deepEqual(laneCommand(`rm ${join(other, "artifact.txt")}`, worktree), { kind: "defer" });
   assert.deepEqual(laneCommand(`rm ${scratch}`, worktree), { kind: "defer" });
   const unregisterAgain = registerLaneScratchRoot({
     sessionId: "session-42",
     sessionName: SESSION_NAME,
-    workspaceId: LANE_ENV.HERDR_WORKSPACE_ID,
-    paneId: LANE_ENV.HERDR_PANE_ID,
+    rexBlock: LANE_ENV.REX_BLOCK,
     repoRoot: worktree,
   }, scratch);
   unregister();
@@ -1513,8 +1508,7 @@ test("lane authorizer allows canonical existing deletion only in registered root
   const replacementDisposer = registerLaneScratchRoot({
     sessionId: "session-42",
     sessionName: SESSION_NAME,
-    workspaceId: LANE_ENV.HERDR_WORKSPACE_ID,
-    paneId: LANE_ENV.HERDR_PANE_ID,
+    rexBlock: LANE_ENV.REX_BLOCK,
     repoRoot: worktree,
   }, replacement);
   rmSync(replacement, { recursive: true });
@@ -1524,8 +1518,7 @@ test("lane authorizer allows canonical existing deletion only in registered root
   const replacementAgainDisposer = registerLaneScratchRoot({
     sessionId: "session-42",
     sessionName: SESSION_NAME,
-    workspaceId: LANE_ENV.HERDR_WORKSPACE_ID,
-    paneId: LANE_ENV.HERDR_PANE_ID,
+    rexBlock: LANE_ENV.REX_BLOCK,
     repoRoot: worktree,
   }, replacement);
   replacementDisposer();
@@ -1537,7 +1530,7 @@ test("lane authorizer allows canonical existing deletion only in registered root
   writeFileSync(join(stale, "artifact.txt"), "old\n");
   const staleFirst = registerLaneScratchRoot({
     sessionId: "session-42", sessionName: SESSION_NAME,
-    workspaceId: LANE_ENV.HERDR_WORKSPACE_ID, paneId: LANE_ENV.HERDR_PANE_ID,
+    rexBlock: LANE_ENV.REX_BLOCK,
     repoRoot: worktree,
   }, stale);
   rmSync(stale, { recursive: true });
@@ -1545,13 +1538,13 @@ test("lane authorizer allows canonical existing deletion only in registered root
   writeFileSync(join(stale, "artifact.txt"), "replacement\n");
   const staleSecond = registerLaneScratchRoot({
     sessionId: "session-42", sessionName: SESSION_NAME,
-    workspaceId: LANE_ENV.HERDR_WORKSPACE_ID, paneId: LANE_ENV.HERDR_PANE_ID,
+    rexBlock: LANE_ENV.REX_BLOCK,
     repoRoot: worktree,
   }, stale);
   staleSecond();
   const staleCurrent = registerLaneScratchRoot({
     sessionId: "session-42", sessionName: SESSION_NAME,
-    workspaceId: LANE_ENV.HERDR_WORKSPACE_ID, paneId: LANE_ENV.HERDR_PANE_ID,
+    rexBlock: LANE_ENV.REX_BLOCK,
     repoRoot: worktree,
   }, stale);
   staleFirst();
@@ -2117,24 +2110,11 @@ test("Rex scratch grants use the block as the lane session identity", (t) => {
     ...REX_LANE_CONTEXT,
     env: { REX_BLOCK: "other-block" },
   }), { kind: "defer" });
+  assert.deepEqual(authorizeLaneBashCommand(`rm ${artifact}`, worktree, {
+    ...REX_LANE_CONTEXT,
+    env: LEGACY_ENV,
+  }), { kind: "defer" });
   unregister();
-
-  const dualScratch = join(root, "dual-backend-scratch");
-  mkdirSync(dualScratch);
-  const dualArtifact = join(dualScratch, "artifact.txt");
-  writeFileSync(dualArtifact, "herdr\n");
-  const unregisterHerdr = registerLaneScratchRoot({
-    sessionId: "session-42",
-    sessionName: SESSION_NAME,
-    workspaceId: LANE_ENV.HERDR_WORKSPACE_ID,
-    paneId: LANE_ENV.HERDR_PANE_ID,
-    repoRoot: worktree,
-  }, dualScratch);
-  assert.deepEqual(authorizeLaneBashCommand(`rm ${dualArtifact}`, worktree, {
-    ...LANE_CONTEXT,
-    env: { ...LANE_ENV, ...REX_LANE_ENV },
-  }), { kind: "allow" });
-  unregisterHerdr();
 });
 
 test("lane authorizer permits only plain switching, not destructive Git state", (t) => {
@@ -2374,11 +2354,13 @@ test("lane authorizer exposes non-secret lane identity variables only", (t) => {
     `printenv LANE_PUSH_BRANCH`,
     `printenv 'LANE_*'`,
     `printenv REX_BLOCK REX_SERVER`,
-    `printenv 'REX_*' 'HERDR_*'`,
+    `printenv 'REX_*'`,
     `echo "$REX_BLOCK"`,
-    `echo "$HERDR_PANE_ID"`,
   ]) assert.deepEqual(laneCommand(command, worktree), { kind: "allow" }, command);
   for (const command of [
+    `printenv 'REX_*' 'HERDR_*'`,
+    `printenv HERDR_PANE_ID`,
+    `echo "$HERDR_PANE_ID"`,
     `printenv LANE_SECRET`,
     `printenv LANE_API_TOKEN`,
     `printenv REX_TOKEN`,

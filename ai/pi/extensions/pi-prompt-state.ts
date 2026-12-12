@@ -59,7 +59,7 @@ function permissionLabel(event: {
   return truncate(["Permission:", surface, value].filter(Boolean).join(" "));
 }
 
-export default function herdrPromptState(pi: ExtensionAPI): void {
+export default function piPromptState(pi: ExtensionAPI): void {
   const openPermissions = new Set<string>();
   let nativePromptIsPermission = false;
 
@@ -75,7 +75,7 @@ export default function herdrPromptState(pi: ExtensionAPI): void {
     const wasIdle = openPermissions.size === 0;
     openPermissions.add(event.requestId);
     if (wasIdle) {
-      pi.events.emit("herdr:blocked", {
+      pi.events.emit("dotfiles:pi-blocked", {
         active: true,
         kind: "permission",
         label: permissionLabel(event),
@@ -89,7 +89,7 @@ export default function herdrPromptState(pi: ExtensionAPI): void {
       return;
     }
     if (openPermissions.size === 0) {
-      pi.events.emit("herdr:blocked", { active: false, kind: "permission" });
+      pi.events.emit("dotfiles:pi-blocked", { active: false, kind: "permission" });
     }
   });
 
@@ -109,7 +109,7 @@ export default function herdrPromptState(pi: ExtensionAPI): void {
       nativePromptIsPermission = true;
       return;
     }
-    pi.events.emit("herdr:blocked", {
+    pi.events.emit("dotfiles:pi-blocked", {
       active: true,
       kind: "question",
       label: promptLabel(event),
@@ -121,6 +121,6 @@ export default function herdrPromptState(pi: ExtensionAPI): void {
       nativePromptIsPermission = false;
       return;
     }
-    pi.events.emit("herdr:blocked", { active: false, kind: "question" });
+    pi.events.emit("dotfiles:pi-blocked", { active: false, kind: "question" });
   });
 }

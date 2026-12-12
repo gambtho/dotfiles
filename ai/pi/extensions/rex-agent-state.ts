@@ -70,7 +70,7 @@ export default function installRexAgentState(
       try {
         write(rexProgramStatusReport(event));
       } catch {
-        // Status is best-effort and must not interrupt Pi or Herdr reporting.
+        // Status is best-effort and must not interrupt Pi.
       }
     };
     if (event.source === "lane-card") {

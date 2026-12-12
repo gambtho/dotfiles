@@ -815,8 +815,8 @@ JS
   [[ "$output" == *"$agent_dir/agents/inspector.md"* ]]
   [[ "$output" == *"$agent_dir/agents/deep.md"* ]]
   [[ "$output" == *"$agent_dir/agents/review.md"* ]]
-  [[ "$output" == *"$agent_dir/extensions/herdr-agent-state.ts"* ]]
-  [[ "$output" == *"$agent_dir/extensions/herdr-prompt-state.ts"* ]]
+  [[ "$output" == *"$agent_dir/extensions/pi-agent-state.ts"* ]]
+  [[ "$output" == *"$agent_dir/extensions/pi-prompt-state.ts"* ]]
   [[ "$output" == *"$agent_dir/extensions/rex-agent-state.ts"* ]]
   [[ "$output" == *"$agent_dir/extensions/lane-native-editor.ts"* ]]
   [[ "$output" == *"$agent_dir/extensions/lane-permissions.ts"* ]]
@@ -864,10 +864,10 @@ JSON
   assert_symlink_target "$HOME/.pi/agent/agents/inspector.md" "$REPO_ROOT/ai/pi/agents/inspector.md"
   assert_symlink_target "$HOME/.pi/agent/agents/deep.md" "$REPO_ROOT/ai/pi/agents/deep.md"
   assert_symlink_target "$HOME/.pi/agent/agents/review.md" "$REPO_ROOT/ai/pi/agents/review.md"
-  assert_symlink_target "$HOME/.pi/agent/extensions/herdr-agent-state.ts" \
-    "$REPO_ROOT/ai/pi/extensions/herdr-agent-state.ts"
-  assert_symlink_target "$HOME/.pi/agent/extensions/herdr-prompt-state.ts" \
-    "$REPO_ROOT/ai/pi/extensions/herdr-prompt-state.ts"
+  assert_symlink_target "$HOME/.pi/agent/extensions/pi-agent-state.ts" \
+    "$REPO_ROOT/ai/pi/extensions/pi-agent-state.ts"
+  assert_symlink_target "$HOME/.pi/agent/extensions/pi-prompt-state.ts" \
+    "$REPO_ROOT/ai/pi/extensions/pi-prompt-state.ts"
   assert_symlink_target "$HOME/.pi/agent/extensions/rex-agent-state.ts" \
     "$REPO_ROOT/ai/pi/extensions/rex-agent-state.ts"
   assert_symlink_target "$HOME/.pi/agent/extensions/lane-native-editor.ts" \
@@ -1720,8 +1720,8 @@ JSON
   run jq -s -e '.[0].packages == .[1].packages' \
     "$agent_dir/settings.json" "$REPO_ROOT/ai/pi/settings.json"
   [ "$status" -eq 0 ]
-  assert_symlink_target "$agent_dir/extensions/herdr-agent-state.ts" \
-    "$REPO_ROOT/ai/pi/extensions/herdr-agent-state.ts"
+  assert_symlink_target "$agent_dir/extensions/pi-agent-state.ts" \
+    "$REPO_ROOT/ai/pi/extensions/pi-agent-state.ts"
   assert_symlink_target "$agent_dir/extensions/lane-permissions.ts" \
     "$REPO_ROOT/ai/pi/extensions/lane-permissions.ts"
   assert_symlink_target "$agent_dir/extensions/worktree-guard.ts" \
@@ -1859,17 +1859,22 @@ JSON
   mkdir -p "$agent_dir/extensions/local-directory"
   printf 'local\n' >"$agent_dir/extensions/local.ts"
   ln -s /tmp/foreign-extension.ts "$agent_dir/extensions/foreign.ts"
-  ln -s "$REPO_ROOT/ai/pi/extensions/retired.ts" "$agent_dir/extensions/retired.ts"
+  local canonical="$TEST_ROOT/canonical-dotfiles"
+  mkdir -p "$canonical"
+  ln -s "$REPO_ROOT/ai/pi/extensions/herdr-agent-state.ts" "$agent_dir/extensions/herdr-agent-state.ts"
+  ln -s "$canonical/ai/pi/extensions/herdr-prompt-state.ts" "$agent_dir/extensions/herdr-prompt-state.ts"
 
   run env HOME="$HOME" PATH="$PATH" PI_VERSION="$PI_VERSION" \
-    PI_CODING_AGENT_DIR="$agent_dir" bash "$REPO_ROOT/ai/pi/install.sh"
+    DOTFILES="$canonical" PI_CODING_AGENT_DIR="$agent_dir" bash "$REPO_ROOT/ai/pi/install.sh"
 
   [ "$status" -eq 0 ]
   [ -f "$agent_dir/extensions/local.ts" ]
   [ -d "$agent_dir/extensions/local-directory" ]
   assert_symlink_target "$agent_dir/extensions/foreign.ts" /tmp/foreign-extension.ts
-  [ ! -e "$agent_dir/extensions/retired.ts" ]
-  [ ! -L "$agent_dir/extensions/retired.ts" ]
+  for name in agent prompt; do
+    [ ! -L "$agent_dir/extensions/herdr-$name-state.ts" ]
+    assert_symlink_target "$agent_dir/extensions/pi-$name-state.ts" "$REPO_ROOT/ai/pi/extensions/pi-$name-state.ts"
+  done
 }
 
 @test "Pi installer rejects foreign extension and mutable symlinks without following them" {

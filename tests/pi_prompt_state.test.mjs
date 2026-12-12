@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import installHerdrPromptState from "../ai/pi/extensions/herdr-prompt-state.ts";
+import installPiPromptState from "../ai/pi/extensions/pi-prompt-state.ts";
 
 function createHarness() {
   const handlers = new Map();
@@ -20,7 +20,7 @@ function createHarness() {
     },
   };
 
-  installHerdrPromptState(pi);
+  installPiPromptState(pi);
   return { emitted, handlers };
 }
 
@@ -40,11 +40,11 @@ test("reports Pi UI prompts as blocked questions until the prompt ends", () => {
 
   assert.deepEqual(emitted, [
     {
-      event: "herdr:blocked",
+      event: "dotfiles:pi-blocked",
       data: { active: true, kind: "question", label: "Choose a provider" },
     },
     {
-      event: "herdr:blocked",
+      event: "dotfiles:pi-blocked",
       data: { active: false, kind: "question" },
     },
   ]);
@@ -60,7 +60,7 @@ test("uses permission broadcasts instead of classifying a custom prompt as a que
 
   assert.deepEqual(emitted, [
     {
-      event: "herdr:blocked",
+      event: "dotfiles:pi-blocked",
       data: {
         active: true,
         kind: "permission",
@@ -68,7 +68,7 @@ test("uses permission broadcasts instead of classifying a custom prompt as a que
       },
     },
     {
-      event: "herdr:blocked",
+      event: "dotfiles:pi-blocked",
       data: { active: false, kind: "permission" },
     },
   ]);
@@ -92,11 +92,11 @@ test("balances overlapping permission broadcasts on one active UI span", () => {
 
   assert.deepEqual(emitted, [
     {
-      event: "herdr:blocked",
+      event: "dotfiles:pi-blocked",
       data: { active: true, kind: "permission", label: "Permission: bash secret-a" },
     },
     {
-      event: "herdr:blocked",
+      event: "dotfiles:pi-blocked",
       data: { active: false, kind: "permission" },
     },
   ]);
@@ -112,11 +112,11 @@ test("settling the turn clears stale permission prompt tracking", () => {
 
   assert.deepEqual(emitted, [
     {
-      event: "herdr:blocked",
+      event: "dotfiles:pi-blocked",
       data: { active: true, kind: "permission", label: "Permission: bash secret" },
     },
     {
-      event: "herdr:blocked",
+      event: "dotfiles:pi-blocked",
       data: { active: true, kind: "question", label: "Question" },
     },
   ]);
@@ -141,7 +141,7 @@ test("uses a readable fallback when a prompt has no title", () => {
 
   assert.deepEqual(emitted, [
     {
-      event: "herdr:blocked",
+      event: "dotfiles:pi-blocked",
       data: { active: true, kind: "question", label: "Select" },
     },
   ]);
@@ -154,7 +154,7 @@ test("uses a generic fallback for an unknown prompt kind", () => {
 
   assert.deepEqual(emitted, [
     {
-      event: "herdr:blocked",
+      event: "dotfiles:pi-blocked",
       data: { active: true, kind: "question", label: "Prompt" },
     },
   ]);

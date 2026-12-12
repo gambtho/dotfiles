@@ -207,6 +207,10 @@ python-test:
 pi-runtime-test: ## Exercise selected installed Pi/permission/subagents/LSP packages without paid providers
 	node --test tests/pi_coordinator_guard.test.mjs tests/pi_extension_runtime.test.mjs tests/pi_lane_permissions.test.mjs tests/pi_native_packages.test.mjs tests/pi_settings_publication.test.mjs
 
+.PHONY: rex-pi-state-test
+rex-pi-state-test: ## Verify Pi status transitions against a disposable Rex server
+	node --test tests/rex_pi_state_integration.test.mjs
+
 pi-security-gate: ## Validate the permission pipeline (PI_TEST_PERMISSION_ROOT/PI_TEST_HOST_ROOT or installed Pi)
 	libexec/validate-pi-security-runtime \
 		$(if $(PI_TEST_PERMISSION_ROOT),--package-root "$(PI_TEST_PERMISSION_ROOT)") \
