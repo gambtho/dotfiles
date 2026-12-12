@@ -5,8 +5,7 @@
 # default for every profile.
 #
 # Why this exists: Windows Terminal ships no Tokyo Night built-in, and an
-# unconfigured install falls back to Campbell. Herdr's UI theme
-# (tools/herdr/config.toml.template) and Neovim's tokyonight-night then look
+# unconfigured install falls back to Campbell. Neovim's tokyonight-night then looks
 # deliberate while the surrounding terminal does not. This closes that gap so
 # the whole terminal reads as one palette.
 #

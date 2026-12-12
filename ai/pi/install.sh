@@ -9,8 +9,6 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
 source "$ROOT/libexec/lib/artifacts.sh"
 # shellcheck source=ai/pi/cleanup-legacy.sh
 source "$ROOT/ai/pi/cleanup-legacy.sh"
-# shellcheck source=libexec/lib/retired-herdr.sh
-source "$ROOT/libexec/lib/retired-herdr.sh"
 # shellcheck source=ai/pi/migrate-security-stack.sh
 source "$ROOT/ai/pi/migrate-security-stack.sh"
 # shellcheck source=libexec/lib/pi-runtime.sh
@@ -1010,13 +1008,9 @@ main() {
   fi
 
   if [[ "$MODE" == check ]]; then
-    cleanup_retired_herdr_artifacts check "$ROOT" "${HERDR_INSTALL_DIR:-$HOME/.local/bin}" \
-      "${XDG_DATA_HOME:-$HOME/.local/share}/dotfiles"
     log_info "[dry-run] Would remove positively identified Vekil, Claude, and Codex integration remnants"
   else
     cleanup_legacy_ai
-    cleanup_retired_herdr_artifacts apply "$ROOT" "${HERDR_INSTALL_DIR:-$HOME/.local/bin}" \
-      "${XDG_DATA_HOME:-$HOME/.local/share}/dotfiles"
   fi
   migrate_pi_security_stack "$MODE" "$PI_AGENT_DIR" "$AMP_SETTINGS_PATH" "${MANAGED_SOURCE_ROOTS[@]}"
 

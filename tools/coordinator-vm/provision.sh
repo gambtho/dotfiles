@@ -28,7 +28,7 @@ else
   bash "$DOTFILES_ROOT/libexec/bootstrap" --non-interactive --profile server
 fi
 
-DOTFILES_COORDINATOR_VM=1 bash "$DOTFILES_ROOT/bin/dot-install"
+bash "$DOTFILES_ROOT/bin/dot-install"
 
 # shellcheck source=libexec/lib/artifacts.sh
 source "$DOTFILES_ROOT/libexec/lib/artifacts.sh"

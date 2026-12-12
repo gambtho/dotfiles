@@ -286,62 +286,24 @@ write_fixture_installer() {
   done
 }
 
-@test "normal Linux install checks Herdr updates as an optional phase only" {
-  local os mode
-  for mode in ordinary first-boot existing-vm; do
-    for os in WSL Ubuntu macOS; do
-      if [[ "$mode" != ordinary && "$os" != Ubuntu ]]; then
-        continue
-      fi
+@test "fresh install phase preview has no Herdr or Heeler steps on any profile" {
+  local os profile
+  for os in WSL Ubuntu macOS; do
+    for profile in personal work server worker; do
+      printf '%s\n' "$profile" >"$HOME/.dotfiles-profile"
       INSTALL_SOURCE_ONLY=1 run bash -c '
-      source "$1/bin/dot-install"
-      detect_os() { OS="$TEST_OS"; }
-      install_platform_packages() { :; }
-      install_managed_tools() { :; }
-      check_unsaved_apt_packages() { :; }
-      setup_flatpak() { :; }
-      setup_shell() { :; }
-      setup_git() { :; }
-      install_languages() { :; }
-      setup_neovim() { :; }
-      setup_fonts() { :; }
-      setup_wt_theme() { :; }
-      setup_work() { :; }
-      setup_ai() { :; }
-      setup_rex() { printf "REX_INSTALL_CALLED\n"; }
-      bash() {
-        case "$*" in
-          "$DOTFILES_ROOT/libexec/versions check-herdr") printf "HERDR_ADVISORY_CALLED\n"; return 22 ;;
-          "$DOTFILES_ROOT/tools/herdr/install.sh") printf "HERDR_INSTALL_CALLED\n" ;;
-          *) return 97 ;;
-        esac
-      }
-      TEST_OS="$2"
-      case "$3" in
-        first-boot) export DOTFILES_COORDINATOR_VM=1 ;;
-        existing-vm)
-          mkdir -p "$XDG_CONFIG_HOME/systemd/user/rex.service.d"
-          touch "$XDG_CONFIG_HOME/systemd/user/rex.service.d/50-coordinator-vm.conf"
-          ;;
-      esac
-      main
-      ' _ "$REPO_ROOT" "$os" "$mode"
+        source "$1/bin/dot-install"
+        run_phase() { printf "phase %s: %s\n" "$2" "${*:3}"; }
+        setup_ai() { printf "phase ai\n"; }
+        suggest_lane_worker() { :; }
+        preview_os="$2"
+        detect_os() { OS="$preview_os"; }
+        main
+      ' _ "$REPO_ROOT" "$os"
       [ "$status" -eq 0 ]
-      if [[ "$mode" == ordinary ]]; then
-        [[ "$output" == *"HERDR_INSTALL_CALLED"* ]]
-      else
-        [[ "$output" != *"HERDR_INSTALL_CALLED"* ]]
-      fi
-      if [[ "$mode" == ordinary && "$os" != macOS ]]; then
-        [[ "$output" == *"HERDR_ADVISORY_CALLED"* ]]
-        [[ "$output" == *"WARNING: herdr-update"* ]]
-      else
-        [[ "$output" != *"HERDR_ADVISORY_CALLED"* ]]
-      fi
-      if [[ "$mode" == existing-vm ]]; then
-        [[ "$output" == *"REX_INSTALL_CALLED"* ]]
-      fi
-      [[ "$output" != *"FAILED:"* ]]
+      [[ "$output" == *"phase packages:"*"phase tools:"*"phase ai"*"Install complete."* ]]
+      [[ "${output,,}" != *herdr* && "${output,,}" != *heeler* ]]
+      [ ! -e "$HOME/.local/bin/herdr" ]
     done
   done
 }

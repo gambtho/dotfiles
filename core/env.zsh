@@ -25,7 +25,7 @@ export CLICOLOR=1
 # (for example xterm-256color over SSH). Preserve explicit 0/auto overrides.
 export PI_HYPERLINKS="${PI_HYPERLINKS-1}"
 
-# Herdr handles web clicks itself when mouse capture is on. Headless WSL's
+# Some terminals handle web clicks themselves. Headless WSL's
 # xdg-open needs BROWSER to reach Windows; desktop MIME registrations are ignored.
 if [[ -z ${BROWSER:-} && -x /mnt/c/Windows/System32/rundll32.exe &&
       ( ( -r /proc/sys/fs/binfmt_misc/WSLInterop &&

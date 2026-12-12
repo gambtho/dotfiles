@@ -57,16 +57,8 @@ setup() {
   printf 'unrecognized extensionless content\n' >"$UNKNOWN_FILE"
   : >"$EMPTY_FILE"
 
-  # Probes for a tools/ subdirectory. tools/herdr hosts the real Herdr
-  # installer, but this fixture writes its own probe files there rather than
-  # relying on that installer's actual layout — that keeps the gate honest if
-  # the installer is later renamed or moved.
-  #
-  # These probes previously lived in tools/dev/ as a second, parallel set.
-  # tools/dev/ is gone (design §13 step 8) and the discovery rules were never
-  # keyed on it (libexec/list-check-files matches tools/*), so one set covers
-  # the same predicate.
-  TOOL_PROBE_DIR="$CHECKOUT/tools/herdr"
+  # Exercise tools/* discovery without relying on a real installer's layout.
+  TOOL_PROBE_DIR="$CHECKOUT/tools/discovery-fixture"
   TOOL_SUB_DIR="$TOOL_PROBE_DIR/probe-lib-$BATS_TEST_NUMBER"
   TOOL_INSTALL_FILE="$TOOL_PROBE_DIR/probe-install-$BATS_TEST_NUMBER.sh"
   TOOL_EXEC_FILE="$TOOL_PROBE_DIR/probe-exec-$BATS_TEST_NUMBER"

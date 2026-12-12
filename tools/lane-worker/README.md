@@ -262,8 +262,8 @@ that, plus attribution already turned off, is nothing. Otherwise `ai/claude/inst
 The `claude` CLI itself may rewrite `~/.claude.json` when queried, even under `--check`.
 
 It does not change the login shell, shell profiles, `environment.d` or any other PATH
-file, systemd user units, Herdr, lanes or `~/.developerlanes`, and it runs no `sudo`,
-`systemctl`, `chsh`, `herdr` or `lane` command. It does not use CodeRabbit's own
+file, systemd user units, terminal runtimes, lanes or `~/.developerlanes`, and it runs no `sudo`,
+`systemctl`, `chsh`, `rex` or `lane` command. It does not use CodeRabbit's own
 `install.sh`, which may edit shell profiles to put `~/.local/bin` on PATH.
 `tests/lane_worker_install.bats` checks this against a sandboxed home.
 

@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 
-# Safe cleanup for the retired Herdr lane launcher and project dashboard.
-# Their installers wrote links into the user bin directory and content-addressed
-# copies below the dotfiles XDG data directory. Do not treat a same-named regular
-# file, or a symlink to another installation, as ours.
+# Opt-in cleanup of legacy Herdr files. Never run the old binary or stop a
+# service. Leave configuration, state and versioned data directories intact.
 
 retired_herdr_normalize_path() {
   local input=$1 part
@@ -153,20 +151,6 @@ retired_herdr_remove_owned_link() {
   fi
 }
 
-retired_herdr_remove_version_dir() {
-  local mode=$1 path=$2 name
-  name=${path##*/}
-  [[ "$name" =~ ^\.herdr-(lanes|dashboard)-[0-9a-f]{64}$ ]] || return 0
-  [[ -d "$path" && ! -L "$path" ]] || return 0
-
-  if [[ "$mode" == check ]]; then
-    printf '[dry-run] Would remove retired Herdr artifact: %s\n' "$path"
-  else
-    rm -rf -- "$path"
-    printf 'Removed retired Herdr artifact: %s\n' "$path"
-  fi
-}
-
 cleanup_retired_herdr_artifacts() {
   local mode=$1 source_root=$2 bin_root=$3 data_root=$4 path candidate
   local -a owned_links=()
@@ -190,9 +174,107 @@ cleanup_retired_herdr_artifacts() {
       retired_herdr_remove_owned_link "$mode" "$path"
     done
   fi
-
-  [[ -d "$data_root" ]] || return 0
-  for path in "$data_root"/.herdr-lanes-* "$data_root"/.herdr-dashboard-*; do
-    retired_herdr_remove_version_dir "$mode" "$path"
-  done
 }
+
+retired_herdr_regular_file() {
+  [[ -f "$1" && ! -L "$1" && -O "$1" ]]
+}
+
+retired_herdr_owned_binary() {
+  local binary=$1 marker=$2 digest
+  retired_herdr_regular_file "$binary" && retired_herdr_regular_file "$marker" || return 1
+  digest=$(sha256_file "$binary") || return 1
+  # Historical fingerprints, not install pins. Require the old installer's
+  # version marker AND matching bytes; neither one alone proves ownership.
+  case "$(<"$marker"):$digest" in
+    v0.8.0:b872ea7e40fa2cb17e857ac9b62b1bf26db7b403c622f5d2f3f5b35f6e9acd28 | \
+      v0.8.0:f647ac66468d9efbc642fe534fb284468f0aea60641606fc008dfc0d82a3ca87 | \
+      v0.9.5:14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d | \
+      v0.9.5:17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c | \
+      v0.9.5:5fb0a908ec7f6745e3e245738b06bfad56c46391c391ab3c0955fbead01f1369 | \
+      v0.9.5:fb77c2232a05a8035421382c894392f4174e4e38a18e48af3dd0290157c3a7e2) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+retired_herdr_unit_contents() {
+  local root=$1 mise=$2
+  printf '%s\n' '# Managed by dotfiles: Heeler' '[Unit]' \
+    'Description=Default Herdr session for terminal and Heeler access' '' \
+    '[Service]' 'Type=exec' 'WorkingDirectory=%h' \
+    "Environment=\"PATH=%h/.pi/agent/bin:$root/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin\"" \
+    "ExecStart=$mise exec -- %h/.local/bin/herdr server" \
+    'Restart=on-failure' 'RestartSec=5' 'KillMode=mixed' 'TimeoutStopSec=30' \
+    'UMask=0077' '' '[Install]' 'WantedBy=default.target'
+}
+
+retired_herdr_owned_unit() {
+  local unit=$1 source_root=$2 root mise
+  retired_herdr_regular_file "$unit" || return 1
+  for root in "$source_root" "$HOME/.dotfiles"; do
+    for mise in "$HOME/.local/bin/mise" /usr/bin/mise; do
+      cmp -s "$unit" <(retired_herdr_unit_contents "$root" "$mise") && return 0
+    done
+  done
+  return 1
+}
+
+retired_herdr_unit_idle() {
+  local unit=$1 properties
+  properties=$(systemctl --user show dotfiles-herdr.service \
+    -p ActiveState -p UnitFileState -p FragmentPath -p DropInPaths) || return 1
+  grep -Fxq 'ActiveState=inactive' <<<"$properties" &&
+    grep -Fxq 'UnitFileState=disabled' <<<"$properties" &&
+    grep -Fxq "FragmentPath=$unit" <<<"$properties" &&
+    grep -Fxq 'DropInPaths=' <<<"$properties"
+}
+
+retired_herdr_remove_file() {
+  local mode=$1 path=$2
+  if [[ "$mode" == check ]]; then
+    printf '[dry-run] Would remove retired Herdr artifact: %s\n' "$path"
+  else
+    rm -- "$path"
+    printf 'Removed retired Herdr artifact: %s\n' "$path"
+  fi
+}
+
+retired_herdr_main() {
+  local mode source_root bin_root data_root marker unit binary
+  case "$#:${1:-}" in
+    1:--check) mode=check ;;
+    1:--apply) mode=apply ;;
+    *)
+      printf 'Usage: %s --check|--apply\n' "$0" >&2
+      return 2
+      ;;
+  esac
+  source_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+  bin_root=${HERDR_INSTALL_DIR:-$HOME/.local/bin}
+  data_root=${XDG_DATA_HOME:-$HOME/.local/share}/dotfiles
+  marker=${HERDR_STATE_ROOT:-${XDG_STATE_HOME:-$HOME/.local/state}/herdr}/installed-version
+  # The legacy unit installer used this home-relative path, not XDG_CONFIG_HOME.
+  unit=$HOME/.config/systemd/user/dotfiles-herdr.service
+  binary=$bin_root/herdr
+
+  cleanup_retired_herdr_artifacts "$mode" "$source_root" "$bin_root" "$data_root"
+  if [[ -e "$unit" || -L "$unit" ]]; then
+    if ! retired_herdr_owned_unit "$unit" "$source_root" || ! retired_herdr_unit_idle "$unit"; then
+      printf 'Leaving Herdr binary and unit alone: %s is not a recognized, inactive, disabled unit.\n' "$unit"
+      return 0
+    fi
+    retired_herdr_remove_file "$mode" "$unit"
+  fi
+  if retired_herdr_owned_binary "$binary" "$marker"; then
+    retired_herdr_remove_file "$mode" "$binary"
+  elif [[ -e "$binary" || -L "$binary" ]]; then
+    printf 'Leaving unrecognized Herdr binary alone: %s\n' "$binary"
+  fi
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  set -euo pipefail
+  # shellcheck source=libexec/lib/artifacts.sh
+  source "$(dirname "${BASH_SOURCE[0]}")/artifacts.sh"
+  retired_herdr_main "$@"
+fi

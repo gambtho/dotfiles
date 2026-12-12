@@ -511,7 +511,7 @@ The installer refuses a production-agent-dir apply—including one reached throu
 
 Packages may advance during ordinary installation. Pi owns npm installation, Git tracking/ref behavior, dependency locks and cache reconciliation; cached files may be replaced. There is no repository package-health manager, exact tested-graph promotion, custom default-branch tracking or automatic package recovery. Missing or incompatible permission artifacts fail nonzero with native `pi install npm:@gotgenes/pi-permission-system` repair advice. Never weaken a schema gate to make a new package compatible.
 
-Pi installs or upgrades through its official managed installer using `PI_VERSION` from `config/versions.env`. A newer managed Pi is kept with a warning. The managed `selfUpdateCommand` tells `pi update` to use the dotfiles pin instead of replacing the host; `pi update --extensions` still works independently. Native iPhone access uses Herdr and SSH directly, without a separately managed browser runtime.
+Pi installs or upgrades through its official managed installer using `PI_VERSION` from `config/versions.env`. A newer managed Pi is kept with a warning. The managed `selfUpdateCommand` tells `pi update` to use the dotfiles pin instead of replacing the host; `pi update --extensions` still works independently.
 
 For standalone package updates, stop Pi sessions and use the supported native interface:
 
@@ -540,19 +540,7 @@ Permission publication uses best-effort compare-before-publish: it checks the ru
 
 The migration converts the old whole-extension link to a real directory, preserves unrelated extension entries, and publishes the six authored links. It removes only exact managed Amp settings links and only the `.permissions` key from valid Amp state. The exact legacy Brave `brave-search` directory is moved intact below `disabled-skills`; sibling skills, mismatches, and collisions are preserved.
 
-For native iPhone access to the actual default Herdr/Pi terminal, use the separate
-opt-in [Heeler setup](../tools/herdr/heeler/README.md):
-`DOTFILES_HEELER_ENABLED=1 make ai-heeler-setup` guides first enrollment and one
-explicit operator-approved Root publication, then prepares persistence without
-live agent takeover. Controlled reboot/cutover remains an operator step. The
-lower-level `make ai-heeler` preparation and `make ai-heeler-check` inspection
-remain available; ordinary `make ai` does not select this feature. The retired browser
-backend and its Caddy/DNS-provider integration are no longer provisioned.
-
-Normal WSL package installation supplies OpenSSH server and Tailscale for every
-profile, but keeps both stock SSH units masked and refuses ambiguous existing SSH
-deployments. Those packages alone do not select Heeler, publish port 2222 policy,
-enroll a phone key or join a tailnet.
+For an older installation, see [removing retired Herdr artifacts](../docs/guides/retired-herdr.md).
 
 ## Unattended operation
 

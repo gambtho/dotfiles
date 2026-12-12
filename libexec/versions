@@ -12,7 +12,7 @@ source "$ROOT/libexec/common.sh"
 source "$PINS_FILE"
 
 usage() {
-  echo "Usage: libexec/versions {list|check|check-agent-clis [--github-issue]|check-herdr|update}" >&2
+  echo "Usage: libexec/versions {list|check|check-agent-clis [--github-issue]|update}" >&2
 }
 
 list_mise() {
@@ -49,7 +49,6 @@ list_pins() {
   printf 'artifact krew %s\n' "$KREW_VERSION"
   printf 'artifact yq %s\n' "$YQ_VERSION"
   printf 'artifact win32yank %s\n' "$WIN32YANK_VERSION"
-  printf 'artifact herdr %s\n' "$HERDR_VERSION"
   printf 'artifact rex %s\n' "$REX_VERSION"
   printf 'artifact uv %s\n' "$UV_VERSION"
   printf 'artifact neovim %s\n' "$NVIM_VERSION"
@@ -113,8 +112,7 @@ latest_kubernetes_channel() {
 
 latest_artifact_release() {
   local repository="$1" response
-  shift
-  response=$(curl "${CURL_DOWNLOAD_ARGS[@]}" "$@" --silent "https://api.github.com/repos/$repository/releases/latest") || return
+  response=$(curl "${CURL_DOWNLOAD_ARGS[@]}" --silent "https://api.github.com/repos/$repository/releases/latest") || return
   jq -er '.tag_name' <<<"$response"
 }
 
@@ -150,31 +148,6 @@ check_rex_release() {
   report_artifact_release rex "$REX_VERSION" "$latest"
 }
 
-# A routine advisory must not wait through the artifact downloader's retry budget.
-check_herdr_update() {
-  local tool latest
-  for tool in curl jq; do
-    if ! command -v "$tool" >/dev/null 2>&1; then
-      printf 'Unable to check Herdr updates: %s is required; retry with make pins-check.\n' "$tool" >&2
-      return 1
-    fi
-  done
-  latest=$(latest_artifact_release herdrdev/herdr --connect-timeout 3 --max-time 10 --retry 0) || {
-    printf 'Unable to check Herdr updates; retry with make pins-check.\n' >&2
-    return 1
-  }
-  if [[ ! "$latest" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    printf 'Unable to check Herdr updates: invalid stable release tag; retry with make pins-check.\n' >&2
-    return 1
-  fi
-  if [[ "$HERDR_VERSION" == "$latest" ]]; then
-    printf 'Herdr pin matches latest stable: %s\n' "$HERDR_VERSION"
-  else
-    printf 'Herdr pin differs from latest stable: %s -> %s\n' "$HERDR_VERSION" "$latest"
-    printf 'Review tools/herdr/README.md to advance the pin and checksums; no upgrade or restart was performed.\n'
-  fi
-}
-
 check_pins() {
   with_mise_config read outdated --bump
   check_git_ref prezto "$PREZTO_REPO" "$PREZTO_REF"
@@ -202,7 +175,6 @@ check_pins() {
   check_artifact_release yq mikefarah/yq "$YQ_VERSION"
   check_artifact_release win32yank equalsraf/win32yank "$WIN32YANK_VERSION"
   check_artifact_release nerd-fonts ryanoasis/nerd-fonts "$NERD_FONTS_VERSION"
-  check_artifact_release herdr herdrdev/herdr "$HERDR_VERSION"
   check_rex_release
   check_artifact_release uv astral-sh/uv "$UV_VERSION"
   check_artifact_release neovim neovim/neovim "v$NVIM_VERSION"
@@ -296,7 +268,6 @@ case "${1:-}" in
     shift
     exec python3 "$ROOT/libexec/check_agent_cli_drift.py" "$@"
     ;;
-  check-herdr) check_herdr_update ;;
   update) update_pins ;;
   *)
     usage
