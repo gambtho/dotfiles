@@ -213,7 +213,7 @@ setup() {
   # `dev` collides with the "run the dev server" meaning in every repo it is
   # typed in, so no workspace tool gets that name. bin/pm (the ProjectMux
   # wrapper this assertion used to also pin) went with the ProjectMux
-  # installer; Herdr is invoked as `herdr` and needs no wrapper.
+  # installer; external tools need no wrappers.
   # -L alongside -e because -e follows the link: a dangling bin/dev symlink is
   # invisible to -e alone, and a leftover link pointing at a deleted wrapper
   # is precisely the state this assertion exists to catch.

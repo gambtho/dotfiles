@@ -262,44 +262,6 @@ stub_pinned_copilot() {
     esac'
 }
 
-@test "normal make ai removes retired Herdr launcher artifacts but keeps user files" {
-  export PI_VERSION
-  stub_existing_pi
-  mkdir -p "$HOME/.local/bin" "$XDG_DATA_HOME/dotfiles/.herdr-lanes-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  stub_pinned_copilot
-  ln -s "$REPO_ROOT/tools/herdr/lanes/lane.py" "$HOME/.local/bin/herdr-lane"
-  printf 'user lane\n' >"$HOME/.local/bin/lane"
-  ln -s "$XDG_DATA_HOME/dotfiles/.herdr-lanes-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" \
-    "$XDG_DATA_HOME/dotfiles/herdr-lanes"
-
-  local before
-  before=$(snapshot_home)
-  run make -C "$REPO_ROOT" ai-check
-  [ "$status" -eq 0 ]
-  [ "$before" = "$(snapshot_home)" ]
-
-  run make -C "$REPO_ROOT" ai
-  [ "$status" -eq 0 ]
-  [ ! -L "$HOME/.local/bin/herdr-lane" ]
-  [ "$(<"$HOME/.local/bin/lane")" = 'user lane' ]
-  [ ! -e "$XDG_DATA_HOME/dotfiles/herdr-lanes" ]
-  [ ! -e "$XDG_DATA_HOME/dotfiles/.herdr-lanes-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ]
-  [[ "$output" == *'Removed retired Herdr'* ]]
-}
-
-@test "normal make ai cleans a custom retired Herdr install directory" {
-  export PI_VERSION HERDR_INSTALL_DIR="$TEST_ROOT/custom-bin"
-  stub_existing_pi
-  mkdir -p "$HERDR_INSTALL_DIR" "$HOME/.local/bin"
-  stub_pinned_copilot
-  ln -s "$REPO_ROOT/tools/herdr/lanes/lane.py" "$HERDR_INSTALL_DIR/herdr-lane"
-
-  run make -C "$REPO_ROOT" ai
-  [ "$status" -eq 0 ]
-  [ ! -L "$HERDR_INSTALL_DIR/herdr-lane" ]
-  [[ "$output" == *"Removed retired Herdr artifact: $HERDR_INSTALL_DIR/herdr-lane"* ]]
-}
-
 @test "Pi explicit refresh changes old file-context default only and normal apply preserves new drift" {
   export PI_VERSION
   stub_existing_pi

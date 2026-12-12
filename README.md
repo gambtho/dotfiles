@@ -59,8 +59,7 @@ repository layout requires explicit maintenance rather than silent replacement.
 On fresh hosts, both stock SSH units are masked before package
 installation or upgrade, so installing the server does not enable port 22.
 Already-masked stock SSH is preserved; active, customized or unknown SSH deployments
-require explicit migration rather than being stopped or replaced. Heeler's separate
-opt-in listener on port 2222 is unaffected by this stock-SSH gate.
+require explicit migration rather than being stopped or replaced.
 Installing Tailscale does not join a tailnet or enable Tailscale SSH, Serve or Funnel.
 
 For an existing host, the accepted stock-SSH state is **both units inactive and
@@ -372,12 +371,10 @@ keyring/bus, an unsupported provider, or unsafe/missing private runtime storage
 silently skip automatic prompting; `make keyring-check` provides diagnostics.
 
 Set `DOTFILES_KEYRING_PROMPT=0` **before creating a shell** to disable automatic
-password input. The lane launcher passes this variable when creating its Herdr
-workspace, before the root shell starts. Other automation that creates interactive
-terminals must set it too; terminal checks cannot reliably identify every agent.
+password input. Automation that creates interactive terminals must set it before
+starting the shell; terminal checks cannot reliably identify every agent.
 Noninteractive shells, `zsh -ic` command shells, non-terminal input/output, CI, and
-shells with `GH_PROMPT_DISABLED` set do not prompt. Human Herdr terminals are not
-blanket-excluded. Existing panes cannot be opted out retroactively once prompting.
+shells with `GH_PROMPT_DISABLED` set do not prompt.
 
 The `gh` identity wrapper never prompts for a keyring password. On Linux it uses a
 bounded, nonactivating check for likely keyring-dependent calls and exits **6** with
@@ -629,8 +626,8 @@ change.
 ## Terminal Theme (WSL)
 
 On WSL, `bin/dot-install` applies the Tokyo Night color scheme to Windows Terminal
-(`platforms/windows/wt-color-scheme.sh`), so the terminal matches Herdr's UI
-theme and Neovim's `tokyonight-night`. Windows Terminal ships no Tokyo Night
+(`platforms/windows/wt-color-scheme.sh`), so the terminal matches Neovim's
+`tokyonight-night`. Windows Terminal ships no Tokyo Night
 built-in and otherwise falls back to Campbell.
 
 The scheme becomes the default for every profile. Profiles that set their own
@@ -667,7 +664,7 @@ in `config/mise/config.toml` (linked to `~/.config/mise/config.toml`).
 
 Run `make pins` to list every managed version and Git ref. Run `make pins-check`
 to query upstreams without changing files, including the Neovim and tree-sitter
-CLI, Herdr, and Rex artifact pins. Neovim and
+CLI and Rex artifact pins. Neovim and
 tree-sitter also have mise pins; review both copies together when updating them.
 Run `make pins-update` to select mise upgrades interactively, refresh Git refs,
 run the full test suite, and display the resulting version diff for review.
@@ -675,16 +672,13 @@ Run `make pins-advisories` to check exact repository-owned versions against
 [OSV](https://osv.dev/). The `pinned advisories` workflow runs this scan weekly
 and by manual dispatch; when it finds a hit, it creates or updates one issue
 without changing a pin. A separate job opens, updates, or closes one **Agent CLI pins behind** issue based on stable releases published at least seven days ago. Preview it locally with `bash libexec/versions check-agent-clis`. Neither job opens PRs; they use only the Actions `GITHUB_TOKEN`.
-Checksum-reviewed artifacts such as Herdr and Rex still require a manual
+Checksum-reviewed artifacts such as Rex still require a manual
 version/digest update. On a Linux lane worker, `dot-update` replaces the pinned
 Rex binary but never restarts the running server.
 From a Rex terminal, run `BROWSER=rex-open az login --tenant <id>` to open the Azure sign-in page on the Rex client.
 Once the `lanes` and `coordinators` sessions are idle, run `make rex-restart`; use `FORCE=1` only for
 an explicitly approved interruption. The target verifies the server version and
-tailnet listener before returning. Normal Linux install/update also performs a
-best-effort Herdr-only
-release check; it reminds without upgrading or restarting agents. See
-[Herdr update policy](tools/herdr/README.md#why-the-pin-fights-the-built-in-updater).
+tailnet listener before returning.
 The Kubernetes channel is operator-selected: `pins-update` reports Kubernetes channel drift against
 upstream but never rewrites `KUBERNETES_CHANNEL` itself — choose and edit a
 compatible minor in `config/versions.env` by hand.
@@ -798,7 +792,9 @@ The installer keeps a real machine-local extensions directory and links the six 
 
 Review, planning, document-understanding, and lane-coordination prompts and skills come from [gambtho/gambtho-skills](https://github.com/gambtho/gambtho-skills), pinned to one release tag. Pi loads its skills and prompts; Claude Code loads its skills as the `gambtho-skills` plugin, installed by `ai/claude/install.sh` from `make ai` and the full installer. For a fresh Claude Code install, review `https://claude.ai/install.sh` and run `ALLOW_REMOTE_INSTALLERS=1 make ai`. Without consent it skips a machine that has never had Claude Code and reports a missing binary as an error on an already configured machine. On a worker, `make lane-worker` configures only the Claude skills plugin, not the host CLI. Once Claude Code shows the plugin at the pinned version, it removes `~/.claude/skills` links into `~/.dotfiles` and records their names in `~/.local/state/dotfiles/claude-legacy-links.txt`. See `AGENTS.md` for repository conventions.
 
-Pi's always-loaded global working agreement is `ai/pi/AGENTS.md`; project instructions override it through repository `AGENTS.md` files. Native iPhone access to the actual default Herdr/Pi terminal uses the opt-in [Heeler setup](tools/herdr/heeler/README.md), with explicit boot preparation and operator-only SSH publication. No browser backend, reverse proxy or DNS-provider API credential is required.
+Pi's always-loaded global working agreement is `ai/pi/AGENTS.md`; project instructions override it through repository `AGENTS.md` files.
+
+For an older installation, see [removing retired Herdr artifacts](docs/guides/retired-herdr.md).
 
 ### Lanes worker box
 

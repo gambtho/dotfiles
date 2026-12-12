@@ -268,7 +268,6 @@ def discover_manifest(
         "KREW_VERSION": ("Go", "sigs.k8s.io/krew"),
         "YQ_VERSION": ("GIT", "github.com/mikefarah/yq"),
         "WIN32YANK_VERSION": ("GIT", "github.com/equalsraf/win32yank"),
-        "HERDR_VERSION": ("GIT", "github.com/herdrdev/herdr"),
         "UV_VERSION": ("PyPI", "uv"),
         "NVIM_VERSION": ("GIT", "github.com/neovim/neovim"),
         "TREE_SITTER_VERSION": ("GIT", "github.com/tree-sitter/tree-sitter"),

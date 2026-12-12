@@ -145,9 +145,9 @@ UV
       *) echo "unexpected claude $*" >&2; exit 97 ;;
     esac
   '
-  # Anything that would touch the login shell, services, Herdr or lanes.
+  # Anything that would touch the login shell, services, terminal runtimes or lanes.
   local name
-  for name in sudo chsh usermod systemctl systemd-run loginctl busctl dbus-send herdr lane; do
+  for name in sudo chsh usermod systemctl systemd-run loginctl busctl dbus-send herdr rex lane; do
     stub_command "$name" "echo \"$name \$*\" >>\"$TEST_ROOT/forbidden\"; exit 1"
   done
 }
@@ -289,13 +289,13 @@ plugin install gambtho-skills@gambtho-skills --scope user" ]
   snapshot_home | diff "$TEST_ROOT/before" -
 }
 
-@test "--apply leaves shell profiles, PATH files, user units, Herdr and lanes state alone" {
-  mkdir -p "$HOME/.config/environment.d" "$HOME/.config/systemd/user" "$HOME/.config/herdr" \
+@test "--apply leaves shell profiles, PATH files, user units, terminal and lanes state alone" {
+  mkdir -p "$HOME/.config/environment.d" "$HOME/.config/systemd/user" "$HOME/.config/rex" "$HOME/.config/herdr" \
     "$HOME/.developerlanes/project/reports" "$HOME/.local/bin" "$XDG_DATA_HOME"
   local file
   for file in .profile .bashrc .bash_profile .zshrc .zprofile .zshenv .pam_environment \
     .config/environment.d/10-path.conf .config/systemd/user/lanes-worker.service \
-    .config/herdr/config.toml .developerlanes/project/reports/1-REPORT.md; do
+    .config/rex/config.toml .config/herdr/config.toml .developerlanes/project/reports/1-REPORT.md; do
     echo "original $file" >"$HOME/$file"
   done
   snapshot_home >"$TEST_ROOT/before"

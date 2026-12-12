@@ -290,7 +290,7 @@ REX_LINUX_AMD64_SHA256=placeholder
 REX_LINUX_ARM64_SHA256=placeholder
 EOF
   printf '#!/usr/bin/env bash\nprintf "bootstrap %%s global=%%s\\n" "$*" "${GIT_CONFIG_GLOBAL:-}" >>"$CALLS"\n' >"$checkout/libexec/bootstrap"
-  printf '#!/usr/bin/env bash\nprintf "dot-install coordinator=%%s\\n" "${DOTFILES_COORDINATOR_VM:-}" >>"$CALLS"\n' >"$checkout/bin/dot-install"
+  printf '#!/usr/bin/env bash\nprintf "dot-install\\n" >>"$CALLS"\n' >"$checkout/bin/dot-install"
   printf '#!/usr/bin/env bash\nprintf "claude-skills\\n" >>"$CALLS"\n' >"$checkout/ai/claude/install.sh"
   stub_command systemctl '
 printf "systemctl %s\n" "$*" >>"$CALLS"
@@ -323,7 +323,7 @@ EOF
   run bash "$checkout/tools/coordinator-vm/provision.sh" "$TEST_ROOT/identity"
   [ "$status" -eq 0 ]
   [ "$(cat "$CALLS")" = "bootstrap --non-interactive --profile server global=$TEST_ROOT/identity
-dot-install coordinator=1
+dot-install
 claude-skills
 rex version
 systemctl --user is-active --quiet rex.service

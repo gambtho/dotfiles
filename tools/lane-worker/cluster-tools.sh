@@ -392,7 +392,7 @@ if [[ "$RELOGIN" == true ]]; then
 
 The docker group takes effect only in sessions that start after this run. Log
 out and back in, and restart anything lanes run under that outlives a
-login (a lingering user service such as Herdr's), or reboot. Until then
+login (such as a lingering user service), or reboot. Until then
 docker needs sudo.
 EOF
 fi

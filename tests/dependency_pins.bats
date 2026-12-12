@@ -26,7 +26,7 @@ setup() {
   [[ "$output" == *"artifact krew v0.5.0"* ]]
   [[ "$output" == *"artifact yq v4.45.1"* ]]
   [[ "$output" == *"artifact win32yank v0.1.1"* ]]
-  [[ "$output" == *"artifact herdr v0.9.5"* ]]
+  [[ "$output" != *"artifact herdr "* ]]
   [[ "$output" == *"artifact rex 1.0.1"* ]]
   [[ "$output" == *"artifact uv $UV_VERSION"* ]]
   [[ "$output" == *"artifact neovim $NVIM_VERSION"* ]]
@@ -66,18 +66,13 @@ setup() {
 }
 
 @test "non-mise pins have one canonical manifest" {
-  run rg -l '^(PREZTO_REF|ZSH_DEFER_REF|KUBERNETES_CHANNEL|HERDR_VERSION|HERDR_RELEASE_BASE|HERDR_LINUX_(X86_64|AARCH64)_SHA256|REX_VERSION|REX_COMMIT|REX_RELEASE_BASE|REX_LINUX_(AMD64|ARM64)_SHA256)=' "$REPO_ROOT" \
+  run rg -l '^(PREZTO_REF|ZSH_DEFER_REF|KUBERNETES_CHANNEL|REX_VERSION|REX_COMMIT|REX_RELEASE_BASE|REX_LINUX_(AMD64|ARM64)_SHA256)=' "$REPO_ROOT" \
     --glob '!docs/**' --glob '!tests/**'
   [ "$status" -eq 0 ]
   [ "$output" = "$REPO_ROOT/config/versions.env" ]
 
-  # The alternation above is an OR, so a missing key family cannot fail it —
-  # any one surviving family still resolves to versions.env. Assert the new
-  # family on its own so the manifest guarantee actually covers it.
-  run rg -l '^HERDR_(VERSION|RELEASE_BASE|LINUX_(X86_64|AARCH64)_SHA256)=' "$REPO_ROOT" \
-    --glob '!docs/**' --glob '!tests/**'
-  [ "$status" -eq 0 ]
-  [ "$output" = "$REPO_ROOT/config/versions.env" ]
+  run rg '^HERDR_' "$REPO_ROOT/config/versions.env"
+  [ "$status" -eq 1 ]
 }
 
 @test "canonical pin manifest omits retired Pi sandbox" {
@@ -370,7 +365,7 @@ case "$url" in
   *mikefarah/yq*) printf '{"tag_name":"v4.45.1"}\n' ;;
   *equalsraf/win32yank*) printf '{"tag_name":"v0.1.1"}\n' ;;
   *ryanoasis/nerd-fonts*) printf '{"tag_name":"v3.4.0"}\n' ;;
-  *herdrdev/herdr*) printf '{"tag_name":"v0.9.5"}\n' ;;
+  *herdrdev/herdr*) exit 99 ;;
   *blob.superlogical.com/api/releases/rex/stable*) printf "{\"version\":\"1.0.1\"}\n" ;;
   *astral-sh/uv*) printf '{"tag_name":"0.13.8"}\n' ;;
   *neovim/neovim*) printf '{"tag_name":"v0.12.4"}\n' ;;
@@ -395,7 +390,7 @@ SCRIPT
   [[ "$output" == *"current artifact krew v0.5.0"* ]]
   [[ "$output" == *"current artifact yq v4.45.1"* ]]
   [[ "$output" == *"current artifact win32yank v0.1.1"* ]]
-  [[ "$output" == *"current artifact herdr v0.9.5"* ]]
+  [[ "$output" != *"artifact herdr "* ]]
   [[ "$output" == *"current artifact rex 1.0.1"* ]]
   [[ "$output" == *"current artifact uv 0.13.8"* ]]
   [[ "$output" == *"current artifact neovim v0.12.4"* ]]

@@ -20,7 +20,7 @@
 # finds its bundled bwrap sandbox helper.
 #
 # No sudo, no sign-in. It does not touch the login shell, shell profiles, PATH
-# files, systemd user units, Herdr, lanes or ~/.developerlanes. A file in
+# files, systemd user units, terminal runtimes, lanes or ~/.developerlanes. A file in
 # ~/.local/bin it did not link is left alone, and so is a tool lanes already
 # find on their PATH. Linux and macOS, x86_64 and arm64. Bash 3.2, as macOS
 # ships it, runs it too.

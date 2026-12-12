@@ -1,4 +1,4 @@
-.PHONY: install bootstrap update relink ai ai-check skills-update skills-pin lane-worker lane-worker-check rex-restart runtime-advisories cluster-tools cluster-tools-check codex-sandbox codex-sandbox-check coordinator-lanes ai-heeler ai-heeler-check ai-heeler-setup automations automations-check automation-run pins pins-check pins-advisories pins-update pi-permission-report macos-defaults check syntax lint test python-test pi-runtime-test pi-security-gate validate
+.PHONY: install bootstrap update relink ai ai-check skills-update skills-pin lane-worker lane-worker-check rex-restart runtime-advisories cluster-tools cluster-tools-check codex-sandbox codex-sandbox-check coordinator-lanes automations automations-check automation-run pins pins-check pins-advisories pins-update pi-permission-report macos-defaults check syntax lint test python-test pi-runtime-test pi-security-gate validate
 
 # ── Main targets ──────────────────────────────────────────────────────────────
 
@@ -10,6 +10,14 @@ bootstrap: ## First-time setup (prereqs, gitconfig, profile, symlinks)
 
 update: ## Update packages/runtimes; restore Neovim plugins to the tracked lockfile.
 	bash bin/dot-update
+
+.PHONY: retired-herdr-check retired-herdr-cleanup
+
+retired-herdr-check: ## Preview removal of recognized legacy Herdr artifacts
+	bash libexec/lib/retired-herdr.sh --check
+
+retired-herdr-cleanup: ## Remove recognized legacy Herdr artifacts after stopping old services
+	bash libexec/lib/retired-herdr.sh --apply
 
 relink: ## Remove dead symlinks and re-create from current layout
 	bash libexec/relink
@@ -45,13 +53,6 @@ keyring-seal: ## Seal the keyring password to this machine's TPM and unlock at e
 
 keyring-seal-windows: ## WSL: keep a Windows DPAPI copy of the keyring password and unlock each time WSL starts
 	/usr/bin/python3 libexec/keyring seal-windows
-
-# ── Explicit Herdr preferences ─────────────────────────────────────────────────
-
-.PHONY: herdr-config-refresh
-
-herdr-config-refresh: ## Back up and replace Herdr config with reviewed defaults (no reload)
-	bash tools/herdr/install.sh --refresh-config
 
 # ── AI tools ──────────────────────────────────────────────────────────────────
 
@@ -140,15 +141,6 @@ coordinator-lanes: export LANES_REPO := $(LANES_REPO)
 coordinator-lanes: ## Coordinator VM, after gh auth login: install lanes from main with Relay: make coordinator-lanes LANES_REPO=OWNER/REPO
 	@[ -n "$$LANES_REPO" ] || { echo "usage: make coordinator-lanes LANES_REPO=OWNER/REPO" >&2; exit 2; }
 	bash tools/coordinator-vm/install-lanes.sh "$$LANES_REPO"
-
-ai-heeler: ## Prepare opt-in default Herdr/Heeler persistence without live takeover
-	bash tools/herdr/heeler/install.sh --apply
-
-ai-heeler-check: ## Inspect prepared or live managed Heeler state without mutation
-	bash tools/herdr/heeler/install.sh --check
-
-ai-heeler-setup: ## Guide explicit per-host enrollment and one operator-approved Root publication
-	bash tools/herdr/heeler/setup.sh
 
 automations: ## Install and enable the weekly review timers on this machine
 	bash tools/automations/install.sh --apply
