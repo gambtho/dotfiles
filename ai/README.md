@@ -150,16 +150,16 @@ Generic runtime behavior comes from floating npm and Git declarations, reconcile
 | Model/context/cost UI | `pi-powerline-footer`, `usage-extension`, `session-recap` | Display and away recaps; the state/prompt bridges own lifecycle status rather than tab-title heuristics |
 | Pi activity state | `ai/pi/extensions/pi-agent-state.ts`, `ai/pi/extensions/pi-prompt-state.ts` | Publish shared lifecycle and prompt state without a terminal transport |
 | Rex activity state | `ai/pi/extensions/rex-agent-state.ts` | Emits working, blocked/question, blocked/permission, and done through OSC 7501 only in a Rex TTY |
-
-`make rex-pi-state-test` uses the installed `rex` CLI to start a disposable
-server and check all four transitions through its API. It needs no Pi sign-in
-and does not connect to the running worker server.
 | Lane Pi frame and bash environment | `ai/pi/extensions/lane-native-editor.ts` | Restores the native lane editor and removes Pi agent/session-directory variables from lane bash children without changing ordinary sessions |
 | Worktree create/switch/remove UI | `@narumitw/pi-worktree` | Parent-only; uses normal Git worktrees and preserves the active conversation on switch |
 | File selection and quotes | `@narumitw/pi-file-context` | Parent-only; F8 opens the file-context picker without taking native copy shortcuts |
 | Personal prompts and skills | `gambtho/gambtho-skills` at its pinned tag | Unfiltered; the same tag is installed for Claude Code as a plugin |
 | Native tool orchestration | Pi Codemode | Additive `+codemode`, mode `on`; ordinary tools remain available |
 | Primary-checkout write enforcement | `ai/pi/extensions/worktree-guard.ts` | Covers built-in writes and mutating `lsp_fix` with rooted path resolution |
+
+`make rex-pi-state-test` uses the installed `rex` CLI to start a disposable
+server and check all four transitions through its API. It needs no Pi sign-in
+and does not connect to the running worker server.
 
 Interactive browser automation remains opt-in rather than a default dependency.
 
