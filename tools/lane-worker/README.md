@@ -245,7 +245,8 @@ sudo apt-get purge bubblewrap   # if nothing else needs it (Flatpak does)
 
 ## What it changes, and what it leaves alone
 
-It writes the tool folders, their links in `~/.local/bin` (and the `python`, `go` and `gofmt` links), what
+It writes the tool folders, their links in `~/.local/bin` (and the `python`, `go` and `gofmt` links),
+the shared `~/.local/bin/.dotfiles-agy-launcher.lock` when publishing `agy`, and what
 `uv tool install` or `brew install` writes for the Azure CLI, and what `ai/claude/install.sh`
 and the `claude` CLI write. On a box where the plugin is already at the pinned tag,
 that, plus attribution already turned off, is nothing. Otherwise `ai/claude/install.sh`:

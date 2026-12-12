@@ -93,6 +93,82 @@ else
   validate_web_security_baseline
 fi
 
+validate_agy_config() {
+  local settings="$DOTFILES_ROOT/ai/agy/config/settings.json"
+  local hook="$DOTFILES_ROOT/ai/agy/hooks/permission-guard.py"
+  local credential_keys key bad_rule
+
+  if [[ ! -f "$settings" ]]; then
+    error "agy/config/settings.json: file does not exist"
+  elif ! jq empty "$settings" 2>/dev/null; then
+    error "agy/config/settings.json: invalid JSON"
+  elif ! jq -se 'length == 1 and (.[0] | type) == "object"' "$settings" >/dev/null 2>&1; then
+    error "agy/config/settings.json: must contain a single JSON object"
+  else
+    info "agy/config/settings.json: valid JSON"
+    credential_keys=$(jq -r '
+      [.. | objects | keys[]
+        | select(test("apikey|api_key|token|secret|password|credential"; "i"))]
+      | unique | .[]
+    ' "$settings")
+    if [[ -n "$credential_keys" ]]; then
+      while IFS= read -r key; do
+        [[ -n "$key" ]] && error "agy/config/settings.json: credential-like property is forbidden: $key"
+      done <<<"$credential_keys"
+    fi
+    if ! jq -e '(.enableTerminalSandbox | type) == "boolean"' "$settings" >/dev/null; then
+      error "agy/config/settings.json: enableTerminalSandbox must be a boolean"
+    fi
+    if ! jq -e '(.permissions | type) == "object"' "$settings" >/dev/null; then
+      error "agy/config/settings.json: permissions must be an object"
+    else
+      bad_rule=$(jq -r '
+        .permissions | to_entries[] |
+        if (.key | IN("allow", "ask", "deny") | not) then
+          "unexpected list \(.key)"
+        elif (.value | type) != "array" then
+          "\(.key) must be an array"
+        else
+          .value[] |
+          if (type != "string") or (test("^(command|read_file|write_file|read_url|execute_url|mcp|unsandboxed)\\(.*\\)$") | not) then
+            "invalid rule: \(.)"
+          else
+            empty
+          end
+        end
+      ' "$settings")
+      if [[ -n "$bad_rule" ]]; then
+        while IFS= read -r key; do
+          [[ -n "$key" ]] && error "agy/config/settings.json: $key"
+        done <<<"$bad_rule"
+      fi
+      if jq -e '(.permissions.allow // []) | index("command(*)") != null' "$settings" >/dev/null; then
+        error "agy/config/settings.json: blanket command(*) allow is forbidden"
+      fi
+    fi
+  fi
+
+  if [[ ! -f "$hook" ]]; then
+    error "agy/hooks/permission-guard.py: file does not exist"
+  elif [[ ! -x "$hook" ]]; then
+    error "agy/hooks/permission-guard.py: must be executable"
+  elif ! command -v python3 &>/dev/null; then
+    error "Antigravity CLI hook: python3 is required for validation"
+  elif ! python3 -B -c "import ast, pathlib, sys; ast.parse(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'), filename=sys.argv[1])" "$hook" 2>/dev/null; then
+    error "agy/hooks/permission-guard.py: invalid Python syntax"
+  else
+    info "agy/hooks/permission-guard.py: valid executable Python"
+  fi
+}
+
+echo
+echo "Antigravity CLI:"
+if ! command -v jq &>/dev/null; then
+  error "Antigravity CLI: jq is required for validation"
+else
+  validate_agy_config
+fi
+
 echo
 echo "Tracked symlinks:"
 while IFS= read -r -d '' entry; do

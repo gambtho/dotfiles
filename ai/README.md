@@ -435,6 +435,12 @@ The guard cannot classify arbitrary extension-internal execution. Do not bypass 
 ```text
 ai/
   README.md
+  agy/
+    config/
+      settings.json
+    hooks/
+      permission-guard.py
+    install.sh
   pi/
     AGENTS.md
     settings.json
@@ -730,3 +736,17 @@ while read -r n; do ln -s "$HOME/.dotfiles/ai/marketplace/plugins/my/skills/$n" 
 ## Removed scope
 
 This migration does not restore Claude project overlays, Claude agent teams, devcontainer seeding, the Vekil proxy, or Claude Code/Codex CLI installation on full machines (a lanes worker box gets a pinned Codex CLI from [tools/lane-worker](../tools/lane-worker/README.md), and the coordinator VM recipe installs Claude Code for its own sessions; see [tools/coordinator-vm](../tools/coordinator-vm/README.md)). Existing machine-local authentication, histories, and sessions outside positively identified retired links remain untouched.
+
+## Antigravity CLI (`agy`)
+
+On non-worker profiles, `make ai` and `dot-install` install and upgrade managed Antigravity CLI (`agy`) to `AGY_VERSION` using the SHA-256-verified release in `config/versions.env`. They do not downgrade a newer managed version. The launcher sets `AGY_CLI_DISABLE_AUTO_UPDATE=true`; upgrade by reviewing the weekly agent CLI drift issue, bumping the pin and checksums, then rerunning `make ai`. For Antigravity, `make ai-check` previews changes without downloading or writing anything. Run `bash ai/agy/install.sh` to converge Antigravity alone (requires Python 3.9 or newer).
+
+The installer leaves external binaries and launchers untouched. To switch to the managed release, move an existing `~/.local/bin/agy` aside and remove other `agy` installations from `PATH` before rerunning the installer. The host and worker installers coordinate launcher publication; do not run other `agy` installers or move the launcher while convergence is running. Older managed releases stay on disk so in-flight sessions can finish. On the `worker` profile, `make lane-worker` alone manages the binary using the same pin; the policy installer skips when neither `agy` nor its configuration directory is present.
+
+The installer preserves unrelated settings and hooks while converging three regular files:
+
+- `ai/agy/config/settings.json` merges `enableTerminalSandbox` (`true`) and `permissions` (expanding `__HOME__` to `$HOME`) into `${AGY_CONFIG_DIR:-~/.gemini/antigravity-cli}/settings.json` (`0600`), preserving existing machine-local `deny` and `ask` rules alongside runtime keys such as `model`, `trustedWorkspaces`, and `gcp`. It intentionally omits a blanket `command(*)` allow rule so `agy` `auto` mode continues to gate unsandboxed commands.
+- `ai/agy/hooks/permission-guard.py` installs to `${GEMINI_CONFIG_DIR:-~/.gemini/config}/hooks/dotfiles-permission-guard.py` (`0755`) and enforces flag-position-independent shell command rules and `*.env`/`*.pem`/`*.key` file-glob rules (keeping `*.env.example` and read-only `~/.dotfiles/config/versions.env` exceptions).
+- `${GEMINI_CONFIG_DIR:-~/.gemini/config}/hooks.json` (`0600`) registers the `dotfiles-permission-guard` `PreToolUse` entry for `run_command|read_file|write_file|edit_file`, preserving other hook entries. Because `~/.gemini/config/hooks.json` is shared across Antigravity CLI, Antigravity App, and Antigravity IDE (there is no CLI-only global hooks file), this guard applies across all local Antigravity surfaces; set `"enabled": false` on `"dotfiles-permission-guard"` in `hooks.json` for a durable opt-out preserved across `make ai` and `dot-install` (removing the key outright is restored on the next run).
+
+Before applying changes, quit the Antigravity CLI, App, and IDE and stop any editor or automation writing the managed files. Installer runs exclude each other, but Antigravity and other editors do not honor the installer's lock. Snapshot checks detect edits made before the final check; they cannot prevent a write between that check and publication or rollback. Before replacing existing settings or hook registry contents, the installer backs them up in an exclusively allocated `0600` timestamped file under `${XDG_STATE_HOME:-~/.local/state}/dotfiles/agy-backups/`. Relaunch Antigravity after convergence to load the updated settings and hooks.

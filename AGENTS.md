@@ -4,10 +4,14 @@ Personal dotfiles for Linux, macOS, and WSL. Built around zsh + Prezto + Powerle
 
 ## AI Tool Configuration
 
-This repository manages Pi as the coding-agent harness under `ai/`, and installs the shared skills package for Pi and Claude Code:
+This repository manages Pi and Antigravity CLI (`agy`) configuration under `ai/`, and installs the shared skills package for Pi and Claude Code:
 
 ```text
 ai/
+  agy/
+    config/settings.json      # Sandbox + directory/token-prefix permission baseline
+    hooks/permission-guard.py # PreToolUse guard for command flags and file globs
+    install.sh                # Converge agy on non-worker profiles, merge settings, register hooks.json
   claude/install.sh           # Converge Claude Code and its skills plugin
   copilot/install.sh          # Converge standalone Copilot CLI
   pi/
@@ -31,6 +35,9 @@ ai/
 ```
 
 Stop Pi before changing resources. `make ai` converges the Pi, Claude Code and standalone Copilot CLI host versions to `config/versions.env` without downgrading newer copies. A fresh Claude Code bootstrap requires reviewed remote-installer consent. `bash ai/pi/install.sh` handles Pi only. Pi convergence runs native `pi update --extensions --no-approve`; packages may advance and native reconciliation may replace cached files. Dotfiles owns Pi's `selfUpdateCommand` to prevent host self-updates; change the pin to upgrade. See `ai/README.md` for installed compatibility gates, selective refresh and per-file configuration backups. Do not deploy from an implementation worktree.
+
+`bash ai/agy/install.sh` installs and upgrades managed `agy` on non-worker profiles using `AGY_VERSION` and the release checksums in `config/versions.env`. It disables background updates for managed installs and leaves external installs alone. The weekly agent CLI drift issue covers Antigravity; `worker` machines use the same pin via `make lane-worker`.
+The hook registry in `~/.gemini/config/hooks.json` applies across the Antigravity CLI, App, and IDE. Set `"enabled": false` on `dotfiles-permission-guard` there for a durable opt-out; `make ai` restores a removed entry.
 
 The installer links immutable authored resources, publishes runtime-mutated settings and security configuration as regular machine-local files, and leaves authentication, sessions, trust decisions, package caches, user plans, logs, and generated model catalogs machine-local. Tracked mutable baselines such as `ai/pi/config/modes.json`, `ai/pi/config/subagents.json`, `ai/pi/config/file-context.json`, and `ai/pi/config/web-search.json` remain first-install/reset inputs whose runtime drift is preserved, except removal of the ignored top-level `graceTurns` key, exact owned child-exclusion normalization, and explicit selective preference refresh. `ai/pi/config/permission-system.json` is different: its repository-owned permission map and stable fields are republished on `make ai` while valid runtime `yoloMode` and `debugLog` controls are preserved; `permissionReviewLog` is repository-owned because the weekly prompt report depends on it. Active YOLO blocks normal publication.
 

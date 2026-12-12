@@ -300,6 +300,7 @@ setup_ai() {
   ! pi_was_set_up || pi_requirement=required
   run_phase "$pi_requirement" ai-pi bash "$DOTFILES_ROOT/ai/pi/install.sh"
   run_phase required ai-claude bash "$DOTFILES_ROOT/ai/claude/install.sh"
+  DOTFILES_PROFILE="$profile" run_phase required ai-agy bash "$DOTFILES_ROOT/ai/agy/install.sh"
   if [[ "$profile" != worker ]]; then
     run_phase optional ai-copilot bash "$DOTFILES_ROOT/ai/copilot/install.sh"
   fi

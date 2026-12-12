@@ -49,6 +49,7 @@ esac
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 BIN_DIR="$HOME/.local/bin"
+AGY_LAUNCHER="$REPO_ROOT/libexec/lib/agy-launcher.py"
 SHARE_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/lane-worker"
 # The PATH a systemd user service gets, plus ~/.local/bin. A tool found only
 # through an interactive shell's PATH (mise shims, npm or bun bins, Homebrew on
@@ -283,31 +284,44 @@ SCRIPT
 }
 
 # Unpack into a staging folder beside the versioned one, rename it into place,
-# then swap the link in ~/.local/bin with one rename. An interrupted run leaves
-# only staging, which the next run removes. Older versions stay, because a
-# running lane may still use them.
+# then publish the link in ~/.local/bin. Non-agy installs sweep their previous
+# staging on the next run. Older versions stay, because a running lane may
+# still use them.
 install_tool() {
   local name="$1" version="$2" dir="$SHARE_DIR/$1-$2" tool needed=(curl)
   case "$name/$GIT_LFS_ASSET" in
-    agy/* | codex/* | git-lfs/*.tar.gz) needed+=(tar) ;;
+    agy/*) needed+=(tar python3) ;;
+    codex/* | git-lfs/*.tar.gz) needed+=(tar) ;;
     coderabbit/* | git-lfs/*.zip) needed+=(python3) ;;
   esac
   for tool in "${needed[@]}"; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool is needed to install $name. Install it first; this script does not use sudo."
   done
   mkdir -p "$SHARE_DIR" "$BIN_DIR"
-  rm -rf -- "$SHARE_DIR"/.staging-*
-  STAGE=$(mktemp -d "$SHARE_DIR/.staging-XXXXXX")
+  if [[ "$name" == agy ]]; then
+    # Don't sweep another apply's staging while its download is still in flight.
+    STAGE=$(mktemp -d "$SHARE_DIR/.agy-staging-XXXXXX")
+  else
+    rm -rf -- "$SHARE_DIR"/.staging-*
+    STAGE=$(mktemp -d "$SHARE_DIR/.staging-XXXXXX")
+  fi
   mkdir "$STAGE/$name"
   "unpack_$name" "$STAGE/$name"
   [[ -x "$STAGE/$name/$(entry "$name")" ]] || die "$name: $(entry "$name") is missing from the download."
+  if [[ "$name" == agy ]]; then
+    local repair=no
+    [[ -x "$dir/agy" ]] && agy_binary_current "$version" || repair=yes
+    python3 "$AGY_LAUNCHER" publish "$BIN_DIR/agy" "$3" "$dir/agy" "$STAGE/agy" "$dir" "$repair" ||
+      die "Could not publish agy; retry after checking $BIN_DIR/agy."
+    rm -rf -- "$STAGE"
+    STAGE=""
+    return
+  fi
   # A folder for this version without the current binary is broken, so no lane
   # can be using it; set it aside with the staging, which is removed below.
   # publish_staged_file renames the way both GNU and macOS mv support; neither
   # destination exists here.
-  if [[ -d "$dir" ]] &&
-    { [[ ! -x "$dir/$(entry "$name")" ]] ||
-      [[ "$name" == agy ]] && ! agy_binary_current "$version"; }; then
+  if [[ -d "$dir" && ! -x "$dir/$(entry "$name")" ]]; then
     publish_staged_file "$dir" "$STAGE/broken"
   fi
   if [[ ! -d "$dir" ]]; then
@@ -338,7 +352,15 @@ converge_tool() {
         say "[dry-run] Would $state $name $version."
         return 0
       fi
-      install_tool "$name" "$version"
+      if [[ "$name" == agy ]]; then
+        local snapshot
+        command -v python3 >/dev/null 2>&1 || die "python3 is needed to install agy. Install it first; this script does not use sudo."
+        snapshot=$(python3 "$AGY_LAUNCHER" snapshot "$BIN_DIR/agy")
+        [[ $(tool_state "$name" "$version") == "$state" ]] || die "agy destination changed during planning; rerun to reconcile."
+        install_tool "$name" "$version" "$snapshot"
+      else
+        install_tool "$name" "$version"
+      fi
       say "Installed $name $version: $BIN_DIR/$name -> $SHARE_DIR/$name-$version/$(entry "$name")"
       ;;
   esac

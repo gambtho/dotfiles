@@ -139,15 +139,16 @@ assert_no_github_helpers() {
 }
 
 @test "worker setup skips fonts, Neovim, and standalone Copilot" {
-  run env INSTALL_SOURCE_ONLY=1 bash -c '
+  run env INSTALL_SOURCE_ONLY=1 DOTFILES_PROFILE=personal bash -c '
     source "$1/bin/dot-install"
     PROFILE=worker
-    run_phase() { printf "%s\n" "$*"; }
+    run_phase() { printf "%s DOTFILES_PROFILE=%s\n" "$*" "${DOTFILES_PROFILE:-}"; }
     setup_ai
   ' _ "$REPO_ROOT"
   [ "$status" -eq 0 ]
   [[ "$output" == *"ai-pi"* ]]
   [[ "$output" == *"ai-claude"* ]]
+  [[ "$output" == *"ai-agy"*"DOTFILES_PROFILE=worker"* ]]
   [[ "$output" != *"ai-copilot"* ]]
 
   printf 'worker\n' >"$HOME/.dotfiles-profile"

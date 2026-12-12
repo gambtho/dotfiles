@@ -20,6 +20,7 @@ setup() {
   mkdir -p "$FIXTURE"/{tools/lane-worker,libexec/lib,config,ai/claude} "$PAYLOADS" "$STATE" "$HOME/.claude" "$SYSTEM_BIN"
   cp "$REPO_ROOT/tools/lane-worker/install.sh" "$FIXTURE/tools/lane-worker/"
   cp "$REPO_ROOT/libexec/lib/"{artifacts,tool-path,cli-version}.sh "$FIXTURE/libexec/lib/"
+  cp "$REPO_ROOT/libexec/lib/agy-launcher.py" "$FIXTURE/libexec/lib/"
   cp "$REPO_ROOT/ai/claude/install.sh" "$FIXTURE/ai/claude/"
   INSTALLER="$FIXTURE/tools/lane-worker/install.sh"
   TAG=$(sed -n 's/^SKILLS_TAG=//p' "$FIXTURE/ai/claude/install.sh")
@@ -114,6 +115,9 @@ UV
       shift
     done
     echo "$url" >>"$PAYLOADS/downloads"
+    if [[ "$url" == */agy/agy_cli_* && -n "${FIXTURE_EXTERNAL_AGY:-}" ]]; then
+      ln -sfn "$FIXTURE_EXTERNAL_AGY" "$HOME/.local/bin/agy"
+    fi
     case "$url" in
       */kubectl) cp "$PAYLOADS/kubectl/${url#*/kubectl-bin/}" "$out" ;;
       *) cp "$PAYLOADS/${url##*/}" "$out" ;;
@@ -266,7 +270,8 @@ plugin install gambtho-skills@gambtho-skills --scope user" ]
   [ "$(readlink "$HOME/.local/bin/kubectl")" = "$SHARE/kubectl-$KUBECTL_VERSION/kubectl" ]
   [ "$("$HOME/.local/bin/kubectl")" = "kubectl linux amd64" ]
   [ "$("$HOME/.local/bin/az")" = "az $AZURE_CLI_VERSION" ]
-  [ -z "$(find "$SHARE" "$HOME/.local/bin" -mindepth 1 -name '.*')" ]
+  [ -f "$HOME/.local/bin/.dotfiles-agy-launcher.lock" ]
+  [ -z "$(find "$SHARE" "$HOME/.local/bin" -mindepth 1 -name '.*' ! -path "$HOME/.local/bin/.dotfiles-agy-launcher.lock")" ]
 
   rm -f "$PAYLOADS/downloads" "$STATE/calls"
   snapshot_home >"$TEST_ROOT/before"
@@ -299,13 +304,14 @@ plugin install gambtho-skills@gambtho-skills --scope user" ]
 
   [ "$status" -eq 0 ]
   [ ! -e "$TEST_ROOT/forbidden" ]
-  # Nothing changed or disappeared; everything new is a tool link, Claude's
-  # settings file (attribution off) or lives under the tool folder.
+  # Nothing changed or disappeared; allow the launcher lock, tool links,
+  # Claude settings (attribution off), and contents of the tool folders.
   run diff "$TEST_ROOT/before" <(snapshot_home)
   [[ "$output" == *"> ./.local/bin/codex -> "* ]]
   [ -z "$(grep '^<' <<<"$output")" ]
   [ -z "$(grep '^>' <<<"$output" | grep -v -e '^> ./.local/bin/codex -> ' -e '^> ./.local/bin/coderabbit -> ' \
-    -e '^> ./.local/bin/agy -> ' -e '^> ./.local/bin/jq -> ' -e '^> ./.local/bin/git-lfs -> ' -e '^> ./.local/bin/python -> ' \
+    -e '^> ./.local/bin/agy -> ' -e '^> \./\.local/bin/\.dotfiles-agy-launcher\.lock 600 ' \
+    -e '^> ./.local/bin/jq -> ' -e '^> ./.local/bin/git-lfs -> ' -e '^> ./.local/bin/python -> ' \
     -e '^> ./.local/bin/node -> ' -e '^> ./.local/bin/np[mx] -> ' \
     -e '^> ./.local/bin/kubectl -> ' -e '^> ./.local/bin/az -> ' \
     -e '^> ./.local/share/uv[/ ]' \
@@ -419,6 +425,22 @@ point_agy_at_newer_fixture() {
   [ "$(readlink "$agy")" = "$SHARE/agy-99.0.0/agy" ]
   [ "$("$agy")" = "agy linux x64 auto-update=true" ]
   [ ! -e "$PAYLOADS/downloads" ]
+}
+
+@test "Antigravity worker upgrade preserves a launcher changed during download" {
+  local agy="$HOME/.local/bin/agy" external="$TEST_ROOT/external-agy"
+  mkdir -p "$SHARE/agy-0.0.1" "${agy%/*}"
+  ln -s "$SHARE/agy-0.0.1/agy" "$agy"
+  printf '#!/bin/sh\necho external-agy\n' >"$external"
+  chmod +x "$external"
+
+  run env FIXTURE_EXTERNAL_AGY="$external" bash "$INSTALLER" --apply
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Antigravity CLI destination changed during install"* ]]
+  [ "$(readlink "$agy")" = "$external" ]
+  [ "$("$agy")" = "external-agy" ]
+  [ ! -e "$SHARE/agy-$AGY_VERSION" ]
+  [ -z "$(find "$SHARE" -name '.agy-staging-*')" ]
 }
 
 @test "Antigravity rejects a newer link with a missing launcher or fingerprint mismatch" {
@@ -888,7 +910,7 @@ mise_go_version() {
   [ "$status" -eq 0 ]
   [ "$("$HOME/.local/bin/go")" = "go 1.26.2" ]
   [ "$(readlink "$HOME/.local/bin/gofmt")" = "$MISE_GO/bin/gofmt" ]
-  [ -z "$(find "$SHARE" "$HOME/.local/bin" -mindepth 1 -name '.*')" ]
+  [ -z "$(find "$SHARE" "$HOME/.local/bin" -mindepth 1 -name '.*' ! -path "$HOME/.local/bin/.dotfiles-agy-launcher.lock")" ]
 }
 
 @test "a go lanes already find, or a go link it did not make, is left alone" {
