@@ -15,6 +15,30 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
+def password_read_pending(terminal, shell_pid):
+    """After the password prompt, wait for getpass to block in its tty read."""
+    foreground = os.tcgetpgrp(terminal)
+    if foreground <= 0 or foreground == shell_pid:
+        return False
+    process = pathlib.Path(f"/proc/{foreground}")
+    try:
+        syscall = (process / "syscall").read_text().split()
+        # Linux reports "running" or "-1 SP PC" when not blocked in a syscall.
+        if len(syscall) != 9:
+            return False
+        fd = str(int(syscall[1], 16))
+        if (process / "fd" / fd).readlink() != pathlib.Path("/dev/tty"):
+            return False
+        # getpass writes the prompt on a write-only tty FD. Its separate
+        # read/write tty FD identifies the input without hard-coding SYS_read.
+        flags = next(line.split()[1] for line in (process / "fdinfo" / fd).read_text().splitlines()
+                     if line.startswith("flags:"))
+        return int(flags, 8) & os.O_ACCMODE == os.O_RDWR
+    except (FileNotFoundError, ProcessLookupError, BlockingIOError):
+        # The process can run or exit between the procfs observations.
+        return False
+
+
 @unittest.skipUnless(sys.platform == "linux" and shutil.which("zsh"), "Linux zsh startup integration")
 class KeyringShellTests(unittest.TestCase):
     def setUp(self):
@@ -56,7 +80,8 @@ raise SystemExit(m["startup"](provider))
         for name in ("CI", "GH_PROMPT_DISABLED", "DOTFILES_KEYRING_PROMPT"):
             self.env.pop(name, None)
 
-    def terminal(self, answer=b"test-password\n", extra_env=None, args=(), trigger=b"Keyring password:"):
+    def terminal(self, answer=b"test-password\n", extra_env=None, args=(), trigger=b"Keyring password:",
+                 wait_for_password_read=False):
         pid, terminal = pty.fork()
         if pid == 0:
             os.execvpe("zsh", ["zsh", "-d", *args], dict(self.env, **(extra_env or {})))
@@ -71,7 +96,9 @@ raise SystemExit(m["startup"](provider))
                         output += os.read(terminal, 4096)
                     except OSError:
                         pass
-                if trigger in output and not sent:
+                if not sent and trigger in output and (
+                    not wait_for_password_read or password_read_pending(terminal, pid)
+                ):
                     os.write(terminal, answer)
                     sent = True
                 child, status = os.waitpid(pid, os.WNOHANG)
@@ -122,13 +149,19 @@ raise SystemExit(m["startup"](provider))
         self.assertNotIn(b"Keyring password:", output)
 
     def test_ctrl_c_and_ctrl_z_cancel_without_aborting_initialization(self):
-        for control in (b"\x03", b"\x1a"):
-            with self.subTest(control=control):
-                code, output = self.terminal(answer=control)
-                self.assertEqual(code, 0, output)
-                self.assertIn(b"Keyring password:", output)
-                self.assertIn(b"INIT-COMPLETE", output)
-                self.assertNotIn(b"Traceback", output)
+        # The prompt reaches the PTY before CPython necessarily enters read(2).
+        # A signal in that gap can leave the Python handler pending while read
+        # blocks. Wait for the actual read, then verify both keys really cancel.
+        for attempt in range(3):
+            for control in (b"\x03", b"\x1a"):
+                with self.subTest(attempt=attempt, control=control):
+                    code, output = self.terminal(answer=control, wait_for_password_read=True)
+                    self.assertEqual(code, 0, output)
+                    self.assertIn(b"Keyring password:", output)
+                    self.assertIn(b"keyring: Cancelled;", output)
+                    self.assertIn(b"INIT-COMPLETE", output)
+                    self.assertLess(output.index(b"keyring: Cancelled;"), output.index(b"INSTANT-PROMPT"))
+                    self.assertNotIn(b"Traceback", output)
 
     def test_early_interrupt_cancels_inspection_without_traceback_or_stopped_lock_holder(self):
         for control in (b"\x03", b"\x1a"):
