@@ -40,7 +40,7 @@ AZURE_CLI_VERSION=2.93.0
                     "packages": [
                         "npm:pi-web-access",
                         "npm:@gotgenes/pi-permission-system@43.0.0",
-                        "git:github.com/gambtho/gambtho-skills@v0.3.12",
+                        "git:github.com/gambtho/gambtho-skills@v0.3.13",
                     ]
                 }
             )
@@ -61,7 +61,7 @@ steps:
         self.assertIn(("npm", "@gotgenes/pi-permission-system", "43.0.0"), rendered)
         self.assertIn(("pypi", "azure-cli", "2.93.0"), rendered)
         self.assertIn(("github-actions", "actions/checkout", "v4"), rendered)
-        self.assertIn(("git", "gambtho/gambtho-skills", "v0.3.12"), rendered)
+        self.assertIn(("git", "gambtho/gambtho-skills", "v0.3.13"), rendered)
         self.assertIn(("commit", "prezto", "abc123"), rendered)
         self.assertNotIn(("github-actions", "./local-action", ""), rendered)
 
