@@ -13,14 +13,16 @@ make bootstrap
 If Make is not installed yet, run `bash libexec/bootstrap` from the repository
 root instead. Advanced flags also use the private entrypoint directly, for
 example `bash libexec/bootstrap --non-interactive --profile server` (requires
-an existing Git identity). It also accepts `--profile personal|work|server` and
+an existing Git identity). It also accepts `--profile personal|work|server|worker` and
 `--allow-remote-installers`; there is no Make argument-forwarding interface.
 
 `make bootstrap` will:
 1. Install OS prerequisites (Homebrew on macOS / apt + zsh + mise on Linux)
 2. Set up `.gitconfig.local` from template (prompts for name and email)
-3. Prompt for profile selection (`personal` or `work`)
-4. Symlink all dotfiles and `config/` directories
+3. Offer to set up secondary GitHub identities and a machine-local owner map
+   (skipped with `--non-interactive`; see [Multiple GitHub Accounts](#multiple-github-accounts))
+4. Prompt for profile selection (`personal`, `work`, `server`, or `worker`)
+5. Symlink all dotfiles and `config/` directories
 
 On a pristine macOS machine without Homebrew, `make bootstrap` needs to run the
 upstream Homebrew installer script. That remote installer execution is
@@ -80,7 +82,7 @@ custom units. The installer never performs that migration for you.
 
 ```
 ~/.dotfiles/
-  bin/            # Exactly six public commands, exported on PATH
+  bin/            # Exactly seven public commands, exported on PATH
   libexec/        # Private maintenance entrypoints and sourced libraries; never on PATH
   core/           # Always loaded: shell (zsh/prezto/p10k), git, path, env
   languages/      # Runtime tooling: go, ruby, python, rust, mise
