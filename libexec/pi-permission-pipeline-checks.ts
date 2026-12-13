@@ -144,7 +144,7 @@ const RELAXED_PIPELINE_CASES: PipelineCase[] = [
   {
     label: "reported regex anchor pipeline",
     command:
-      "rg --files /home/tng/kaimahi-local/kagent-orka-compat/orka | grep -E '(Dockerfile|samples/|getting-started|install|deploy/orka|values.yaml)$|config/samples/'; rg -n 'image:|WORKER_IMAGE|workerImage|imageTag|repository:|tag:|VERSION' /home/tng/kaimahi-local/kagent-orka-compat/orka/{Dockerfile,Makefile,charts/orka/values.yaml,config/manager/manager.yaml} | head -100",
+      "rg --files /home/example/projects/example-repo/app | grep -E '(Dockerfile|samples/|getting-started|install|deploy/orka|values.yaml)$|config/samples/'; rg -n 'image:|WORKER_IMAGE|workerImage|imageTag|repository:|tag:|VERSION' /home/example/projects/example-repo/app/{Dockerfile,Makefile,charts/orka/values.yaml,config/manager/manager.yaml} | head -100",
     expected: "allow",
   },
   {

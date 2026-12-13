@@ -15,7 +15,7 @@
 #   ./wt-color-scheme.sh                      # install and set as default
 #   ./wt-color-scheme.sh --dry-run            # print the diff, write nothing
 #   ./wt-color-scheme.sh --check              # exit 0 if applied, 1 if not
-#   ./wt-color-scheme.sh --win-user thgamble  # skip Windows-user discovery
+#   ./wt-color-scheme.sh --win-user '<windows-user>'  # skip Windows-user discovery
 #
 # Idempotent: the scheme is matched by name, so re-runs replace it in place
 # rather than appending duplicates.

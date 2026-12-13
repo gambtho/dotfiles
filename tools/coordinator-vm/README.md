@@ -293,7 +293,7 @@ Expect `LoadState=not-found` and `ActiveState=inactive` for the old unit. Normal
   every sign-in and the sealed keyring password are gone: redo "First boot" from step 1. Push each coordinator
   folder first. Before signing the new VM in to Tailscale, remove the old
   `coordinator` device in the Tailscale admin console, or the new one is named
-  `coordinator-1`. The new VM also has a new SSH host key: run
+  differently. The new VM also has a new SSH host key: run
   `ssh-keygen -R coordinator` on your own machine, and compare the fingerprint
   SSH then offers with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` run
   through `az vm run-command invoke`.
@@ -320,7 +320,7 @@ and pairings.
 
 The VM name can stay `coordinator`, but the old VM keeps that name in Tailscale
 until you remove it, so the new one joins under another name, usually
-`coordinator-1`: use the name the Tailscale admin console shows for SSH meanwhile. Once the old VM is gone, delete its resource group
+with a numeric suffix. Use the name the Tailscale admin console shows for SSH meanwhile. Once the old VM is gone, delete its resource group
 and its Tailscale device, then rename the new device to `coordinator` in the
 Tailscale admin console. `--vm-name` gives the new VM a different name instead,
 for good.
