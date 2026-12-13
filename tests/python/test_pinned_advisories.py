@@ -95,13 +95,14 @@ steps:
                     advisories.discover_pins(self.root)
 
     def test_temurin_build_is_scanned_as_its_java_patch_version(self):
-        with (self.root / "config/mise/config.toml").open("a") as config:
-            config.write('java = "temurin-25.0.5+8.0.LTS"\n')
-
-        pins, _ = advisories.discover_pins(self.root)
-        self.assertIn(
-            advisories.Pin("runtime", "java", "25.0.5", "Bitnami", "java"), pins
-        )
+        config = self.root / "config/mise/config.toml"
+        for patch in ("25.0.5", "25.0.5.1"):
+            with self.subTest(patch=patch):
+                config.write_text(f'[tools]\njava = "temurin-{patch}+8.0.LTS"\n')
+                pins, _ = advisories.discover_pins(self.root)
+                self.assertIn(
+                    advisories.Pin("runtime", "java", patch, "Bitnami", "java"), pins
+                )
 
     def test_rejects_unknown_mise_pin_instead_of_silently_missing_it(self):
         (self.root / "config/mise/config.toml").write_text("""

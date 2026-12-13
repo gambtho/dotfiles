@@ -218,7 +218,7 @@ def discover_mise(
             else:
                 if name == "java":
                     temurin = re.fullmatch(
-                        r"temurin-(\d+\.\d+\.\d+)\+\d+\.\d+\.LTS", version
+                        r"temurin-(\d+\.\d+\.\d+(?:\.\d+)?)\+\d+\.\d+\.LTS", version
                     )
                     if temurin:
                         version = temurin[1]  # OSV's Java version omits vendor and build.

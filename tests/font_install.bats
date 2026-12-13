@@ -4,12 +4,13 @@ load test_helper
 
 setup() {
   setup_dotfiles_test
+  source "$REPO_ROOT/config/versions.env"
   export FONT_DIR="$HOME/.local/share/fonts/NerdFonts"
 }
 
 @test "matching Nerd Fonts version performs no downloads" {
   mkdir -p "$FONT_DIR"
-  printf 'v3.4.0\n' >"$FONT_DIR/installed-version"
+  printf '%s\n' "$NERD_FONTS_VERSION" >"$FONT_DIR/installed-version"
 
   run env FONT_INSTALL_SOURCE_ONLY=1 FONT_DIR="$FONT_DIR" bash -c '
     source "$1/fonts/install.sh"
@@ -64,7 +65,7 @@ setup() {
   [ -f "$FONT_DIR/CascadiaMono.zip.ttf" ]
   [ -f "$FONT_DIR/Hack.zip.ttf" ]
   [ -f "$FONT_DIR/Meslo.zip.ttf" ]
-  [ "$(cat "$FONT_DIR/installed-version")" = v3.4.0 ]
+  [ "$(cat "$FONT_DIR/installed-version")" = "$NERD_FONTS_VERSION" ]
 }
 
 @test "failed post-install verification restores the previous font directory" {
@@ -136,7 +137,7 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
   [[ "$output" != *"replace"* ]]
   [ -f "$FONT_DIR/Hack.ttf" ]
   [ -f "$FONT_DIR/README.md" ]
-  [ "$(cat "$FONT_DIR/installed-version")" = v3.4.0 ]
+  [ "$(cat "$FONT_DIR/installed-version")" = "$NERD_FONTS_VERSION" ]
 }
 
 @test "a locked GNOME font key does not fail the install" {
@@ -157,7 +158,7 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
 
   [ "$status" -eq 0 ]
   [[ "$output" != *"gsettings set was called"* ]]
-  [ "$(cat "$FONT_DIR/installed-version")" = v3.4.0 ]
+  [ "$(cat "$FONT_DIR/installed-version")" = "$NERD_FONTS_VERSION" ]
 }
 
 @test "a writable GNOME font key is set" {
@@ -198,7 +199,7 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
 
   [ "$status" -eq 0 ]
   [[ "$output" != *"gsettings set was called"* ]]
-  [ "$(cat "$FONT_DIR/installed-version")" = v3.4.0 ]
+  [ "$(cat "$FONT_DIR/installed-version")" = "$NERD_FONTS_VERSION" ]
 }
 
 @test "macOS installs fonts where macOS reads them, elsewhere the XDG directory" {

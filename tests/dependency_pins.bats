@@ -18,13 +18,13 @@ setup() {
 @test "versions list shows mise and non-mise pins" {
   run bash "$REPO_ROOT/libexec/versions" list
   [ "$status" -eq 0 ]
-  [[ "$output" == *"mise go 1.26"* ]]
+  [[ "$output" == *"mise go ${GO_VERSION%.*}"* ]]
   [[ "$output" == *"git prezto $PREZTO_REF"* ]]
   [[ "$output" == *"git zsh-defer $ZSH_DEFER_REF"* ]]
   [[ "$output" == *"channel kubernetes $KUBERNETES_CHANNEL"* ]]
-  [[ "$output" == *"artifact mise v2026.7.18"* ]]
+  [[ "$output" == *"artifact mise $MISE_VERSION"* ]]
   [[ "$output" == *"artifact krew v0.5.0"* ]]
-  [[ "$output" == *"artifact yq v4.45.1"* ]]
+  [[ "$output" == *"artifact yq $YQ_VERSION"* ]]
   [[ "$output" == *"artifact win32yank v0.1.1"* ]]
   [[ "$output" != *"artifact herdr "* ]]
   [[ "$output" == *"artifact rex 1.0.1"* ]]
@@ -50,10 +50,10 @@ setup() {
   [[ "$output" != *"pi-subagents"* ]]
   [[ "$output" != *"pi-permission-system"* ]]
   [[ "$output" != *"pi-sandbox"* ]]
-  [[ "$output" == *"artifact nerd-fonts v3.4.0"* ]]
-  [[ "$output" == *"artifact nerd-font-cascadia-mono v3.4.0 $NERD_FONT_CASCADIA_MONO_SHA256"* ]]
-  [[ "$output" == *"artifact nerd-font-hack v3.4.0 $NERD_FONT_HACK_SHA256"* ]]
-  [[ "$output" == *"artifact nerd-font-meslo v3.4.0 $NERD_FONT_MESLO_SHA256"* ]]
+  [[ "$output" == *"artifact nerd-fonts $NERD_FONTS_VERSION"* ]]
+  [[ "$output" == *"artifact nerd-font-cascadia-mono $NERD_FONTS_VERSION $NERD_FONT_CASCADIA_MONO_SHA256"* ]]
+  [[ "$output" == *"artifact nerd-font-hack $NERD_FONTS_VERSION $NERD_FONT_HACK_SHA256"* ]]
+  [[ "$output" == *"artifact nerd-font-meslo $NERD_FONTS_VERSION $NERD_FONT_MESLO_SHA256"* ]]
 }
 
 @test "versions check fails when mise cannot check pins" {
@@ -357,25 +357,27 @@ SCRIPT
   chmod +x "$STUB_BIN/git"
   cat >"$STUB_BIN/curl" <<'SCRIPT'
 #!/usr/bin/env bash
+source "$REPO_ROOT/config/versions.env"
+tag() { printf '{"tag_name":"%s"}\n' "$1"; }
 url="${@: -1}"
 case "$url" in
-  *dl.k8s.io*) printf 'v1.28.0\n' ;;
-  *jdx/mise*) printf '{"tag_name":"v2026.7.18"}\n' ;;
-  *kubernetes-sigs/krew*) printf '{"tag_name":"v0.5.0"}\n' ;;
-  *mikefarah/yq*) printf '{"tag_name":"v4.45.1"}\n' ;;
-  *equalsraf/win32yank*) printf '{"tag_name":"v0.1.1"}\n' ;;
-  *ryanoasis/nerd-fonts*) printf '{"tag_name":"v3.4.0"}\n' ;;
+  *dl.k8s.io*) printf '%s.0\n' "$KUBERNETES_CHANNEL" ;;
+  *jdx/mise*) tag "$MISE_VERSION" ;;
+  *kubernetes-sigs/krew*) tag "$KREW_VERSION" ;;
+  *mikefarah/yq*) tag "$YQ_VERSION" ;;
+  *equalsraf/win32yank*) tag "$WIN32YANK_VERSION" ;;
+  *ryanoasis/nerd-fonts*) tag "$NERD_FONTS_VERSION" ;;
   *herdrdev/herdr*) exit 99 ;;
-  *blob.superlogical.com/api/releases/rex/stable*) printf "{\"version\":\"1.0.1\"}\n" ;;
-  *astral-sh/uv*) printf '{"tag_name":"0.13.8"}\n' ;;
-  *neovim/neovim*) printf '{"tag_name":"v0.12.4"}\n' ;;
-  *tree-sitter/tree-sitter*) printf '{"tag_name":"v0.26.11"}\n' ;;
-  *openai/codex*) printf '{"tag_name":"rust-v0.169.0"}\n' ;;
-  *google-antigravity/antigravity-cli*) printf '{"tag_name":"1.5.23"}\n' ;;
-  *jqlang/jq*) printf '{"tag_name":"jq-1.8.2"}\n' ;;
-  *git-lfs/git-lfs*) printf '{"tag_name":"v3.7.1"}\n' ;;
-  *kubernetes-sigs/kind*) printf '{"tag_name":"v0.33.0"}\n' ;;
-  *cli.coderabbit.ai/releases/latest/VERSION) printf '0.9.7\n' ;;
+  *blob.superlogical.com/api/releases/rex/stable*) printf '{"version":"%s"}\n' "$REX_VERSION" ;;
+  *astral-sh/uv*) tag "$UV_VERSION" ;;
+  *neovim/neovim*) tag "v$NVIM_VERSION" ;;
+  *tree-sitter/tree-sitter*) tag "v$TREE_SITTER_VERSION" ;;
+  *openai/codex*) tag "rust-v$CODEX_VERSION" ;;
+  *google-antigravity/antigravity-cli*) tag "$AGY_VERSION" ;;
+  *jqlang/jq*) tag "jq-$JQ_VERSION" ;;
+  *git-lfs/git-lfs*) tag "v$GIT_LFS_VERSION" ;;
+  *kubernetes-sigs/kind*) tag "$KIND_VERSION" ;;
+  *cli.coderabbit.ai/releases/latest/VERSION) printf '%s\n' "$CODERABBIT_CLI_VERSION" ;;
 
   *tmustier/pi-queue-steer*|*registry.npmjs.org/pi-web-access/*|*registry.npmjs.org/@narumitw/pi-lsp/*|*registry.npmjs.org/@gotgenes/pi-subagents/*|*registry.npmjs.org/@gotgenes/pi-permission-system/*) exit 91 ;;
   *registry.npmjs.org*) exit 92 ;;
@@ -386,23 +388,23 @@ SCRIPT
   run env PATH="$PATH" bash "$REPO_ROOT/libexec/versions" check
 
   [ "$status" -eq 0 ]
-  [[ "$output" == *"current artifact mise v2026.7.18"* ]]
-  [[ "$output" == *"current artifact krew v0.5.0"* ]]
-  [[ "$output" == *"current artifact yq v4.45.1"* ]]
-  [[ "$output" == *"current artifact win32yank v0.1.1"* ]]
+  [[ "$output" == *"current artifact mise $MISE_VERSION"* ]]
+  [[ "$output" == *"current artifact krew $KREW_VERSION"* ]]
+  [[ "$output" == *"current artifact yq $YQ_VERSION"* ]]
+  [[ "$output" == *"current artifact win32yank $WIN32YANK_VERSION"* ]]
   [[ "$output" != *"artifact herdr "* ]]
-  [[ "$output" == *"current artifact rex 1.0.1"* ]]
-  [[ "$output" == *"current artifact uv 0.13.8"* ]]
-  [[ "$output" == *"current artifact neovim v0.12.4"* ]]
-  [[ "$output" == *"current artifact tree-sitter-cli v0.26.11"* ]]
-  [[ "$output" == *"current artifact codex rust-v0.169.0"* ]]
-  [[ "$output" == *"current artifact agy 1.5.23"* ]]
-  [[ "$output" == *"current artifact jq jq-1.8.2"* ]]
-  [[ "$output" == *"current artifact git-lfs v3.7.1"* ]]
-  [[ "$output" == *"current artifact kind v0.33.0"* ]]
-  [[ "$output" == *"current artifact coderabbit 0.9.7"* ]]
+  [[ "$output" == *"current artifact rex $REX_VERSION"* ]]
+  [[ "$output" == *"current artifact uv $UV_VERSION"* ]]
+  [[ "$output" == *"current artifact neovim v$NVIM_VERSION"* ]]
+  [[ "$output" == *"current artifact tree-sitter-cli v$TREE_SITTER_VERSION"* ]]
+  [[ "$output" == *"current artifact codex rust-v$CODEX_VERSION"* ]]
+  [[ "$output" == *"current artifact agy $AGY_VERSION"* ]]
+  [[ "$output" == *"current artifact jq jq-$JQ_VERSION"* ]]
+  [[ "$output" == *"current artifact git-lfs v$GIT_LFS_VERSION"* ]]
+  [[ "$output" == *"current artifact kind $KIND_VERSION"* ]]
+  [[ "$output" == *"current artifact coderabbit $CODERABBIT_CLI_VERSION"* ]]
   [[ "$output" != *"herdr-devcontainer"* ]]
-  [[ "$output" == *"current artifact nerd-fonts v3.4.0"* ]]
+  [[ "$output" == *"current artifact nerd-fonts $NERD_FONTS_VERSION"* ]]
   [[ "$output" != *"paseo"* ]]
   [[ "$output" != *"npm "* ]]
   [[ "$output" != *"pi-webui-runtime"* ]]
@@ -450,12 +452,12 @@ SCRIPT
         [[ "$output" != *"outdated $kind $name"* ]]
       fi
     done
-  done <<'PINS'
-neovim neovim/neovim artifact v0.12.4
-tree-sitter-cli tree-sitter/tree-sitter artifact v0.26.11
-codex openai/codex artifact rust-v0.169.0
-agy google-antigravity/antigravity-cli artifact 1.5.23
-jq jqlang/jq artifact jq-1.8.2
+  done <<PINS
+neovim neovim/neovim artifact v$NVIM_VERSION
+tree-sitter-cli tree-sitter/tree-sitter artifact v$TREE_SITTER_VERSION
+codex openai/codex artifact rust-v$CODEX_VERSION
+agy google-antigravity/antigravity-cli artifact $AGY_VERSION
+jq jqlang/jq artifact jq-$JQ_VERSION
 PINS
 }
 
