@@ -35,10 +35,12 @@ FAMILIES = {
     "mai": "mai",
     "mai-code": "mai",
     "mai-code-2": "mai",
+    "mai-code-2-flash": "mai",
     "gemini": "gemini",
     "grok": "grok",
     "human": "human",
 }
+GATEWAY_FAMILIES = {**FAMILIES, "microsoft": "mai"}
 REVIEW_PROMPT_BOUNDARY = (
     "Review boundary: Inspect only the repository root and files needed by this review. "
     "Do not read files outside the repository root. Never read or repeat credentials, "
@@ -230,16 +232,17 @@ def candidates(config: dict[str, Any], mode: str, author_family: str, profile: s
             isinstance(value, str) for value in grant.values()
         ):
             raise ReviewModelError("invalid gateway review route")
-        family = FAMILIES.get(grant["family"].strip().lower())
-        if (profile, author_family, grant["model"], family) != ("review", "gpt", "mai-code-2", "mai"):
+        model = grant["model"]
+        family = GATEWAY_FAMILIES.get(grant["family"].strip().lower())
+        if profile != "review" or not model.strip() or family is None or family == author_family:
             return []
         return [{
-            "id": "mai-code-2",
-            "family": "mai",
+            "id": model,
+            "family": family,
             "route": "pi",
             "executable": "pi",
             "provider": "lanes-gateway",
-            "model": "lanes-gateway/mai-code-2",
+            "model": f"lanes-gateway/{model}",
             "profiles": ["review"],
         }]
     return [

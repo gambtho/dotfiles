@@ -121,7 +121,7 @@ write_fake_pi() {
   [ ! -e "$TEST_ROOT/review.md" ]
 }
 
-@test "a gateway review grant selects only MAI-Code-2 for a GPT author" {
+@test "a gateway review grant still selects MAI-Code-2 for a GPT author" {
   export LANES_GATEWAY_REVIEW_ROUTE='{"model":"mai-code-2","family":"mai"}'
   resolve_routes sol
   [ "$status" -eq 0 ]
@@ -131,58 +131,106 @@ write_fake_pi() {
   [ "$status" -eq 0 ]
   [[ "$output" == *'"model":"lanes-gateway/mai-code-2"'* ]]
   [[ "$output" != *'github-copilot'* ]]
-  for author in mai claude human; do
-    resolve_routes "$author"
-    [ "$status" -ne 0 ]
-    [[ "$output" == *"no eligible review routes"* ]]
+}
+
+@test "gateway review resolves MAI-Code-2-Flash with either family spelling" {
+  for family in mai microsoft; do
+    export LANES_GATEWAY_REVIEW_ROUTE="{\"model\":\"mai-code-2-flash\",\"family\":\"$family\"}"
+    resolve_routes gpt --profile review
+    [ "$status" -eq 0 ]
+    run jq -e '[.[] | [.id,.route,.provider,.model,.family,.profiles]] ==
+      [["mai-code-2-flash","pi","lanes-gateway","lanes-gateway/mai-code-2-flash","mai",["review"]]]' <<<"$output"
+    [ "$status" -eq 0 ]
   done
   resolve_routes gpt --profile cold-read
   [ "$status" -ne 0 ]
   [[ "$output" == *"no eligible cold-read routes"* ]]
 }
 
-@test "Microsoft mode rejects other gateway routes and malformed grants" {
-  export LANES_GATEWAY_REVIEW_ROUTE='{"model":"other-mai","family":"mai"}'
-  resolve_routes gpt
+@test "gateway review accepts a GPT grant for an MAI author" {
+  export LANES_GATEWAY_REVIEW_ROUTE='{"model":"gpt-6.1-sol","family":"gpt"}'
+  resolve_routes mai-code-2-flash
+  [ "$status" -eq 0 ]
+  run jq -e '[.[] | [.id,.model,.family]] == [["gpt-6.1-sol","lanes-gateway/gpt-6.1-sol","gpt"]]' <<<"$output"
+  [ "$status" -eq 0 ]
+}
+
+@test "gateway review refuses same-family and unknown-family grants" {
+  export LANES_GATEWAY_REVIEW_ROUTE='{"model":"mai-code-2","family":"microsoft"}'
+  resolve_routes mai-code-2-flash --mode open-source
   [ "$status" -ne 0 ]
   [[ "$output" == *"no eligible review routes"* ]]
 
-  export LANES_GATEWAY_REVIEW_ROUTE='{"model":"mai-code-2","family":"gpt"}'
+  export LANES_GATEWAY_REVIEW_ROUTE='{"model":"mai-code-2-flash","family":"unknown"}'
   resolve_routes gpt
   [ "$status" -ne 0 ]
   [[ "$output" == *"no eligible review routes"* ]]
+}
 
-  export LANES_GATEWAY_REVIEW_ROUTE='{"model":["mai-code-2"],"family":"mai"}'
-  resolve_routes gpt
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"invalid gateway review route"* ]]
+@test "gateway review refuses malformed grants" {
+  for grant in '{' '{"model":"mai-code-2-flash"}' \
+    '{"model":"mai-code-2-flash","family":"mai","extra":true}' \
+    '{"model":["mai-code-2-flash"],"family":"mai"}' \
+    '{"model":"mai-code-2-flash","family":null}'; do
+    export LANES_GATEWAY_REVIEW_ROUTE="$grant"
+    resolve_routes gpt
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"invalid gateway review route"* ]]
+  done
 }
 
 @test "gateway review checks Pi gateway readiness and requires matching model evidence" {
-  export LANES_GATEWAY_REVIEW_ROUTE='{"model":"mai-code-2","family":"mai"}'
-  export GATEWAY_RESPONSE_PROVIDER=lanes-gateway
+  export LANES_GATEWAY_REVIEW_ROUTE='{"model":"mai-code-2-flash","family":"microsoft"}'
+  export GATEWAY_RESPONSE_PROVIDER=lanes-gateway GATEWAY_RESPONSE_MODEL=mai-code-2-flash
   stub_command pi '
     if [ "$1" = auth ]; then
-      [ "$*" = "auth check --provider lanes-gateway --model lanes-gateway/mai-code-2 --json --no-refresh" ] || exit 1
+      [ "$*" = "auth check --provider lanes-gateway --model lanes-gateway/mai-code-2-flash --json --no-refresh" ] || exit 1
       echo '\''{"status":"ready","provider":"lanes-gateway"}'\''
       exit 0
     fi
-    [[ " $* " == *" --provider lanes-gateway --model lanes-gateway/mai-code-2 "* ]] || exit 1
-    printf '\''{"type":"message_end","message":{"role":"assistant","content":"gateway review","provider":"%s","model":"mai-code-2","stopReason":"stop"}}\n'\'' "$GATEWAY_RESPONSE_PROVIDER"
+    [[ " $* " == *" --provider lanes-gateway --model lanes-gateway/mai-code-2-flash "* ]] || exit 1
+    printf '\''{"type":"message_end","message":{"role":"assistant","content":"gateway review","provider":"%s","model":"%s","stopReason":"stop"}}\n'\'' "$GATEWAY_RESPONSE_PROVIDER" "$GATEWAY_RESPONSE_MODEL"
   '
   local args=(run --repo-root "$TEST_REPO" --author-family gpt
     --prompt-file "$TEST_ROOT/prompt.md" --body-file "$TEST_ROOT/review.md")
   run "$REVIEW_MODEL" "${args[@]}"
   [ "$status" -eq 0 ]
-  run jq -e '.provider == "lanes-gateway" and .model == "lanes-gateway/mai-code-2" and .model_observed and .fallback_count == 0' <<<"${output#REVIEW_MODEL_RECORD=}"
+  run jq -e '.provider == "lanes-gateway" and .model == "lanes-gateway/mai-code-2-flash"
+    and .family == "mai" and .model_observed == true and .fallback_count == 0' <<<"${output#REVIEW_MODEL_RECORD=}"
   [ "$status" -eq 0 ]
   [ "$(<"$TEST_ROOT/review.md")" = "gateway review" ]
 
-  export GATEWAY_RESPONSE_PROVIDER=github-copilot
+  export GATEWAY_RESPONSE_MODEL=mai-code-2
+  run "$REVIEW_MODEL" "${args[@]}"
+  [ "$status" -eq 70 ]
+  [[ "$output" == *"actual model did not match"* ]]
+
+  export GATEWAY_RESPONSE_PROVIDER=github-copilot GATEWAY_RESPONSE_MODEL=mai-code-2-flash
   run "$REVIEW_MODEL" "${args[@]}"
   [ "$status" -eq 70 ]
   [[ "$output" == *"actual model did not match"* ]]
   [ "$(<"$TEST_ROOT/review.md")" = "gateway review" ]
+}
+
+@test "unavailable gateway review never probes a worker route" {
+  export LANES_GATEWAY_REVIEW_ROUTE='{"model":"mai-code-2-flash","family":"mai"}'
+  set_repo_policy '{"mode":"open-source"}'
+  stub_command claude 'touch "$TEST_ROOT/probed"; exit 1'
+  stub_command pi '
+    if [ "$*" = "auth check --provider lanes-gateway --model lanes-gateway/mai-code-2-flash --json --no-refresh" ]; then
+      echo '\''{"status":"not_ready","provider":"lanes-gateway"}'\''
+    else
+      touch "$TEST_ROOT/probed"
+    fi
+    exit 1
+  '
+  run "$REVIEW_MODEL" run \
+    --repo-root "$TEST_REPO" --author-family gpt \
+    --prompt-file "$TEST_ROOT/prompt.md" --body-file "$TEST_ROOT/review.md"
+  [ "$status" -eq 70 ]
+  [[ "$output" == *"all eligible routes unavailable"* ]]
+  [ ! -e "$TEST_ROOT/probed" ]
+  [ ! -e "$TEST_ROOT/review.md" ]
 }
 
 @test "repository root must be an existing Git worktree root" {
