@@ -808,8 +808,8 @@ stub_artifact_bsd_publish() {
     [ "$status" -eq 0 ]
     [[ "$output" == *"/$expected_asset|$expected_digest|$HOME/mise|0755"* ]]
   done <<CASES
-x86_64 mise-v2026.7.18-linux-x64 $MISE_LINUX_X64_SHA256
-aarch64 mise-v2026.7.18-linux-arm64 $MISE_LINUX_ARM64_SHA256
+x86_64 mise-$MISE_VERSION-linux-x64 $MISE_LINUX_X64_SHA256
+aarch64 mise-$MISE_VERSION-linux-arm64 $MISE_LINUX_ARM64_SHA256
 CASES
 }
 

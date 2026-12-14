@@ -701,6 +701,47 @@ JS
   [ -f "$agent_dir/extensions/pi-permission-system/config.json" ]
 }
 
+@test "Pi installer resolves Python again after the old mise interpreter disappears" {
+  stub_existing_pi
+  export OLD_PYTHON="$TEST_ROOT/mise/installs/python/3.14.11/bin"
+  export NEW_PYTHON="$TEST_ROOT/mise/installs/python/3.15.3/bin"
+  mkdir -p "$OLD_PYTHON" "$NEW_PYTHON"
+  local dir
+  for dir in "$OLD_PYTHON" "$NEW_PYTHON"; do
+    cat >"$dir/python3" <<'SCRIPT'
+#!/usr/bin/env bash
+printf '%s %s\n' "$0" "$*" >>"$TEST_ROOT/python-invocations"
+exec /usr/bin/python3 "$@"
+SCRIPT
+    chmod +x "$dir/python3"
+  done
+
+  local agent_dir="$TEST_ROOT/switched-python-agent"
+  stub_managed_pi_for_agent "$agent_dir"
+  mv "$agent_dir/bin/pi" "$agent_dir/bin/pi-before-switch"
+  cat >"$agent_dir/bin/pi" <<'SCRIPT'
+#!/usr/bin/env bash
+set -e
+if [[ "${1:-}" == update ]]; then
+  rm "$OLD_PYTHON/python3"
+fi
+exec "$(dirname "$0")/pi-before-switch" "$@"
+SCRIPT
+  chmod +x "$agent_dir/bin/pi"
+
+  run env HOME="$HOME" PATH="$OLD_PYTHON:$NEW_PYTHON:$PATH" \
+    PI_CODING_AGENT_DIR="$agent_dir" bash "$REPO_ROOT/ai/pi/install.sh"
+
+  grep -Fx "$OLD_PYTHON/python3 -c import jsonschema" "$TEST_ROOT/python-invocations"
+  [ ! -e "$OLD_PYTHON/python3" ]
+  [ "$status" -eq 0 ] || {
+    printf '%s\n' "$output"
+    return 1
+  }
+  grep -F "$NEW_PYTHON/python3 $REPO_ROOT/libexec/validate-pi-permission-config --schema " "$TEST_ROOT/python-invocations"
+  [ -f "$agent_dir/extensions/pi-permission-system/config.json" ]
+}
+
 @test "Pi installer falls back to system Python when PATH Python lacks jsonschema" {
   export PI_VERSION
   stub_existing_pi

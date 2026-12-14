@@ -9,6 +9,7 @@ import os
 import re
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -83,6 +84,20 @@ ADVISORY_EXCEPTIONS = {
     ("python", "3.14.11", "CVE-2026-16052"): (
         "CPython 3.14.11 release notes list the Morsel attribute fix (gh-161707)."
     ),
+}
+
+
+# Temporary waiver for this exact stable pin and these OSV fix statuses only.
+PYTHON_EXCEPTION_PIN = "3.15.3"
+PYTHON_EXCEPTION_EXPIRY = "3.16.0"
+PYTHON_EXCEPTION_FIXES = {
+    "CVE-2026-103995": PYTHON_EXCEPTION_EXPIRY,
+    "CVE-2026-107784": PYTHON_EXCEPTION_EXPIRY,
+    "CVE-2026-115559": PYTHON_EXCEPTION_EXPIRY,
+    "CVE-2026-115791": PYTHON_EXCEPTION_EXPIRY,
+    "CVE-2026-116566": PYTHON_EXCEPTION_EXPIRY,
+    "CVE-2026-16052": PYTHON_EXCEPTION_EXPIRY,
+    "CVE-2026-19552": "not listed",
 }
 
 
@@ -218,7 +233,7 @@ def discover_mise(
             else:
                 if name == "java":
                     temurin = re.fullmatch(
-                        r"temurin-(\d+\.\d+\.\d+)\+\d+\.\d+\.LTS", version
+                        r"temurin-(\d+\.\d+\.\d+(?:\.\d+)?)\+\d+\.\d+\.LTS", version
                     )
                     if temurin:
                         version = temurin[1]  # OSV's Java version omits vendor and build.
@@ -442,9 +457,34 @@ def _advisory_id(advisory: dict[str, Any]) -> str:
     return str(advisory.get("id", "unknown"))
 
 
+def python_release_published(version: str) -> bool:
+    name = f"Python {version}"
+    query = urllib.parse.urlencode({"name": name})
+    url = f"https://www.python.org/api/v2/downloads/release/?{query}"
+    with urllib.request.urlopen(url, timeout=20) as response:
+        releases = json.load(response)
+    if not isinstance(releases, list) or any(
+        not isinstance(release, dict)
+        or not isinstance(release.get("name"), str)
+        or not isinstance(release.get("is_published"), bool)
+        or not isinstance(release.get("pre_release"), bool)
+        for release in releases
+    ):
+        raise ValueError(
+            "unexpected Python release API response; cannot verify advisory expiry"
+        )
+    return any(
+        release["name"] == name
+        and release["is_published"]
+        and not release["pre_release"]
+        for release in releases
+    )
+
+
 def scan_pins(pins: Iterable[Pin]) -> tuple[list[Finding], list[AdvisoryException]]:
     findings: dict[tuple[str, str, str], Finding] = {}
     exceptions: dict[tuple[str, str, str], AdvisoryException] = {}
+    python_exception_expired = None
     for pin in pins:
         query: dict[str, Any]
         if pin.kind == "commit":
@@ -461,12 +501,36 @@ def scan_pins(pins: Iterable[Pin]) -> tuple[list[Finding], list[AdvisoryExceptio
             if reason := ADVISORY_EXCEPTIONS.get(key):
                 exceptions[key] = AdvisoryException(*key, reason)
                 continue
+            fixed = _fixed_version(advisory, pin)
+            if (
+                pin.kind == "runtime"
+                and pin.name == "python"
+                and pin.version == PYTHON_EXCEPTION_PIN
+                and PYTHON_EXCEPTION_FIXES.get(advisory_id) == fixed
+            ):
+                # Query once, only if an actual finding is eligible for the waiver.
+                if python_exception_expired is None:
+                    python_exception_expired = python_release_published(
+                        PYTHON_EXCEPTION_EXPIRY
+                    )
+                if not python_exception_expired:
+                    status = (
+                        "OSV lists no fixed version"
+                        if fixed == "not listed"
+                        else f"OSV lists {fixed} as fixed"
+                    )
+                    reason = (
+                        f"Python {PYTHON_EXCEPTION_PIN} was the latest stable release when approved; "
+                        f"{status}. Expires when Python {PYTHON_EXCEPTION_EXPIRY} is published."
+                    )
+                    exceptions[key] = AdvisoryException(*key, reason)
+                    continue
             findings[key] = Finding(
                 pin.name,
                 pin.version,
                 advisory_id,
                 str(advisory.get("summary") or advisory.get("details") or "No summary"),
-                _fixed_version(advisory, pin),
+                fixed,
                 list(pin.sources),
             )
     return (

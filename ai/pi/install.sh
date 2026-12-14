@@ -371,7 +371,7 @@ reconcile_permission_policy() {
     rm -f "$candidate"
     return 1
   fi
-  # Use the interpreter that passed preflight, not the validator's PATH shebang.
+  # Use the interpreter selected after package convergence, not the PATH shebang.
   if ! "$PERMISSION_PYTHON" "$ROOT/libexec/validate-pi-permission-config" \
     --schema "$schema" --config "$candidate"; then
     log_warning "Refusing to publish a Pi permission policy that fails the exact installed schema."
@@ -979,6 +979,10 @@ preflight_destinations() {
 }
 
 validate_selected_runtime() {
+  # Preflight may have cached a mise interpreter removed during tool convergence.
+  # Clear Bash's command cache before probing the current PATH or the system fallback.
+  hash -r
+  require_permission_validation_dependencies
   if ! bash "$ROOT/libexec/validate-pi-security-runtime" \
     --package-root "$PI_AGENT_DIR/npm/node_modules/@gotgenes/pi-permission-system" \
     --pi-package-root "$PI_HOST_ROOT" --python "$PERMISSION_PYTHON"; then

@@ -95,13 +95,14 @@ steps:
                     advisories.discover_pins(self.root)
 
     def test_temurin_build_is_scanned_as_its_java_patch_version(self):
-        with (self.root / "config/mise/config.toml").open("a") as config:
-            config.write('java = "temurin-25.0.5+8.0.LTS"\n')
-
-        pins, _ = advisories.discover_pins(self.root)
-        self.assertIn(
-            advisories.Pin("runtime", "java", "25.0.5", "Bitnami", "java"), pins
-        )
+        config = self.root / "config/mise/config.toml"
+        for patch in ("25.0.5", "25.0.5.1"):
+            with self.subTest(patch=patch):
+                config.write_text(f'[tools]\njava = "temurin-{patch}+8.0.LTS"\n')
+                pins, _ = advisories.discover_pins(self.root)
+                self.assertIn(
+                    advisories.Pin("runtime", "java", patch, "Bitnami", "java"), pins
+                )
 
     def test_rejects_unknown_mise_pin_instead_of_silently_missing_it(self):
         (self.root / "config/mise/config.toml").write_text("""
@@ -243,6 +244,98 @@ class AdvisoryTests(unittest.TestCase):
                 ("v1.37.4", "GO-unrelated"),
             },
         )
+
+    def test_python_exception_expires_on_stable_publication(self):
+        pin = advisories.Pin("runtime", "python", "3.15.3", "Bitnami", "python")
+        fixed_ids = {
+            "CVE-2026-103995",
+            "CVE-2026-107784",
+            "CVE-2026-115559",
+            "CVE-2026-115791",
+            "CVE-2026-116566",
+            "CVE-2026-16052",
+        }
+        no_fix_id = "CVE-2026-19552"
+        affected = {
+            "package": {"ecosystem": "Bitnami", "name": "python"},
+            "ranges": [{"events": [{"introduced": "0"}, {"fixed": "3.16.0"}]}],
+        }
+        vulns = [
+            {"id": advisory, "affected": [affected]} for advisory in sorted(fixed_ids)
+        ] + [{"id": no_fix_id}]
+        stable = {"name": "Python 3.16.0", "is_published": True, "pre_release": False}
+        preview = {**stable, "name": "Python 3.16.0rc1", "pre_release": True}
+        for releases, expected_exit in (
+            ([], 0),
+            ([preview, {**stable, "is_published": False}], 0),
+            ([preview, stable], 1),
+        ):
+            with (
+                self.subTest(releases=releases),
+                mock.patch.object(
+                    advisories, "discover_pins", return_value=([pin], [])
+                ),
+                mock.patch.object(
+                    advisories, "post_json", return_value={"vulns": vulns}
+                ),
+                mock.patch.object(
+                    advisories.urllib.request,
+                    "urlopen",
+                    return_value=io.BytesIO(json.dumps(releases).encode()),
+                ) as fetch,
+                mock.patch("sys.stdout", new_callable=io.StringIO) as output,
+            ):
+                self.assertEqual(advisories.main([]), expected_exit)
+                report = json.loads(output.getvalue())
+            fetch.assert_called_once_with(
+                "https://www.python.org/api/v2/downloads/release/?name=Python+3.16.0",
+                timeout=20,
+            )
+            visible, empty = (
+                ("findings", "exceptions") if expected_exit else ("exceptions", "findings")
+            )
+            self.assertEqual(report[empty], [])
+            self.assertEqual(
+                {row["advisory"] for row in report[visible]}, fixed_ids | {no_fix_id}
+            )
+            if not expected_exit:
+                reasons = {row["advisory"]: row["reason"] for row in report[visible]}
+                self.assertIn("OSV lists no fixed version", reasons[no_fix_id])
+                for advisory in fixed_ids:
+                    self.assertIn("OSV lists 3.16.0 as fixed", reasons[advisory])
+                for reason in reasons.values():
+                    self.assertIn("Expires when Python 3.16.0", reason)
+
+    def test_python_exception_does_not_cover_other_versions_or_fix_statuses(self):
+        cases = (
+            ("3.15.3", "CVE-2026-103995"),  # OSV no longer lists the expected fix.
+            ("3.15.3", "CVE-unrelated"),
+            ("3.15.4", "CVE-2026-19552"),  # Matching ID and fix status, newer pin.
+        )
+        for version, advisory in cases:
+            pin = advisories.Pin("runtime", "python", version, "Bitnami", "python")
+            with (
+                self.subTest(version=version, advisory=advisory),
+                mock.patch.object(
+                    advisories, "post_json", return_value={"vulns": [{"id": advisory}]}
+                ),
+                mock.patch.object(advisories, "python_release_published") as fetch,
+            ):
+                findings, exceptions = advisories.scan_pins([pin])
+                self.assertEqual([finding.advisory for finding in findings], [advisory])
+                self.assertEqual(exceptions, [])
+                fetch.assert_not_called()
+
+    def test_python_exception_fails_closed_on_invalid_release_metadata(self):
+        with (
+            mock.patch.object(
+                advisories.urllib.request,
+                "urlopen",
+                return_value=io.BytesIO(b'{"error":"unknown"}'),
+            ),
+            self.assertRaisesRegex(ValueError, "cannot verify advisory expiry"),
+        ):
+            advisories.python_release_published("3.16.0")
 
     def test_python_findings_without_a_patch_in_the_pinned_minor_explain_why(self):
         for fixed, expected in (
