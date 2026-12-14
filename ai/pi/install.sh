@@ -818,6 +818,22 @@ managed_pi_is_ready() {
   return 1
 }
 
+require_working_npm() {
+  local npm_path local_npm="$HOME/.local/bin/npm"
+  npm_path=$(command -v npm) || npm_path=""
+  if [[ -n "$npm_path" ]] && "$npm_path" --version >/dev/null 2>&1; then
+    return 0
+  fi
+  if [[ "$npm_path" == "$local_npm" ]] || [[ -z "$npm_path" && -L "$local_npm" ]]; then
+    log_warning "npm is not working at $local_npm. If this is the lane-worker wrapper, run 'make lane-worker' from your dotfiles checkout, then retry."
+  elif [[ -n "$npm_path" ]]; then
+    log_warning "npm is not working at $npm_path. Repair that Node/npm installation before rerunning."
+  else
+    log_warning "npm is required for managed Pi but was not found on PATH. Install Node with npm before rerunning."
+  fi
+  return 1
+}
+
 install_pi() {
   local legacy_path="$HOME/.local/bin/pi" existing_pi installer_path have install_agent=$PI_AGENT_DIR
   installer_path="${PI_BINARY:+${PI_BINARY%/*}:}$HOME/.local/bin:$PI_AGENT_DIR/bin:$PATH"
@@ -827,10 +843,11 @@ install_pi() {
     log_warning "Refusing to migrate unrelated Pi at $existing_pi; remove or update it explicitly first."
     return 1
   fi
-  if ! command_exists curl || ! command_exists npm; then
-    log_warning "curl and npm are required to install managed Pi."
+  if ! command_exists curl; then
+    log_warning "curl is required to install managed Pi."
     return 1
   fi
+  PATH="$installer_path" require_working_npm || return 1
   if [[ -n "$PI_BINARY" ]]; then
     install_agent=$(managed_pi_launcher_agent "$PI_BINARY") || return
   elif [[ "$existing_pi" == "$legacy_path" ]]; then
@@ -1000,6 +1017,7 @@ main() {
   fi
   resolve_pi_paths
   prepend_managed_tool_path
+  [[ "$MODE" == check ]] || require_working_npm
   check_pi_tool
   validate_permission_before_publish_test_hook
   require_permission_validation_dependencies

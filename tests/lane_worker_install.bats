@@ -621,10 +621,16 @@ point_agy_at_newer_fixture() {
 # as the real one does for an installed Node and fails for a missing one.
 stub_mise_node() {
   MISE_INSTALLS="$HOME/.local/share/mise/installs"
-  stub_command mise '
-    [[ "$*" == "where node" && "$PWD" == "$HOME" && -x "$MISE_NODE/bin/node" ]] || { echo "node not installed" >&2; exit 1; }
-    echo "$MISE_NODE"
-  '
+  write_mise_node_stub "$STUB_BIN/mise"
+}
+
+write_mise_node_stub() {
+  cat >"$1" <<'SCRIPT'
+#!/bin/bash
+[[ "$*" == "where node" && "$PWD" == "$HOME" && -x "$MISE_NODE/bin/node" ]] || exit 1
+printf '%s\n' "$MISE_NODE"
+SCRIPT
+  chmod +x "$1"
 }
 
 mise_node_version() {
@@ -660,7 +666,7 @@ lane_node_cli() {
   chmod +x "$SYSTEM_BIN/node" "$SYSTEM_BIN/npm"
   mise_node_version 24.11.1
   run bash "$INSTALLER" --check
-  [[ "$output" == *"[dry-run] Would link $HOME/.local/bin/node to $MISE_NODE/bin/node."* ]]
+  [[ "$output" == *"[dry-run] Would set up $HOME/.local/bin/node to follow mise's Node."* ]]
   local name
   for name in npm npx; do
     [[ "$output" == *"[dry-run] Would set up $HOME/.local/bin/$name"* ]]
@@ -670,8 +676,12 @@ lane_node_cli() {
 
   run bash "$INSTALLER" --apply
   [ "$status" -eq 0 ]
-  [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_NODE/bin/node" ]
+  assert_symlink_target "$HOME/.local/bin/node" "$SHARE/node/node"
   [ "$(lane_node_cli node)" = "node 24.11.1" ]
+  touch "$TEST_ROOT/caller.js"
+  run bash -c 'cd "$TEST_ROOT" && exec "$HOME/.local/bin/node" caller.js'
+  [ "$status" -eq 0 ]
+  [ "$output" = $'24.11.1\ncaller.js' ]
   for name in npm npx; do
     assert_symlink_target "$HOME/.local/bin/$name" "$SHARE/node/$name"
     run lane_node_cli "$name" --version 'two words'
@@ -679,27 +689,37 @@ lane_node_cli() {
     [ "$output" = "$(printf '24.11.1\n%s-cli.js\n--version\ntwo words' "$name")" ]
   done
   run bash "$INSTALLER" --apply
-  [[ "$output" == *"node links to $MISE_NODE/bin/node."* ]]
-  [[ "$output" == *"npm wraps mise's"* && "$output" == *"npx wraps mise's"* ]]
-
-  # A link to another mise Node version follows the selected runtime. Check
-  # mode reports the move without changing the link.
-  OLD_NODE="$MISE_NODE/bin/node"
-  mise_node_version 24.11.2
-  export MISE_NODE="$MISE_INSTALLS/node/24.11.2"
-  run bash "$INSTALLER" --check
   [ "$status" -eq 0 ]
-  [[ "$output" == *"[dry-run] Would move $HOME/.local/bin/node from $OLD_NODE to $MISE_NODE/bin/node."* ]]
-  [ "$(readlink "$HOME/.local/bin/node")" = "$OLD_NODE" ]
-  [ "$(lane_node_cli npm --version)" = $'24.11.1\nnpm-cli.js\n--version' ]
-  # Drop the previous install to exercise repair of stale wrappers as well.
-  rm -rf "${OLD_NODE%/bin/node}"
+  for name in node npm npx; do
+    [[ "$output" == *"$name follows mise's Node."* ]]
+  done
+}
+
+@test "node, npm and npx follow mise after the old install is removed without reconvergence" {
+  system_jq
+  stub_mise_node
+  mise_node_version 24.11.1
+  mise_node_version 24.11.2
+  export MISE_NODE="$MISE_INSTALLS/node/24.11.1"
   run bash "$INSTALLER" --apply
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Moved $HOME/.local/bin/node from $OLD_NODE to $MISE_NODE/bin/node."* ]]
-  [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_NODE/bin/node" ]
-  [ "$(lane_node_cli npm --version)" = $'24.11.2\nnpm-cli.js\n--version' ]
-  [ "$(lane_node_cli npx --version)" = $'24.11.2\nnpx-cli.js\n--version' ]
+
+  rm -rf "$MISE_NODE"
+  export MISE_NODE="$MISE_INSTALLS/node/24.11.2"
+  local failures=0 name expected
+  for name in node npm npx; do
+    run lane_node_cli "$name"
+    if [ "$name" = node ]; then
+      expected='node 24.11.2'
+    else
+      expected=$(printf '24.11.2\n%s-cli.js' "$name")
+    fi
+    if [ "$status" -ne 0 ] || [ "$output" != "$expected" ]; then
+      printf '%s: exit %s: %s\n' "$name" "$status" "$output"
+      failures=1
+    fi
+  done
+  [ "$failures" -eq 0 ]
 }
 
 @test "npm and npx repair direct mise links but leave foreign entries alone" {
@@ -725,21 +745,36 @@ lane_node_cli() {
   assert_symlink_target "$HOME/.local/bin/npx" "$TEST_ROOT/foreign-npx"
 }
 
-@test "node replaces a dangling link into mise's Node installs" {
+@test "lane worker migrates a dangling node link and the old npm and npx wrappers" {
   system_jq
   stub_mise_node
   mise_node_version 24.11.2
   export MISE_NODE="$MISE_INSTALLS/node/24.11.2"
-  OLD_NODE="$MISE_INSTALLS/node/24.11.1/bin/node"
-  mkdir -p "$HOME/.local/bin"
-  ln -s "$OLD_NODE" "$HOME/.local/bin/node"
+  local old="$MISE_INSTALLS/node/24.11.1" name
+  mkdir -p "$HOME/.local/bin" "$SHARE/node"
+  ln -s "$old/bin/node" "$HOME/.local/bin/node"
+  for name in npm npx; do
+    printf '#!/bin/bash\nexec %q %q "$@"\n' "$old/bin/node" \
+      "$old/lib/node_modules/npm/bin/$name-cli.js" >"$SHARE/node/$name"
+    chmod +x "$SHARE/node/$name"
+    ln -s "$SHARE/node/$name" "$HOME/.local/bin/$name"
+  done
+
+  run bash "$INSTALLER" --check
+  [ "$status" -eq 0 ]
+  for name in node npm npx; do
+    [[ "$output" == *"[dry-run] Would set up $HOME/.local/bin/$name"* ]]
+  done
+  assert_symlink_target "$HOME/.local/bin/node" "$old/bin/node"
+  grep -Fq "$old/bin/node" "$SHARE/node/npm"
+  grep -Fq "$old/bin/node" "$SHARE/node/npx"
 
   run bash "$INSTALLER" --apply
-
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Moved $HOME/.local/bin/node from $OLD_NODE to $MISE_NODE/bin/node."* ]]
-  [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_NODE/bin/node" ]
-  [ "$("$HOME/.local/bin/node")" = "node 24.11.2" ]
+  assert_symlink_target "$HOME/.local/bin/node" "$SHARE/node/node"
+  [ "$(lane_node_cli node)" = 'node 24.11.2' ]
+  [ "$(lane_node_cli npm --version)" = $'24.11.2\nnpm-cli.js\n--version' ]
+  [ "$(lane_node_cli npx --version)" = $'24.11.2\nnpx-cli.js\n--version' ]
 }
 
 @test "node adopts a relative link into another mise Node version" {
@@ -758,8 +793,7 @@ lane_node_cli() {
   run bash "$INSTALLER" --apply
 
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Moved $HOME/.local/bin/node from $RELATIVE_NODE to $MISE_NODE/bin/node."* ]]
-  [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_NODE/bin/node" ]
+  assert_symlink_target "$HOME/.local/bin/node" "$SHARE/node/node"
   [ "$("$HOME/.local/bin/node")" = "node 24.11.2" ]
 }
 
@@ -1024,8 +1058,8 @@ stub_darwin() {
   run bash "$INSTALLER" --apply
 
   [ "$status" -eq 0 ]
-  [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_NODE/bin/node" ]
-  [ "$(/bin/sh -c 'PATH="$HOME/.local/bin:$LANE_WORKER_SYSTEM_PATH"; command -v node')" = "$HOME/.local/bin/node" ]
+  assert_symlink_target "$HOME/.local/bin/node" "$SHARE/node/node"
+  [ "$(lane_node_cli node)" = 'node 24.11.1' ]
 }
 
 @test "macOS finds Homebrew's mise outside the invoking PATH" {
@@ -1035,18 +1069,14 @@ stub_darwin() {
   mise_node_version 24.11.1
   export MISE_NODE="$MISE_INSTALLS/node/24.11.1"
   mkdir -p "$BREW_PREFIX/bin"
-  cat >"$BREW_PREFIX/bin/mise" <<'SCRIPT'
-#!/usr/bin/env bash
-[[ "$*" == "where node" && "$PWD" == "$HOME" && -x "$MISE_NODE/bin/node" ]] || exit 1
-echo "$MISE_NODE"
-SCRIPT
-  chmod +x "$BREW_PREFIX/bin/mise"
+  write_mise_node_stub "$BREW_PREFIX/bin/mise"
 
   run bash "$INSTALLER" --apply
 
   [ "$status" -eq 0 ]
-  [ "$(readlink "$HOME/.local/bin/node")" = "$MISE_NODE/bin/node" ]
-  [ "$(/bin/sh -c 'PATH="$HOME/.local/bin:$LANE_WORKER_SYSTEM_PATH"; command -v node')" = "$HOME/.local/bin/node" ]
+  assert_symlink_target "$HOME/.local/bin/node" "$SHARE/node/node"
+  [ "$(lane_node_cli node)" = 'node 24.11.1' ]
+  [ "$(lane_node_cli npm --version)" = $'24.11.1\nnpm-cli.js\n--version' ]
 }
 
 @test "macOS links python to the system python3 like Linux" {
