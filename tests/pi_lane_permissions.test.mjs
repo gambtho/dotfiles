@@ -2205,7 +2205,7 @@ test("lane authorizer permits scoped read-only GraphQL on the own PR in any boun
   const nestedForeignRepository = "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){repository{pullRequests(first:1){nodes{number}}}}}}";
   const crossReferencedPullRequest = "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){timelineItems(first:10){nodes{... on CrossReferencedEvent{source{... on PullRequest{number}}}}}}}}";
 
-  for (const [project, repository] of [["lanes", "kaimahi-agents/lanes"], ["dotfiles", "gambtho/dotfiles"]]) {
+  for (const [project, repository] of [["lanes", "example/lanes"], ["dotfiles", "gambtho/dotfiles"]]) {
     const sessionName = `${project}-42`;
     git(worktree, "branch", "-m", `lane/${sessionName}`);
     const githubOrigin = `https://github.com/${repository}.git`;
