@@ -78,6 +78,9 @@ type ReporterLike = {
 };
 
 const BASELINE_PIPELINE_CASES: PipelineCase[] = [
+  { label: "mailbox ask does not need local approval", command: "", toolName: "ask", input: {}, expected: "allow" },
+  { label: "unlisted tool with mailbox prefix still asks", command: "", toolName: "ask_unlisted", input: {}, expected: "ask" },
+  { label: "worktree secret read still denied", command: "", toolName: "read", input: { path: "~/.developerlanes/dotfiles/worktrees/123/.env" }, expected: "deny", surface: "path_read", pattern: "*.env" },
   { label: "ordinary reader", command: "pwd", expected: "allow" },
   {
     label: "find/checksum pipeline presents the exact xargs segment to the lane authorizer",
