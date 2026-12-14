@@ -2,6 +2,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import sys
 import tempfile
 import time
@@ -257,6 +258,33 @@ class RuntimeDiscoveryTests(unittest.TestCase):
         self.assertEqual(report["counts"]["runtimes"], 0)
         self.assertEqual(report["skipped"], [])
         self.assertGreaterEqual(report["counts"]["pruned_directories"], 1)
+
+    def test_lane_node_launcher_is_attributed_to_the_selected_mise_runtime(self):
+        target = self.home / ".local/share/mise/installs/node/26.5.0/bin/node"
+        fake_binary(target, "v26.5.0")
+        data = self.home / "custom data"
+        launcher = data / "lane-worker/node/node"
+        launcher.parent.mkdir(parents=True)
+        launcher.write_text(
+            "#!/bin/sh\n"
+            f"if [ \"$1\" = -p ]; then printf '%s\\n' '{target}'; "
+            f"else exec '{target}' \"$@\"; fi\n"
+        )
+        launcher.chmod(0o755)
+        link = self.home / ".local/bin/node"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(launcher)
+
+        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(data)}):
+            report = self.module.scan_runtimes(
+                (self.home,), query=lambda url, payload: {"vulns": []}, max_entries=500
+            )
+
+        self.assertEqual(report["counts"]["runtimes"], 1)
+        runtime = report["runtimes"][0]
+        self.assertEqual(runtime["path"], str(target))
+        self.assertEqual(runtime["source"], "mise")
+        self.assertIn(str(link), runtime["paths"])
 
     def test_distro_owned_runtime_is_reported_without_an_upstream_query(self):
         target = self.home / "system/python3.12"

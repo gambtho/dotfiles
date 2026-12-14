@@ -307,10 +307,16 @@ def check_rex() -> dict[str, str]:
 
 
 def check_node_python() -> dict[str, str]:
-    missing = [name for name in ("node", "python3") if shutil.which(name) is None]
+    node = shutil.which("node")
+    python = shutil.which("python3")
+    missing = [name for name, path in (("node", node), ("python3", python)) if path is None]
     if missing:
         return result("needs owner", "missing on the lane PATH: " + ", ".join(missing))
-    return result("ok", "node and python3 resolve on the lane PATH")
+    assert node is not None
+    code, _ = run([node, "--version"], kill_tree=True)
+    if code != 0:
+        return result("needs owner", f"node --version failed at {node}")
+    return result("ok", "node runs and python3 resolves on the lane PATH")
 
 
 def check_disk() -> dict[str, str]:

@@ -432,6 +432,15 @@ SH
   [[ "$output" == *"needs owner node-python"* ]]
 }
 
+@test "a node launcher on PATH that cannot run its runtime is needs owner" {
+  stub_command node 'exit 1'
+
+  run env PATH="$STUB_BIN:/usr/bin:/bin" /usr/bin/python3 "$SCRIPT"
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"needs owner node-python"*"node --version failed at $STUB_BIN/node"* ]]
+}
+
 @test "disk below the fleet floor is needs owner" {
   run env WORKER_HEALTH_DISK_FLOOR_GIB=999999 PATH="$STUB_BIN:/usr/bin:/bin" \
     /usr/bin/python3 "$SCRIPT"
