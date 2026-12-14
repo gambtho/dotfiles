@@ -11,7 +11,7 @@
 #   az          the Azure CLI: on Linux `uv tool install azure-cli==<pin>` (uv
 #               pinned, unpacked privately), on macOS Homebrew; sign-in stays manual
 # and links ~/.local/bin/python to the system python3 when lanes find no python,
-# ~/.local/bin/node to mise's Node (with npm and npx wrappers) when installed, and
+# ~/.local/bin/{node,npm,npx} to launchers for mise's Node when installed, and
 # ~/.local/bin/go and gofmt to mise's Go when mise has one installed.
 #
 # Each tool unpacks into its own versioned folder under
@@ -575,39 +575,52 @@ raise SystemExit(0 if owned else 1)' "$link" "$target" "$root"
 }
 
 node_cli_wrapper() {
-  printf '#!/bin/bash\nexec %q %q "$@"\n' "$1" "$2"
+  local name=$1 mise=$2
+  printf '#!/bin/bash\nmise=%q\n' "$mise"
+  # Select the same home-level Node as the installer, but keep the caller's
+  # working directory for Node and npm (relative scripts, package.json, etc.).
+  cat <<'WRAPPER'
+if ! root=$(cd "$HOME" && "$mise" where node </dev/null) || [[ "$root" != /* || ! -x "$root/bin/node" ]]; then
+  printf '%s: no usable mise Node selected from HOME; run mise install node.\n' "$0" >&2
+  exit 1
+fi
+WRAPPER
+  if [[ "$name" == node ]]; then
+    printf 'exec "$root/bin/node" "$@"\n'
+  else
+    # Use the bundled CLI with the matching Node, without a PATH lookup.
+    printf 'exec "$root/bin/node" "$root/lib/node_modules/npm/bin/%s-cli.js" "$@"\n' "$name"
+  fi
 }
 
 converge_node_cli() {
-  local name=$1 root=$2 link wrapper cli target
+  local name=$1 root=$2 mise=$3 link wrapper cli target
   link="$BIN_DIR/$name"
   wrapper="$SHARE_DIR/node/$name"
   cli="$root/lib/node_modules/npm/bin/$name-cli.js"
-  if [[ ! -f "$cli" ]]; then
+  if [[ "$name" != node && ! -f "$cli" ]]; then
     say "mise Node has no $name CLI at $cli; leaving $link alone."
     return 0
   fi
   target=$(readlink "$link" 2>/dev/null) || target=""
   if [[ "$target" == "$wrapper" && -x "$wrapper" ]] &&
-    cmp -s "$wrapper" <(node_cli_wrapper "$root/bin/node" "$cli"); then
-    say "$name wraps mise's $cli."
+    cmp -s "$wrapper" <(node_cli_wrapper "$name" "$mise"); then
+    say "$name follows mise's Node."
   elif [[ -e "$link" || -L "$link" ]] && [[ "$target" != "$wrapper" && "$target" != "$root/bin/$name" ]] &&
     ! link_into_mise_node "$link" "$target" "$root"; then
     say "$link was not installed by this script; leaving it."
   elif [[ "$MODE" == check ]]; then
-    say "[dry-run] Would set up $link to run $cli with mise's Node."
+    say "[dry-run] Would set up $link to follow mise's Node."
   else
-    # npm's distribution symlink doesn't work if moved to ~/.local/bin.
-    # Invoke its real JS entry point with the matching absolute Node path.
     mkdir -p "$SHARE_DIR/node"
     STAGE=$(mktemp -d "$SHARE_DIR/.staging-XXXXXX")
-    node_cli_wrapper "$root/bin/node" "$cli" >"$STAGE/wrapper"
+    node_cli_wrapper "$name" "$mise" >"$STAGE/wrapper"
     chmod 0755 "$STAGE/wrapper"
     publish_staged_file "$STAGE/wrapper" "$wrapper"
     rm -rf -- "$STAGE"
     STAGE=""
     if [[ "$target" == "$wrapper" ]]; then
-      say "Updated $wrapper for $cli."
+      say "Updated $wrapper to follow mise's Node."
     elif [[ -n "$target" ]]; then
       link_to "$link" "$wrapper"
     else
@@ -616,13 +629,14 @@ converge_node_cli() {
   fi
 }
 
-# Prefer an installed mise Node. Move links as the selected installation
-# changes and leave files and links outside mise alone.
+# Prefer an installed mise Node and migrate old links without touching foreign
+# entries. Only set up the bundled CLIs if the node entry is ours.
 converge_node() {
-  local root mise link="$BIN_DIR/node" target found
+  local root mise link="$BIN_DIR/node" wrapper="$SHARE_DIR/node/node" target found
   mise=$(find_mise 2>/dev/null) || mise=""
+  [[ -z "$mise" || "$mise" == /* ]] || mise="$PWD/$mise"
   if [[ -z "$mise" ]] ||
-    ! root=$(cd "$HOME" && "$mise" where node 2>/dev/null </dev/null) || [[ ! -x "$root/bin/node" ]]; then
+    ! root=$(cd "$HOME" && "$mise" where node 2>/dev/null </dev/null) || [[ "$root" != /* || ! -x "$root/bin/node" ]]; then
     if found=$(PATH="$LANE_PATH" /bin/sh -c 'command -v node' 2>/dev/null) &&
       [[ "$found" == */* && -x "$found" ]]; then
       say "node is already at $found; leaving it."
@@ -632,26 +646,15 @@ converge_node() {
     return 0
   fi
   target=$(readlink "$link" 2>/dev/null) || target=""
-  if [[ "$target" == "$root/bin/node" ]]; then
-    say "node links to $target."
-  elif link_into_mise_node "$link" "$target" "$root"; then
-    if [[ "$MODE" == check ]]; then
-      say "[dry-run] Would move $link from $target to $root/bin/node."
-    else
-      link_to "$link" "$root/bin/node"
-      say "Moved $link from $target to $root/bin/node."
-    fi
-  elif [[ -e "$link" || -L "$link" ]]; then
+  if [[ -e "$link" || -L "$link" ]] && [[ "$target" != "$wrapper" && "$target" != "$root/bin/node" ]] &&
+    ! link_into_mise_node "$link" "$target" "$root"; then
     say "$link was not installed by this script; leaving it."
     return 0
-  elif [[ "$MODE" == check ]]; then
-    say "[dry-run] Would link $link to $root/bin/node."
-  else
-    link_if_absent "$link" "$root/bin/node"
   fi
-  if [[ "$MODE" == check || "$(readlink "$link" 2>/dev/null)" == "$root/bin/node" ]]; then
-    converge_node_cli npm "$root"
-    converge_node_cli npx "$root"
+  converge_node_cli node "$root" "$mise"
+  if [[ "$MODE" == check || "$(readlink "$link" 2>/dev/null)" == "$wrapper" ]]; then
+    converge_node_cli npm "$root" "$mise"
+    converge_node_cli npx "$root" "$mise"
   fi
 }
 

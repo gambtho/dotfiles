@@ -16,7 +16,7 @@ installs only those, on Linux or macOS, x86_64 or arm64, without `sudo`:
 | `kubectl` (pinned, the `KUBERNETES_CHANNEL` minor) | lanes that work with Kubernetes clusters | `~/.local/bin/kubectl` |
 | Azure CLI `az` (pinned on Linux) | lanes that work with Azure | Linux: `uv tool install azure-cli==<pin>`, in `~/.local/share/uv/tools/azure-cli`, linked as `~/.local/bin/az`. macOS: Homebrew's `azure-cli`, linked as `~/.local/bin/az` when lanes do not see Homebrew's folder |
 | `python`, only if lanes find none | lanes run `python`; Ubuntu and macOS ship only `python3` | `~/.local/bin/python`, a link to the system `python3` (what `python-is-python3` does, without sudo) |
-| `node`, `npm`, and `npx`, when mise has Node installed | lanes do not see mise's shims | `~/.local/bin/node` links to mise's Node; `npm` and `npx` link to wrappers that use the same Node and its bundled CLI scripts |
+| `node`, `npm`, and `npx`, when mise has Node installed | lanes do not see mise's shims | `~/.local/bin/{node,npm,npx}` link to wrappers that use the Node mise selects from your home directory |
 | `go` and `gofmt`, only if mise has Go installed and lanes find none | lanes do not see mise's shims | `~/.local/bin/go`, `~/.local/bin/gofmt`, links into mise's Go (`mise where go`, run from `~`) |
 
 Each tool unpacks into `~/.local/share/lane-worker/<tool>-<version>/`, and
@@ -54,9 +54,10 @@ bash ~/.dotfiles/tools/lane-worker/install.sh --apply
 
 With `make` installed, `make lane-worker-check` and `make lane-worker` do the same. A
 second run with the same pins downloads and changes nothing. Later,
-`git -C ~/.dotfiles pull --ff-only` and `--apply` again move to new pins. After a
-Node pin bump, run `mise install`, inspect with `make lane-worker-check`, then
-run `make lane-worker` so `node`, `npm`, and `npx` follow the new pin.
+`git -C ~/.dotfiles pull --ff-only` and `--apply` again move to new pins. Run
+`make lane-worker` once to replace older links and wrappers that point to a
+specific Node version. After that, `node`, `npm`, and `npx` pick up the Node
+installed by `mise install` without another `make lane-worker`.
 
 Do not run `make install`, `make bootstrap` or `make ai` on a worker. They set up a
 whole machine.

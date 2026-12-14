@@ -160,9 +160,31 @@ def prune_subdirectories(directory: Path, names: list[str]) -> int:
 def resolved_runtime_path(path: Path) -> Path | None:
     try:
         resolved = path.resolve(strict=True)
-    except OSError:
+    except (OSError, RuntimeError):
         return None
     return resolved
+
+
+def lane_node_runtime(launcher: Path) -> Path | None:
+    # Ask the managed launcher which real Node it runs, so the installation
+    # rather than the dispatcher is counted and named in advisory results.
+    try:
+        completed = subprocess.run(
+            [str(launcher), "-p", "process.execPath"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=VERSION_TIMEOUT,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    target = Path(completed.stdout.strip())
+    if completed.returncode != 0 or not target.is_absolute():
+        return None
+    resolved = resolved_runtime_path(target)
+    return resolved if resolved != launcher else None
 
 
 def containing_venv(path: Path) -> Path | None:
@@ -340,6 +362,8 @@ def discover_runtimes(
     entries = 0
     pruned_directories = 0
     stopped = False
+    data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    lane_node_launcher = resolved_runtime_path(data_home / "lane-worker/node/node")
 
     def walk_error(error: OSError) -> None:
         skipped.append(f"cannot scan {error.filename or 'directory'}: {error.strerror or error}")
@@ -378,6 +402,12 @@ def discover_runtimes(
                 if canonical is None:
                     skipped.append(f"{path}: cannot resolve runtime")
                     continue
+                if kind == "node" and canonical == lane_node_launcher:
+                    target = lane_node_runtime(canonical)
+                    if target is None:
+                        skipped.append(f"{path}: lane-worker launcher did not resolve a Node runtime")
+                        continue
+                    canonical = target
                 key = (kind, canonical)
                 existing = runtimes.get(key)
                 if existing is None and len(runtimes) >= max_runtimes:

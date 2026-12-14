@@ -22,6 +22,8 @@ setup() {
   export npm_config_logs_dir="$TEST_ROOT/npm-logs" npm_config_update_notifier=false
   printf '' >"$npm_config_userconfig"
   printf '' >"$npm_config_globalconfig"
+  # Native Pi and the bootstrap script are stubbed; only the preflight calls npm.
+  stub_command npm '[[ "$*" == --version ]] && echo 11.0.0'
 }
 
 teardown() {
@@ -202,7 +204,6 @@ run_security_migration() {
 stub_pi_install() {
   stub_existing_pi
   cp "$HOME/.pi/agent/bin/pi" "$TEST_ROOT/pi-fixture"
-  stub_command npm 'exit 81' # Bootstrap prerequisite only; native CLI is stubbed.
   rm "$HOME/.pi/agent/bin/pi" "$HOME/.pi/agent/install/managed-install.json"
   cat >"$TEST_ROOT/managed-installer.sh" <<'SCRIPT'
 #!/bin/sh
@@ -228,6 +229,23 @@ SCRIPT
   [ ! -L "$HOME/.pi/agent/pi-file-context.json" ]
   jq -e '.openShortcut == "f8"' "$HOME/.pi/agent/pi-file-context.json"
   jq -e '.astraOverrideRetired == true' "$HOME/.pi/agent/dotfiles-migrations.json"
+}
+
+@test "Pi stops before package updates when a stale lane-worker npm wrapper fails" {
+  stub_existing_pi
+  local wrappers="$XDG_DATA_HOME/lane-worker/node" old="$HOME/.local/share/mise/installs/node/24.11.1"
+  mkdir -p "$HOME/.local/bin" "$wrappers"
+  printf '#!/bin/bash\nexec %q %q "$@"\n' "$old/bin/node" \
+    "$old/lib/node_modules/npm/bin/npm-cli.js" >"$wrappers/npm"
+  chmod +x "$wrappers/npm"
+  ln -s "$wrappers/npm" "$HOME/.local/bin/npm"
+
+  run bash "$REPO_ROOT/ai/pi/install.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"npm is not working at $HOME/.local/bin/npm."* ]]
+  [[ "$output" == *"run 'make lane-worker' from your dotfiles checkout, then retry."* ]]
+  [ ! -e "$HOME/pi-invocation" ]
+  [ ! -e "$HOME/.pi/agent/AGENTS.md" ]
 }
 
 @test "normal make ai removes ignored graceTurns without changing subagent budgets" {
@@ -1230,6 +1248,7 @@ printf '%064d  %s\n' 0 "$3"
 SCRIPT
   chmod +x "$fallback_bin/shasum"
   ln -sf "$STUB_BIN/node" "$fallback_bin/node"
+  ln -sf "$STUB_BIN/npm" "$fallback_bin/npm"
   ln -sf "$(command -v jq)" "$fallback_bin/jq"
 
   run env HOME="$HOME" PATH="$fallback_bin" PI_VERSION="$PI_VERSION" \
