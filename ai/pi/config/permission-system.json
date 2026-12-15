@@ -125,6 +125,7 @@
     "subagent": "allow",
     "get_subagent_result": "allow",
     "steer_subagent": "allow",
+    "ask": "allow",
     "ask_parent": "allow",
     "notify_parent": "allow",
     "handoff": "allow",
