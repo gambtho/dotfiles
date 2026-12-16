@@ -128,6 +128,67 @@ render_cloud_init() {
   [ "$status" -eq 2 ]
 }
 
+@test "both VM profiles provision Chromium system packages" {
+  local profile runcmd
+  for profile in general heavy; do
+    render_cloud_init "$profile"
+    runcmd=$(yq -r '.runcmd[0][2]' "$RENDERED")
+    grep -Fxq 'sudo -H -u "$user" bash "$home/.dotfiles/tools/lane-worker/chromium-deps.sh" --apply' <<<"$runcmd"
+    # The step must not be inside the heavy-only branch.
+    [[ "$runcmd" == *chromium-deps.sh*'if [[ "$profile" == heavy ]]; then'* ]]
+  done
+}
+
+chromium_fixture() {
+  export OS_RELEASE_FILE="$TEST_ROOT/os-release"
+  printf 'ID=%s\nVERSION_ID="%s"\n' "$1" "$2" >"$OS_RELEASE_FILE"
+  export APT_CALLS="$TEST_ROOT/apt-calls" DOTFILES_APT_LOCK_TIMEOUT=600
+  stub_command uname 'echo Linux'
+  stub_command dpkg '[[ "$*" == "--compare-versions 24.04 ge 24.04" ]]'
+  stub_command dpkg-query 'case " $INSTALLED_PACKAGES " in *" ${@: -1} "*) echo "hold ok installed" ;; *) exit 1 ;; esac'
+  stub_command sudo 'printf "%s\n" "$*" >>"$APT_CALLS"'
+  export INSTALLED_PACKAGES=''
+}
+
+chromium_deps() {
+  bash "$REPO_ROOT/tools/lane-worker/chromium-deps.sh" "$@"
+}
+
+@test "Ubuntu 24.04 Chromium setup checks first and installs only missing t64 packages" {
+  chromium_fixture ubuntu 24.04
+  INSTALLED_PACKAGES=libgbm1
+  run chromium_deps --check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'Would install libasound2t64.'* ]]
+  assert_file_absent "$APT_CALLS"
+
+  run chromium_deps --apply
+  [ "$status" -eq 0 ]
+  [ "$(<"$APT_CALLS")" = "$(printf '%s\n' 'apt-get update -o DPkg::Lock::Timeout=600' 'apt-get install -o DPkg::Lock::Timeout=600 -y --no-install-recommends libasound2t64')" ]
+
+  INSTALLED_PACKAGES='libasound2t64 libgbm1'
+  : >"$APT_CALLS"
+  run chromium_deps --apply
+  [ "$status" -eq 0 ]
+  [ ! -s "$APT_CALLS" ]
+}
+
+@test "Ubuntu 22.04 Chromium setup uses the original ALSA package and adds missing GBM" {
+  chromium_fixture ubuntu 22.04
+  run chromium_deps --apply
+  [ "$status" -eq 0 ]
+  grep -Fxq 'apt-get install -o DPkg::Lock::Timeout=600 -y --no-install-recommends libasound2 libgbm1' "$APT_CALLS"
+}
+
+@test "Chromium setup skips Azure Linux without invoking APT" {
+  chromium_fixture azurelinux 3.0
+  stub_command dpkg 'echo "unexpected dpkg invocation"; exit 1'
+  run chromium_deps --apply
+  [ "$status" -eq 0 ]
+  [ "$output" = 'chromium-deps: Skipping system packages: only Ubuntu workers are supported.' ]
+  assert_file_absent "$APT_CALLS"
+}
+
 @test "both VM profiles provision Rex as the worker after its user manager starts" {
   local profile runcmd manager_line rex_line
   for profile in general heavy; do
