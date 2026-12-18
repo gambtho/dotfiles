@@ -2,23 +2,23 @@
 go = "1.27"
 python = "3.15.3"
 java = "temurin-25.0.5+8.0.LTS"
-node = "26.15.0"
+node = "26.15.1"
 ruby = "4.0.10"
 # Pinned rather than "stable": a floating alias moves the toolchain on every
 # upstream release without a commit. Keep in step with config/versions.env.
 neovim = "0.13.0"
 # npm_args is load-bearing: without --ignore-scripts=false the postinstall never
 # runs, so tree-sitter-cli installs but its native binary is missing.
-"npm:tree-sitter-cli" = { version = "0.27.2", npm_args = "--ignore-scripts=false" }
+"npm:tree-sitter-cli" = { version = "0.27.3", npm_args = "--ignore-scripts=false" }
 # The CLI is invoked only as `mise exec npm:@devcontainers/cli@<ver> -- devcontainer`.
 # Its shim resolves against whichever node is global: it was installed under
 # node@25.9.0 and the global is node@26.14.0, so the shim is executable and fails
 # on every call. Pinning here makes `make pins` report it for free.
-"npm:@devcontainers/cli" = "0.92.0"
+"npm:@devcontainers/cli" = "0.93.0"
 git-lfs = "3.8.1"
-ruff = "0.17.7"
-ty = "0.0.89"
-"npm:@biomejs/biome" = { version = "2.6.10", npm_args = "--ignore-scripts" }
+ruff = "0.17.8"
+ty = "1.5.0"
+"npm:@biomejs/biome" = { version = "2.6.11", npm_args = "--ignore-scripts" }
 "npm:bash-language-server" = { version = "5.8.1", npm_args = "--ignore-scripts" }
 "npm:yaml-language-server" = { version = "2.0.0", npm_args = "--ignore-scripts" }
 
