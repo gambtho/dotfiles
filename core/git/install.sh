@@ -8,8 +8,14 @@ MARKER_FILE="$(dirname "$0")/git_updated"
 
 # Function to use git ppa for latest version
 git_ppa() {
-  # The index refresh is the next line, which waits for a held lock.
-  sudo apt-add-repository --no-update ppa:git-core/ppa
+  # Mint lacks --no-update. Keep the lock-aware refresh below on both systems.
+  local help
+  help=$(apt-add-repository --help)
+  if [[ "$help" == *--no-update* ]]; then
+    sudo apt-add-repository --no-update ppa:git-core/ppa
+  else
+    sudo apt-add-repository ppa:git-core/ppa
+  fi
   sudo_apt apt-get update
   sudo_apt apt-get install -y git
 }
