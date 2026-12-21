@@ -662,6 +662,20 @@ Without it, the install phase warns and is skipped rather than prompting.
 All language runtimes are managed by [mise](https://mise.jdx.dev/). Versions are defined
 in `config/mise/config.toml` (linked to `~/.config/mise/config.toml`).
 
+## Server log limits
+
+On systemd Linux hosts, the `server` and `worker` profiles set a 1 GiB journal
+cap and leave any tighter existing cap in place. Logrotate checks syslog and
+messages hourly, rotates them above 50 MiB, and keeps three archives. The newest
+archive stays uncompressed until the next rotation so rsyslog can reopen its log.
+These are rotation thresholds, not hard limits on the size of active files.
+
+Run `make server-logs` to apply just these settings on an existing host, including
+Azure Linux 3.0. This uses sudo and restarts journald and the logrotate timer.
+File rotation needs logrotate 3.21 or newer and its systemd timer, as shipped in
+Ubuntu 24.04 and Azure Linux 3.0. The installer doesn't delete existing logs;
+normal log retention applies.
+
 ## Dependency Pins
 
 Run `make pins` to list every managed version and Git ref. Run `make pins-check`

@@ -206,8 +206,10 @@ running Rex service.
 `make rex-restart` refuses while the `lanes` or `coordinators` Rex sessions have
 windows, unless explicitly run with `FORCE=1`. It restarts the user service,
 then verifies the pinned server version and tailnet listener. A changed drop-in
-is still provisioned through the reviewed coordinator recipe; it is never
-rewritten by the normal update path.
+is still provisioned through the coordinator recipe; the normal update path
+does not rewrite it. To apply the `warn` log level on a deployed coordinator,
+stop Rex after its sessions are idle or moved, rerun `provision.sh`, then
+start and verify `rex.service`. Warnings and errors still go to the journal.
 
 **Manual, once:** after `gh auth login`, run `make -C ~/.dotfiles keyring-seal`
 (types the keyring password once, uses sudo), then `sudo reboot` and check

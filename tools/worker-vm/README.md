@@ -32,7 +32,7 @@ GitHub, model or Azure sign-in.
 | `network.bicep` | One-time VNet, subnet, NSG, static IP and NAT Gateway |
 | `cloud-init.yaml` | Secret-free, reviewable first boot with profile/revision placeholders |
 | `render-cloud-init.sh` | Validates and renders the profile, admin and revision placeholders |
-| `configure-system.sh` | Idempotent journal, maintenance timer and heavy slice setup |
+| `configure-system.sh` | Worker-specific journal settings, maintenance timer and heavy slice setup |
 | `install-rex.sh` | Installs pinned Rex and enables its user units with a tailnet listener |
 | `disk-guard.sh` | Warns at 70%; refuses heavy work at 80% and all new work at 85% |
 | `prune.sh` | Weekly native cache cleanup and active-aware test-folder pruning |
@@ -235,7 +235,11 @@ owner to approve the Rex device the first time. Cloud-init marks the account
 for controller GitHub mode before bootstrap, so dotfiles do not add GitHub or
 Gist credential helpers. The lane-worker installer exposes mise's `node`, `npm`,
 and `npx` in `~/.local/bin`, where worker enrollment can find them without mise's
-shell setup. Before the lane-worker install, cloud-init runs the same reviewed
+shell setup. Rex logs warnings and errors, not per-request INFO. On an existing
+worker, rerun `bash tools/worker-vm/install-rex.sh` as the worker user, then
+run `make rex-restart` once its lane sessions are idle.
+
+Before the lane-worker install, cloud-init runs the same reviewed
 Claude Code installer used by the coordinator VM and re-pins the skills plugin.
 After that install, it applies the
 repository's scoped Codex AppArmor fix and leaves sign-in manual. The installer is unpinned upstream; the repository helper downloads its script to a file rather

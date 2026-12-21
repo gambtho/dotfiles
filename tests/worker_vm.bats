@@ -212,7 +212,7 @@ chromium_deps() {
 set -eu
 [[ "$*" == 'server install' ]]
 grep -Fxq 'ExecStart=' "$UNIT_DIR/rex.service.d/tailnet.conf"
-grep -Fxq 'ExecStart=%h/.local/bin/rex server run --log-format text --tailscale --tailscale-hostname %l-rex --extra-listen tailnet://:7297' "$UNIT_DIR/rex.service.d/tailnet.conf"
+grep -Fxq 'ExecStart=%h/.local/bin/rex server run --log-format text --log-level warn --tailscale --tailscale-hostname %l-rex --extra-listen tailnet://:7297' "$UNIT_DIR/rex.service.d/tailnet.conf"
 echo 'rex server install' >>"$CALLS"
 touch "$UNIT_DIR/rex.service" "$UNIT_DIR/rex.socket"
 EOF
@@ -254,7 +254,10 @@ EOF
   printf '{"proxy":"keep"}\n' >"$root/etc/docker/daemon.json"
   chmod 0600 "$root/etc/docker/daemon.json"
   bash "$SRC/configure-system.sh" --root "$root" --home "$home" --user worker --profile general
-  [ -f "$root/etc/systemd/journald.conf.d/worker-vm.conf" ]
+  local journal="$root/etc/systemd/journald.conf.d/worker-vm.conf"
+  grep -Fxq 'SystemKeepFree=2G' "$journal"
+  grep -Fxq 'RuntimeMaxUse=100M' "$journal"
+  printf 'SystemMaxUse=512M\n' >>"$journal"
   [ -f "$home/.config/systemd/user/worker-vm-maintenance.timer" ]
   grep -Fq 'Environment=PATH=%h/.local/share/mise/shims' "$home/.config/systemd/user/worker-vm-maintenance.service"
   [ ! -e "$root/etc/systemd/system/worker-heavy.slice" ]
@@ -269,6 +272,7 @@ EOF
   bash "$SRC/configure-system.sh" --root "$root" --home "$home" --user worker --profile heavy
   after=$(sha256sum "$root/etc/systemd/system/worker-heavy.slice" | cut -d' ' -f1)
   [ "$before" = "$after" ]
+  grep -Fxq 'SystemMaxUse=512M' "$journal"
 }
 
 @test "disk guard warns at 70 and refuses heavy work before all work" {
