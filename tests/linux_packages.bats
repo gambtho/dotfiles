@@ -694,3 +694,26 @@ $generator en_US.UTF-8" ]
     rm "$TEST_ROOT/events"
   done
 }
+
+@test "Git PPA setup requests --no-update only when the repository tool supports it" {
+  mkdir -p "$TEST_ROOT/core/git"
+  cp "$REPO_ROOT/core/git/install.sh" "$TEST_ROOT/core/git/"
+  ln -s "$REPO_ROOT/libexec" "$TEST_ROOT/libexec"
+  printf 'ID=ubuntu\n' >"$TEST_ROOT/os-release"
+  export OS_RELEASE_FILE="$TEST_ROOT/os-release"
+  uname() { echo Linux; }
+  apt-add-repository() { echo "$REPO_HELP"; }
+  sudo() { echo "$*" >>"$TEST_ROOT/events"; }
+  export -f uname apt-add-repository sudo
+
+  local flag
+  for flag in '' '--no-update '; do
+    : >"$TEST_ROOT/events"
+    rm -f "$TEST_ROOT/core/git/git_updated"
+    run env REPO_HELP="--yes ${flag}" bash "$TEST_ROOT/core/git/install.sh"
+    [ "$status" -eq 0 ]
+    [ "$(head -1 "$TEST_ROOT/events")" = "apt-add-repository ${flag}ppa:git-core/ppa" ]
+    grep -q '^apt-get update ' "$TEST_ROOT/events"
+    grep -q '^apt-get install .* -y git$' "$TEST_ROOT/events"
+  done
+}
