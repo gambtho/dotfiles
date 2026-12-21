@@ -1,0 +1,19 @@
+# Read before the distro rsyslog stanza. Let it keep managing all other logs.
+/var/log/syslog /var/log/messages {
+    ignoreduplicates
+    daily
+    maxsize 50M
+    rotate 3
+    missingok
+    notifempty
+    create
+    compress
+    delaycompress
+    nodateext
+    sharedscripts
+    postrotate
+        if systemctl is-active --quiet rsyslog.service; then
+            systemctl kill --kill-who=main -s HUP rsyslog.service
+        fi
+    endscript
+}

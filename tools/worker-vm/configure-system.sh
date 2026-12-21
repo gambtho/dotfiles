@@ -43,12 +43,20 @@ home=$(readlink -f -- "$home") || exit 2
 path() { printf '%s%s' "$root" "$1"; }
 install -d -m 0755 "$(path /etc/worker-vm)" "$(path /etc/systemd/journald.conf.d)"
 printf '%s\n' "$profile" >"$(path /etc/worker-vm/profile)"
-cat >"$(path /etc/systemd/journald.conf.d/worker-vm.conf)" <<'EOF'
+# dot-install owns the shared SystemMaxUse cap. Do not replace any existing
+# worker settings: a previously deployed worker may already have a tighter cap.
+journal_conf="$(path /etc/systemd/journald.conf.d/worker-vm.conf)"
+if [[ ! -e "$journal_conf" && ! -L "$journal_conf" ]]; then
+  (
+    set -o noclobber
+    umask 022
+    cat >"$journal_conf"
+  ) <<'EOF'
 [Journal]
-SystemMaxUse=1G
 SystemKeepFree=2G
 RuntimeMaxUse=100M
 EOF
+fi
 
 unit_home="$home/.config/systemd/user"
 install -d -m 0755 "$unit_home"

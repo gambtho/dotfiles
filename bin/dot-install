@@ -205,6 +205,11 @@ setup_rex() {
   bash "$DOTFILES_ROOT/libexec/rex" install
 }
 
+setup_server_logs() {
+  [[ -d /run/systemd/system ]] || return 0
+  sudo bash "$DOTFILES_ROOT/platforms/linux/server-logs/install.sh"
+}
+
 # ── Phase 2: Runtime tools ────────────────────────────────────────────────────
 
 install_languages() {
@@ -355,6 +360,9 @@ main() {
 
   run_phase required packages install_platform_packages
   run_phase required tools install_managed_tools
+  if [[ "$OS" != macOS && "$OS" != WSL && ("$PROFILE" == server || "$PROFILE" == worker) ]]; then
+    run_phase required server-logs setup_server_logs
+  fi
   if uses_rex; then
     run_phase required rex setup_rex
   fi

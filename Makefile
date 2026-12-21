@@ -1,4 +1,4 @@
-.PHONY: install bootstrap update relink ai ai-check skills-update skills-pin lane-worker lane-worker-check rex-restart runtime-advisories cluster-tools cluster-tools-check codex-sandbox codex-sandbox-check coordinator-lanes automations automations-check automation-run pins pins-check pins-advisories pins-update pi-permission-report macos-defaults check syntax lint test python-test pi-runtime-test pi-security-gate validate
+.PHONY: install bootstrap update relink ai ai-check skills-update skills-pin lane-worker lane-worker-check rex-restart server-logs runtime-advisories cluster-tools cluster-tools-check codex-sandbox codex-sandbox-check coordinator-lanes automations automations-check automation-run pins pins-check pins-advisories pins-update pi-permission-report macos-defaults check syntax lint test python-test pi-runtime-test pi-security-gate validate
 
 # ── Main targets ──────────────────────────────────────────────────────────────
 
@@ -108,6 +108,9 @@ lane-worker: ## Lanes worker box: pinned skills, review CLIs, agy, kubectl and a
 
 lane-worker-check: ## Dry-run: show what make lane-worker would install
 	bash tools/lane-worker/install.sh --check
+
+server-logs: ## Apply server and worker log limits on a systemd host
+	sudo bash platforms/linux/server-logs/install.sh
 
 rex-restart: ## Restart Rex only while its lanes/coordinators sessions are idle
 	bash libexec/rex restart

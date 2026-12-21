@@ -12,7 +12,7 @@ mkdir -p "$unit_dir/rex.service.d"
 cat >"$unit_dir/rex.service.d/tailnet.conf" <<'EOF'
 [Service]
 ExecStart=
-ExecStart=%h/.local/bin/rex server run --log-format text --tailscale --tailscale-hostname %l-rex --extra-listen tailnet://:7297
+ExecStart=%h/.local/bin/rex server run --log-format text --log-level warn --tailscale --tailscale-hostname %l-rex --extra-listen tailnet://:7297
 EOF
 if [[ ! -f "$unit_dir/rex.service" || ! -f "$unit_dir/rex.socket" ]]; then
   "$HOME/.local/bin/rex" server install

@@ -302,6 +302,11 @@ write_fixture_installer() {
       ' _ "$REPO_ROOT" "$os"
       [ "$status" -eq 0 ]
       [[ "$output" == *"phase packages:"*"phase tools:"*"phase ai"*"Install complete."* ]]
+      if [[ "$os" == Ubuntu && ("$profile" == server || "$profile" == worker) ]]; then
+        [[ "$output" == *'phase server-logs: setup_server_logs'* ]]
+      else
+        [[ "$output" != *'phase server-logs:'* ]]
+      fi
       [[ "${output,,}" != *herdr* && "${output,,}" != *heeler* ]]
       [ ! -e "$HOME/.local/bin/herdr" ]
     done
