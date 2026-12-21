@@ -23,7 +23,7 @@ detect_os() {
         # ID is optional in os-release(5), and callers run under set -u — an
         # absent field must mean "Unsupported", not an unbound-variable abort.
         # Mint's Debian edition has no Ubuntu base.
-        if [[ "$ID" == ubuntu || ( "$ID" == linuxmint && -n "$UBUNTU_CODENAME" ) ]]; then
+        if [[ "$ID" == ubuntu || ("$ID" == linuxmint && -n "$UBUNTU_CODENAME") ]]; then
           OS="Ubuntu"
         else
           OS="Unsupported"
