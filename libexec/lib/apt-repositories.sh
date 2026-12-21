@@ -20,9 +20,14 @@ download_apt_key() {
 
 # OS_RELEASE_FILE lets tests describe another release.
 os_codename() (
+  local ID="" UBUNTU_CODENAME=""
   # shellcheck source=/dev/null
   . "${OS_RELEASE_FILE:-/etc/os-release}"
-  printf '%s' "${VERSION_CODENAME:-}"
+  if [[ "$ID" == linuxmint && -n "$UBUNTU_CODENAME" ]]; then
+    printf '%s' "$UBUNTU_CODENAME"
+  else
+    printf '%s' "${VERSION_CODENAME:-}"
+  fi
 )
 
 # setup_docker_repository [DISTRO]: Docker publishes one tree per distribution;

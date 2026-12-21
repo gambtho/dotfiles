@@ -9,6 +9,7 @@ command_exists() {
 
 # Function to detect the operating system
 detect_os() {
+  local ID="" UBUNTU_CODENAME=""
   case "$(uname)" in
     Darwin)
       OS="macOS"
@@ -16,14 +17,15 @@ detect_os() {
     Linux)
       if grep -qE "(Microsoft|WSL)" /proc/version &>/dev/null; then
         OS="WSL"
-      elif [ -f /etc/os-release ]; then
-        . /etc/os-release
+      elif [ -f "${OS_RELEASE_FILE:-/etc/os-release}" ]; then
+        # shellcheck source=/dev/null
+        . "${OS_RELEASE_FILE:-/etc/os-release}"
         # ID is optional in os-release(5), and callers run under set -u — an
         # absent field must mean "Unsupported", not an unbound-variable abort.
-        if [ "${ID:-}" == "ubuntu" ]; then
+        # Mint's Debian edition has no Ubuntu base.
+        if [[ "$ID" == ubuntu || ( "$ID" == linuxmint && -n "$UBUNTU_CODENAME" ) ]]; then
           OS="Ubuntu"
         else
-          #OS=$NAME
           OS="Unsupported"
         fi
       else

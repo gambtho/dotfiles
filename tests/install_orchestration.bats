@@ -1050,3 +1050,18 @@ CASES
     fi
   done
 }
+
+@test "Ubuntu-based Mint uses Ubuntu packages and the Ubuntu repository codename" {
+  source "$REPO_ROOT/libexec/lib/apt-repositories.sh"
+  uname() { echo Linux; }
+  grep() { return 1; } # Simulate a native Linux kernel.
+  OS_RELEASE_FILE="$TEST_ROOT/os-release"
+  printf 'ID=linuxmint\nVERSION_CODENAME=zena\nUBUNTU_CODENAME=noble\n' >"$OS_RELEASE_FILE"
+  detect_os
+  [ "$OS" = Ubuntu ]
+  [ "$(os_codename)" = noble ]
+
+  printf 'ID=linuxmint\nVERSION_CODENAME=gigi\n' >"$OS_RELEASE_FILE"
+  detect_os
+  [ "$OS" = Unsupported ]
+}
