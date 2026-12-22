@@ -33,7 +33,7 @@ echo "$*" >>"$CALLS"
   grep -Fxq "TARGET=\"EXEC:$STUB_BIN/tailscale nc box.tail.example.invalid 7297\"" "$CONFIG/box.env"
   grep -Fq 'TARGET="OPENSSL:100.64.0.2:443,commonname=mac-rex.tail.example.invalid,snihost=mac-rex.tail.example.invalid,verify=1,' "$CONFIG/mac-rex.env"
   grep -Fxq -- '--user enable --quiet rex-forward@box.service' "$CALLS"
-  [[ "$output" == *'box: Rex answers on 127.0.0.1:27301'* ]]
+  [[ "$output" == *'box: got an answer on 127.0.0.1:27301'* ]]
   [[ "$output" == *'rex hosts add "mac-rex" http://127.0.0.1:27302'* ]]
   [[ "$output" == *'sudo loginctl enable-linger'* ]]
   if grep -q 'loginctl enable-linger' "$CALLS"; then return 1; fi
@@ -44,17 +44,19 @@ echo "$*" >>"$CALLS"
   : >"$CALLS"
   run bash "$INSTALLER" --apply
   [ "$status" -eq 0 ]
-  if grep -q restart "$CALLS"; then return 1; fi
+  if grep -Eq -- '--user (stop|start)' "$CALLS"; then return 1; fi
   printf 'box 27309 server\nmac-rex 27302 app\n' >"$CONFIG/hosts"
   run bash "$INSTALLER" --apply
   [ "$status" -eq 0 ]
-  [ "$(grep restart "$CALLS")" = '--user restart rex-forward@box.service' ]
+  [ "$(grep -E -- '--user (stop|start)' "$CALLS")" = $'--user stop rex-forward@box.service\n--user start rex-forward@box.service' ]
 }
 
 @test "rex-forward removes dropped hosts and leaves other files alone" {
   bash "$INSTALLER" --apply
   echo 'PORT=1' >"$CONFIG/other.env"
   : >"$CONFIG/hosts"
+  # Removal must work while the tailnet is down.
+  stub_command tailscale 'exit 1'
   run bash "$INSTALLER" --apply
   [ "$status" -eq 0 ]
   grep -Fxq -- '--user disable --now rex-forward@box.service' "$CALLS"
@@ -63,13 +65,41 @@ echo "$*" >>"$CALLS"
   [ -e "$CONFIG/other.env" ]
 }
 
+@test "rex-forward keeps every forward when the list cannot be read" {
+  bash "$INSTALLER" --apply
+  : >"$CALLS"
+  stub_command tr 'exit 1'
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'cannot read'* ]]
+  [ -e "$CONFIG/box.env" ]
+  if grep -q disable "$CALLS"; then return 1; fi
+}
+
+@test "rex-forward stops a changed forward before writing its settings" {
+  bash "$INSTALLER" --apply
+  printf 'box 27309 server\n' >"$CONFIG/hosts"
+  stub_command systemctl 'if [[ "$*" == *" stop "* ]]; then cp "$XDG_CONFIG_HOME/rex-forward/box.env" "$TEST_ROOT/at-stop"; exit 1; fi'
+  run bash "$INSTALLER" --apply
+  [ "$status" -ne 0 ]
+  grep -Fxq 'PORT=27301' "$TEST_ROOT/at-stop"
+  grep -Fxq 'PORT=27301' "$CONFIG/box.env"
+}
+
+@test "rex-forward allows a host name that looks like another host's port" {
+  STATUS_JSON="${STATUS_JSON//mac-rex/27301}"
+  printf 'box 27301 server\n27301 27302 server\n' >"$CONFIG/hosts"
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+}
+
 @test "rex-forward check changes nothing" {
   run bash "$INSTALLER" --check
   [ "$status" -eq 0 ]
   [[ "$output" == *'would set up box on 127.0.0.1:27301'* ]]
   [ ! -e "$UNIT" ]
   [ ! -e "$CONFIG/box.env" ]
-  if grep -Eq 'reload|restart|enable|disable|curl' "$CALLS"; then return 1; fi
+  if grep -Eq 'reload|stop|start|enable|disable|curl' "$CALLS"; then return 1; fi
 }
 
 @test "rex-forward rejects a bad list before changing anything" {
@@ -112,7 +142,7 @@ echo "$*" >>"$CALLS"
 @test "rex-forward tells an unreachable host from a failed forward" {
   CURL_STATUS=7 LINGER=yes run bash "$INSTALLER" --apply
   [ "$status" -eq 0 ]
-  [[ "$output" == *'Rex did not answer'* ]]
+  [[ "$output" == *'nothing answered'* ]]
   [[ "$output" != *enable-linger* ]]
   ACTIVE_STATUS=3 run bash "$INSTALLER" --apply
   [ "$status" -eq 1 ]

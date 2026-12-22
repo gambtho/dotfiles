@@ -23,6 +23,9 @@ Rerun `make rex-forward` after editing the list or if an `app` host's Tailscale
 IP changes. Unchanged forwards keep their connections. Hosts taken off the list
 are removed; an empty list removes them all.
 
+Rex keeps its own copy of each address. Before giving a port to another host,
+run `rex hosts remove NAME` in PowerShell, or the old entry opens the new host.
+
 ## Good to know
 
 - Any program on the PC can use these ports to control your Rex sessions as

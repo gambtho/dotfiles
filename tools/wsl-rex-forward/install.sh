@@ -34,23 +34,30 @@ preflight() {
   systemctl --user show-environment >/dev/null || die 'systemd user services are not available'
 }
 
-# Read the whole list and resolve every host before anything is changed.
-read_hosts() {
-  local status suffix name port type extra line=0 seen=' ' ip
+load_tailnet() {
   status="$(tailscale status --json)" || die 'tailscale is not running'
   [[ "$(jq -r .BackendState <<<"$status")" == Running ]] || die 'sign in first: sudo tailscale up'
   suffix="$(jq -r '.MagicDNSSuffix // ""' <<<"$status")"
   [[ "$suffix" =~ ^[a-z0-9.-]+$ ]] || die 'the tailnet has no MagicDNS name'
+}
 
+# Read the whole list and resolve every host before anything is changed.
+read_hosts() {
+  local list status='' suffix='' name port type extra line=0 seen_names=' ' seen_ports=' ' ip
+  # An unreadable list must not look like an empty one, which removes everything.
+  list="$(tr -d '\r' <"$HOSTS_FILE")" || die "cannot read $HOSTS_FILE"
   while read -r name port type extra || [[ -n "$name" ]]; do
     line=$((line + 1))
     [[ -z "$name" || "$name" == '#'* ]] && continue
     [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ && -z "$extra" ]] || die "hosts line $line: expected NAME PORT server|app"
     [[ "$port" =~ ^[1-9][0-9]{3,4}$ ]] && ((port >= 1024 && port <= 65535)) ||
       die "hosts line $line: port must be 1024-65535"
-    [[ "$seen" != *" $name "* ]] || die "hosts line $line: $name is listed twice"
-    [[ "$seen" != *" $port "* ]] || die "hosts line $line: port $port is used twice"
-    seen="$seen$name $port "
+    [[ "$seen_names" != *" $name "* ]] || die "hosts line $line: $name is listed twice"
+    [[ "$seen_ports" != *" $port "* ]] || die "hosts line $line: port $port is used twice"
+    seen_names="$seen_names$name "
+    seen_ports="$seen_ports$port "
+    # An empty list never needs the tailnet, so removal works while it is down.
+    [[ -n "$status" ]] || load_tailnet
     ip="$(jq -r --arg dns "$name.$suffix." \
       '[.Peer[]? | select(.DNSName == $dns) | .TailscaleIPs[] | select(contains("."))][0] // ""' <<<"$status")"
     [[ -n "$ip" ]] || die "hosts line $line: $name is not in this tailnet"
@@ -63,7 +70,7 @@ read_hosts() {
     esac
     names+=("$name")
     ports+=("$port")
-  done < <(tr -d '\r' <"$HOSTS_FILE")
+  done <<<"$list"
 }
 
 find_stale() {
@@ -124,29 +131,36 @@ check() {
 }
 
 apply() {
-  local i name unit_changed=0 failed=0 results
-  local pids=()
+  local i unit_changed=0 failed=0 results
+  local pids=() changed=()
   for ((i = 0; i < ${#stale[@]}; i++)); do
     systemctl --user disable --now "rex-forward@${stale[i]}.service"
     rm -f "$CONFIG_DIR/${stale[i]}.env"
     say "removed ${stale[i]}"
   done
 
-  if ! unit_current; then
+  # Stop changed forwards before writing their files. If this run is cut short
+  # they stay stopped, and the next run starts them with the new settings.
+  # Unchanged forwards are left alone, so open Rex connections survive.
+  unit_current || unit_changed=1
+  for ((i = 0; i < ${#names[@]}; i++)); do
+    if ((unit_changed)) || ! env_current "$i" || ! active "${names[i]}"; then
+      systemctl --user stop "rex-forward@${names[i]}.service"
+      changed+=("$i")
+    fi
+  done
+  if ((unit_changed)); then
     mkdir -p "$UNIT_DIR"
     install -m 644 "$SCRIPT_DIR/systemd/$UNIT" "$UNIT_DIR/$UNIT"
-    unit_changed=1
   fi
   systemctl --user daemon-reload
 
-  # A restart drops open Rex connections, so only changed forwards restart.
+  for ((i = 0; i < ${#changed[@]}; i++)); do
+    env_file "${changed[i]}" >"$CONFIG_DIR/${names[changed[i]]}.env"
+    systemctl --user start "rex-forward@${names[changed[i]]}.service"
+  done
   for ((i = 0; i < ${#names[@]}; i++)); do
-    name="${names[i]}"
-    if ((unit_changed)) || ! env_current "$i" || ! active "$name"; then
-      env_file "$i" >"$CONFIG_DIR/$name.env"
-      systemctl --user restart "rex-forward@$name.service"
-    fi
-    systemctl --user enable --quiet "rex-forward@$name.service"
+    systemctl --user enable --quiet "rex-forward@${names[i]}.service"
   done
   ((${#names[@]})) || return 0
 
@@ -165,9 +179,9 @@ apply() {
       say "${names[i]}: forward failed; see journalctl --user -u rex-forward@${names[i]}" >&2
       failed=1
     elif [[ -e "$results/$i" ]]; then
-      say "${names[i]}: Rex answers on 127.0.0.1:${ports[i]}"
+      say "${names[i]}: got an answer on 127.0.0.1:${ports[i]}"
     else
-      say "${names[i]}: forward is up on 127.0.0.1:${ports[i]}, but Rex did not answer (is the host online?)" >&2
+      say "${names[i]}: forward is up on 127.0.0.1:${ports[i]}, but nothing answered (is the host online?)" >&2
     fi
   done
   rm -rf "$results"
