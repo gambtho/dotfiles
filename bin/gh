@@ -80,9 +80,24 @@ real_gh="$(find_real_gh)" || {
   exit 127
 }
 
+restore_linux_runtime_dir() {
+  local runtime="/run/user/$EUID" metadata owner mode
+  [ "${XDG_RUNTIME_DIR+x}" != x ] || return 0
+  metadata="$(stat -c '%u %f' -- "$runtime" 2>/dev/null)" || return 0
+  read -r owner mode <<<"$metadata"
+  # Inspect the entry itself (not a symlink target). Require a directory
+  # owned by this user, with neither group nor other write permission.
+  if [[ "$owner" = "$EUID" && "$mode" =~ ^[[:xdigit:]]{4}$ ]] &&
+    (((16#$mode & 0170022) == 0040000)); then
+    export XDG_RUNTIME_DIR="$runtime"
+  fi
+}
+
 exec_real_gh() {
   local helper="$IDENTITY_DOTFILES_ROOT/libexec/keyring"
   if [ "$(uname -s)" = Linux ] && [ -r "$helper" ] && [ -x /usr/bin/python3 ]; then
+    # Both the preflight and real gh need to reach the same session bus.
+    restore_linux_runtime_dir
     # The preflight must not consume stdin (Git's credential protocol, API input,
     # etc.) or prompt. Identity selection has already established the config.
     if ! /usr/bin/python3 "$helper" gh-check -- "$@" </dev/null; then
