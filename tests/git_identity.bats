@@ -1719,10 +1719,73 @@ import os, sys
 with open(os.environ['PREFLIGHT_LOG'], 'w') as stream:
     stream.write(os.environ.get('GH_CONFIG_DIR', 'unset') + '\n')
     stream.write(repr(sys.argv[1:]) + '\n')
+    stream.write('runtime=' + os.environ.get('XDG_RUNTIME_DIR', 'unset') + '\n')
     stream.write('stdin=' + sys.stdin.read())
 raise SystemExit(int(os.environ.get('PREFLIGHT_RESULT', '1')))
 EOF
   export PREFLIGHT_LOG="$TEST_ROOT/preflight"
+}
+
+setup_runtime_dir_test() {
+  [ "$(uname -s)" = Linux ] || skip "Linux runtime directory only"
+  setup_shim_repo "$TEST_ROOT/r" https://github.com/gambtho/repo.git
+  setup_keyring_preflight
+  export PREFLIGHT_RESULT=0 RUNTIME_FIXTURE="$TEST_ROOT/runtime"
+  mkdir -m 700 "$RUNTIME_FIXTURE"
+  unset XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
+  # Use real file metadata without depending on /run/user or changing owners.
+  cat >"$STUB_BIN/stat" <<'EOF'
+#!/usr/bin/env bash
+[[ $# -eq 4 && $4 = "/run/user/$EUID" ]] || exit 1
+metadata=$(/usr/bin/stat "$1" "$2" "$3" "$RUNTIME_FIXTURE") || exit
+printf '%s\n' "${RUNTIME_OWNER:-${metadata%% *}} ${metadata#* }"
+EOF
+  chmod +x "$STUB_BIN/stat"
+  printf '#!/bin/sh\nprintf "runtime=%%s\\n" "${XDG_RUNTIME_DIR-unset}"\n' >"$STUB_BIN/real/gh"
+  cd "$TEST_ROOT/r"
+}
+
+assert_runtime_dir() {
+  local expected="$1"
+  shift
+  run "$@" "$REPO_ROOT/bin/gh" auth git-credential get
+  [ "$status" -eq 0 ]
+  [ "$output" = "runtime=$expected" ]
+  grep -Fxq "runtime=$expected" "$PREFLIGHT_LOG"
+}
+
+@test "shim finds the Linux runtime directory when XDG_RUNTIME_DIR is unset" {
+  setup_runtime_dir_test
+  assert_runtime_dir "/run/user/$EUID" env -i HOME="$HOME" PATH="$PATH" DOTFILES="$DOTFILES" \
+    PREFLIGHT_RESULT="$PREFLIGHT_RESULT" PREFLIGHT_LOG="$PREFLIGHT_LOG" RUNTIME_FIXTURE="$RUNTIME_FIXTURE"
+}
+
+@test "shim preserves a set XDG_RUNTIME_DIR, including an empty value" {
+  setup_runtime_dir_test
+  assert_runtime_dir "$TEST_ROOT/custom runtime" env XDG_RUNTIME_DIR="$TEST_ROOT/custom runtime"
+  assert_runtime_dir '' env XDG_RUNTIME_DIR=
+}
+
+@test "shim leaves XDG_RUNTIME_DIR unset for a runtime directory owned by another user" {
+  setup_runtime_dir_test
+  assert_runtime_dir unset env RUNTIME_OWNER="$((EUID + 1))"
+}
+
+@test "shim does not use writable, missing, or non-directory runtime paths" {
+  setup_runtime_dir_test
+  chmod 720 "$RUNTIME_FIXTURE"
+  assert_runtime_dir unset
+  chmod 702 "$RUNTIME_FIXTURE"
+  assert_runtime_dir unset
+  rmdir "$RUNTIME_FIXTURE"
+  assert_runtime_dir unset
+  touch "$RUNTIME_FIXTURE"
+  chmod 700 "$RUNTIME_FIXTURE"
+  assert_runtime_dir unset
+  mv "$RUNTIME_FIXTURE" "$RUNTIME_FIXTURE.file"
+  mkdir -m 700 "$RUNTIME_FIXTURE.dir"
+  ln -s "$RUNTIME_FIXTURE.dir" "$RUNTIME_FIXTURE"
+  assert_runtime_dir unset
 }
 
 @test "keyring preflight covers default secondary unmapped outside and explicit config routes" {
