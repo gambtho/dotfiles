@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
-# Weekly worker cleanup: use the repository's native cache pruner, then remove
-# old test folders that are not protected, owned by this user or currently in use.
+# Weekly worker cache cleanup. Lane scratch has its own opt-in daily timer.
 set -euo pipefail
 
 usage() {
-  printf 'Usage: %s --apply [--home PATH] [--test-days DAYS]\n' "${0##*/}" >&2
+  printf 'Usage: %s --apply [--home PATH]\n' "${0##*/}" >&2
 }
 
 apply=false
 home=${HOME:-}
-test_days=14
 while (($# > 0)); do
   case "$1" in
     --apply)
@@ -22,18 +20,6 @@ while (($# > 0)); do
         exit 2
       }
       home=$2
-      shift 2
-      ;;
-    --test-days)
-      (($# >= 2)) || {
-        usage
-        exit 2
-      }
-      [[ $2 =~ ^[0-9]+$ ]] || {
-        usage
-        exit 2
-      }
-      test_days=$2
       shift 2
       ;;
     *)
@@ -61,41 +47,4 @@ if [[ ! -x "$cache_prune" ]]; then
   printf 'prune: native cache pruner is missing: %s.\n' "$cache_prune" >&2
   exit 1
 fi
-failed=0
-if ! DOTFILES_CACHE_PRUNE_SKIP_DOCKER=1 HOME="$home" "$cache_prune"; then
-  failed=1
-fi
-
-folder_in_use() {
-  local folder=$1 link target
-  for link in /proc/[0-9]*/cwd /proc/[0-9]*/exe; do
-    target=$(readlink "$link" 2>/dev/null) || continue
-    [[ "$target" == "$folder" || "$target" == "$folder/"* ]] && return 0
-  done
-  return 1
-}
-
-tests="$home/lanes-test"
-if [[ ! -d "$tests" || -L "$tests" || ! -O "$tests" ]]; then
-  exit "$failed"
-fi
-while IFS= read -r -d '' folder; do
-  [[ -O "$folder" ]] || {
-    printf 'prune: keeping test folder not owned by the caller: %s\n' "$folder"
-    continue
-  }
-  if ! recent=$(find -P "$folder" -xdev -type f -mtime "-$test_days" -print -quit 2>/dev/null); then
-    printf 'prune: keeping unreadable test folder %s\n' "$folder"
-    continue
-  fi
-  if [[ -n "$recent" || -e "$folder/.active" ]] || folder_in_use "$folder"; then
-    printf 'prune: keeping active test folder %s\n' "$folder"
-    continue
-  fi
-  printf 'prune: test folder %s\n' "$folder"
-  if ! rm -rf -- "$folder"; then
-    printf 'prune: could not remove %s.\n' "$folder" >&2
-    failed=1
-  fi
-done < <(find -P "$tests" -mindepth 1 -maxdepth 1 -type d -mtime "+$test_days" -print0)
-exit "$failed"
+DOTFILES_CACHE_PRUNE_SKIP_DOCKER=1 HOME="$home" "$cache_prune"

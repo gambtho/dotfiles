@@ -1,0 +1,8 @@
+[Unit]
+Description=Reclaim stale lane worker scratch
+
+[Service]
+Type=oneshot
+Nice=10
+EnvironmentFile=-%E/dotfiles-worker-scratch
+ExecStart=/usr/bin/python3 -I %h/.dotfiles/tools/lane-worker/scratch-cleanup.py --apply

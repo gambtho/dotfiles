@@ -62,7 +62,7 @@ unit_home="$home/.config/systemd/user"
 install -d -m 0755 "$unit_home"
 cat >"$unit_home/worker-vm-maintenance.service" <<'EOF'
 [Unit]
-Description=Prune age-qualified worker cache and test data
+Description=Prune worker caches
 
 [Service]
 Type=oneshot
@@ -72,7 +72,7 @@ ExecStart=%h/.dotfiles/tools/worker-vm/prune.sh --apply
 EOF
 cat >"$unit_home/worker-vm-maintenance.timer" <<'EOF'
 [Unit]
-Description=Weekly worker cache and test-folder pruning
+Description=Weekly worker cache pruning
 
 [Timer]
 OnCalendar=weekly

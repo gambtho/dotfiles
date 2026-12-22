@@ -144,6 +144,49 @@ minutes and write owner-only status to
 `worker-health.log` beside it. The timer remains opt-in and does not install or
 start anything on a real worker until the operator runs the target.
 
+## Worker scratch cleanup
+
+On a Linux worker, first preview the cleanup from the primary checkout as the
+worker account. Install the daily systemd user timer only when ready:
+
+```bash
+python3 -I ~/.dotfiles/tools/lane-worker/scratch-cleanup.py --dry-run
+bash ~/.dotfiles/tools/lane-worker/scratch-cleanup-timer.sh --check
+bash ~/.dotfiles/tools/lane-worker/scratch-cleanup-timer.sh --apply
+```
+
+Age defaults to seven days since the newest modification anywhere in the entry.
+Use `--days` for a manual run or put `LANE_SCRATCH_DAYS=14` in
+`~/.config/dotfiles-worker-scratch` (under `$XDG_CONFIG_HOME` if set) for the timer.
+If the worker uses a non-default lane registry, set `LANES_HOME` for both the
+preview and the timer. The timer logs to the user journal. It needs a running
+user manager; it does not configure linger. The worker bootstrap does not enable
+it. macOS has no cleanup agent: the health check's LaunchAgent does not provide a
+way to verify the required process view.
+
+Under `~/lanes-test` the script only removes immediate entries, not the scratch
+root itself. A bind mount at that root works as-is. Do not mount unrelated data
+inside the scratch tree: cleanup does not distinguish mount points. In `/tmp` it
+only considers `lanes-N` and `lanes-N-PID`, where both numbers are positive decimal
+integers without leading zeroes and `N` is a known, closed local task number. This
+matches the numbered lane scratch convention without matching generic temp names.
+
+The cleaner retains recent entries, trees with objects owned by another user,
+and trees with a top-level `.active` marker. It never follows symlinks in the
+scratch tree. It reads the worker registry and project task state without writing
+it, and skips all cleanup if that information cannot be read or validated. A task
+number still open in any local project protects matching entries. Unrecognized
+close records also keep their entries.
+
+The Linux check reads the worker account's process working directories, open
+files and mapped paths via `/proc`. It stops when an observable worker process
+cannot be inspected. It cannot see every process on the host or prevent a process
+from opening or moving an entry immediately after the check. If a tree changes or
+an unlink fails mid-entry, the cleaner stops deleting that entry. It does not
+restore files already removed. A later run checks the remaining tree again,
+including its age. Dry-run sizes are estimates from allocated blocks; hard-linked
+files are not counted, and the actual space recovered can differ.
+
 ## Sign-in afterwards
 
 The script never signs in or copies credentials. Skip GitHub sign-in on a

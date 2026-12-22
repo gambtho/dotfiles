@@ -294,41 +294,23 @@ EOF
   [[ "$output" == *"could not read"* ]]
 }
 
-@test "pruning preserves caches and active or in-use test folders" {
+@test "weekly cache pruning leaves lane scratch to its opt-in timer" {
   local old_cache="$TEST_ROOT/home/.cache/project/old" recent_cache="$TEST_ROOT/home/.cache/project/recent"
-  local old_test="$TEST_ROOT/home/lanes-test/old" active_test="$TEST_ROOT/home/lanes-test/active"
-  local recent_test="$TEST_ROOT/home/lanes-test/recent" deep_recent="$TEST_ROOT/home/lanes-test/deep-recent"
-  mkdir -p "$old_cache" "$(dirname "$recent_cache")" "$old_test" "$active_test" "$recent_test" "$deep_recent"
+  local old_test="$TEST_ROOT/home/lanes-test/old"
+  mkdir -p "$old_cache" "$(dirname "$recent_cache")" "$old_test"
   printf old >"$old_cache/file"
   printf recent >"$recent_cache"
   touch -d '40 days ago' "$old_cache/file"
   touch -d '20 days ago' "$old_test"
-  touch -d '20 days ago' "$active_test"
-  touch "$active_test/.active"
-  touch -d '20 days ago' "$active_test/.active" "$active_test"
-  mkdir -p "$deep_recent/nested"
-  printf recent >"$deep_recent/nested/output"
-  touch -d '20 days ago' "$deep_recent/nested" "$deep_recent"
-  mkdir -p "$TEST_ROOT/home/lanes-test/in-use"
-  touch -d '20 days ago' "$TEST_ROOT/home/lanes-test/in-use"
   ln -s "$REPO_ROOT" "$TEST_ROOT/home/.dotfiles"
   stub_command go ':'
   stub_command uv ':'
   stub_command npm ':'
   stub_command docker 'touch "$HOME/docker-called"'
-  bash -c 'cd "$1"; sleep 60' _ "$TEST_ROOT/home/lanes-test/in-use" &
-  busy_pid=$!
-  sleep .1
   bash "$SRC/prune.sh" --home "$TEST_ROOT/home" --apply
   [ -e "$old_cache/file" ]
   [ -e "$recent_cache" ]
-  [ ! -e "$old_test" ]
-  [ -e "$active_test" ]
-  [ -e "$deep_recent" ]
-  [ -e "$TEST_ROOT/home/lanes-test/in-use" ]
-  kill "$busy_pid"
-  wait "$busy_pid" 2>/dev/null || true
-  [ -e "$recent_test" ]
+  [ -d "$old_test" ]
   [ ! -e "$TEST_ROOT/home/docker-called" ]
 
   run bash "$SRC/prune.sh" --home / --apply

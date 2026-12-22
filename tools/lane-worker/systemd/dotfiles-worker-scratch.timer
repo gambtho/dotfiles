@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily lane worker scratch cleanup
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+Unit=dotfiles-worker-scratch.service
+
+[Install]
+WantedBy=timers.target

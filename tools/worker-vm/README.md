@@ -35,7 +35,7 @@ GitHub, model or Azure sign-in.
 | `configure-system.sh` | Worker-specific journal settings, maintenance timer and heavy slice setup |
 | `install-rex.sh` | Installs pinned Rex and enables its user units with a tailnet listener |
 | `disk-guard.sh` | Warns at 70%; refuses heavy work at 80% and all new work at 85% |
-| `prune.sh` | Weekly native cache cleanup and active-aware test-folder pruning |
+| `prune.sh` | Weekly native cache cleanup |
 
 ## Pick the image version
 
@@ -358,12 +358,9 @@ exit 2:
 The script warns at 70 percent used, refuses a new heavy workload at 80 percent,
 and refuses all new work at 85 percent. The weekly timer runs as `<ADMIN_USER>`.
 It uses the repository's native cache pruner for Go, uv and npm with Docker cleanup
-disabled for this worker timer, then scans only `~/lanes-test` for immediate child folders whose own mtime and regular files
-are all older than 14 days. A child with an `.active` marker, a recent deep file, a
-process whose working directory or executable is inside it, a symlinked root or a
-foreign owner is preserved. Docker images, containers and volumes are not removed
-by this timer; manage them through a separate, explicit heavy-worker maintenance
-decision. The pruning script does not touch Git worktrees or lane control state.
+turned off. It no longer removes test folders. Use the separate opt-in
+[worker scratch timer](../lane-worker/README.md#worker-scratch-cleanup) for old
+lane scratch. Manage Docker images, containers and volumes separately.
 
 Check the installed policy with:
 
