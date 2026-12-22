@@ -645,11 +645,11 @@ whether it has been applied:
 platforms/windows/wt-color-scheme.sh --check
 ```
 
-If several directories exist under `/mnt/c/Users` (Entra-joined machines
-usually carry service-account directories alongside the real one), discovery is
-ambiguous. Pick one with `--win-user NAME`, or set `WT_WINDOWS_USER` in
-`~/.localrc` (sourced by `core/shell/load-custom.zsh`) so the install phase
-resolves it unattended:
+Discovery considers only users under `/mnt/c/Users` who have a Windows Terminal
+`settings.json`, so service-account directories are skipped. If several users
+have one, discovery is ambiguous. Pick one with `--win-user NAME`, or set
+`WT_WINDOWS_USER` in `~/.localrc` (sourced by `core/shell/load-custom.zsh`) so
+the install phase resolves it unattended:
 
 ```bash
 echo 'export WT_WINDOWS_USER=yourname' >> ~/.localrc

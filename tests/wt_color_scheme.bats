@@ -150,10 +150,76 @@ JSON
   [[ "$output" == *"does not exist"* ]]
 }
 
+# ── Windows user discovery ───────────────────────────────────────────────────
+
+WT_STORE_DIR='AppData/Local/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState'
+
+# Pretend to be WSL, with a fake users root in place of /mnt/c/Users.
+fake_windows_users() {
+  stub_command uname 'printf "Linux\n"'
+  stub_command grep 'if [[ "${@: -1}" == /proc/version ]]; then exit 0; fi; exec /usr/bin/grep "$@"'
+  USERS_DIR="$TEST_ROOT/Users"
+  mkdir -p "$USERS_DIR/Public" "$USERS_DIR/Default"
+}
+
+add_terminal_user() {
+  mkdir -p "$USERS_DIR/$1/$WT_STORE_DIR"
+  write_bare_settings
+  cp "$SETTINGS" "$USERS_DIR/$1/$WT_STORE_DIR/settings.json"
+}
+
+run_discovery() {
+  run env -u WT_SETTINGS_PATH -u WT_WINDOWS_USER WT_USERS_ROOT="$USERS_DIR" \
+    bash "$(SCRIPT_PATH)" "$@" </dev/null
+}
+
+@test "service accounts without Windows Terminal do not make discovery ambiguous" {
+  fake_windows_users
+  add_terminal_user realuser
+  mkdir -p "$USERS_DIR/CodexSandboxOffline" "$USERS_DIR/WsiAccount" "$USERS_DIR/host_WsiAccount_\$"
+  # /mnt/c shows another account's profile as traversable but unreadable.
+  chmod 111 "$USERS_DIR/WsiAccount"
+
+  run_discovery
+  chmod 755 "$USERS_DIR/WsiAccount"
+  [ "$status" -eq 0 ]
+
+  run jq -r '.profiles.defaults.colorScheme' "$USERS_DIR/realuser/$WT_STORE_DIR/settings.json"
+  [[ "$output" == "Tokyo Night" ]]
+}
+
+@test "several Windows Terminal users still require a choice" {
+  fake_windows_users
+  add_terminal_user first
+  add_terminal_user second
+  mkdir -p "$USERS_DIR/WsiAccount"
+
+  run_discovery --check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Multiple Windows users found"* ]]
+  [[ "$output" != *"WsiAccount"* ]]
+
+  run_discovery --check --win-user second
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Users/second/"* ]]
+  [[ "$output" == *"Not applied"* ]]
+}
+
+@test "no Windows Terminal user is reported plainly" {
+  fake_windows_users
+  mkdir -p "$USERS_DIR/realuser"
+
+  run_discovery --check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"No Windows user with a Windows Terminal settings.json"* ]]
+
+  run_discovery --check --win-user realuser
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Could not find Windows Terminal settings.json for user realuser"* ]]
+}
+
 # ── Argument handling ────────────────────────────────────────────────────────
-# The Windows-user selection itself resolves against the real /mnt/c/Users, so
-# it cannot be faked here. What these cover is the parsing around it: the flag
-# is accepted in both spellings, a missing value is caught rather than
+# The flag is accepted in both spellings, a missing value is caught rather than
 # swallowing the next flag, and the help text stays in sync with the header.
 
 @test "--win-user is accepted in both spellings" {
