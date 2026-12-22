@@ -20,7 +20,9 @@ setup() {
   stub_command loginctl 'echo "loginctl $*" >>"$CALLS"; echo "${LINGER:-no}"'
   stub_command systemctl '
 echo "$*" >>"$CALLS"
-[[ "$*" != *is-active* ]] || exit "${ACTIVE_STATUS:-0}"'
+[[ "$*" != *is-active* ]] || exit "${ACTIVE_STATUS:-0}"
+# Like systemd, fail for a template that is not installed yet.
+[[ "$*" != *disable* || -e "$XDG_CONFIG_HOME/systemd/user/rex-forward@.service" ]]'
   printf '# mine\nbox 27301 server\r\nmac-rex  27302  app' >"$CONFIG/hosts"
 }
 
@@ -44,11 +46,11 @@ echo "$*" >>"$CALLS"
   : >"$CALLS"
   run bash "$INSTALLER" --apply
   [ "$status" -eq 0 ]
-  if grep -Eq -- '--user (stop|start)' "$CALLS"; then return 1; fi
+  if grep -Eq -- '--user (disable|start)' "$CALLS"; then return 1; fi
   printf 'box 27309 server\nmac-rex 27302 app\n' >"$CONFIG/hosts"
   run bash "$INSTALLER" --apply
   [ "$status" -eq 0 ]
-  [ "$(grep -E -- '--user (stop|start)' "$CALLS")" = $'--user stop rex-forward@box.service\n--user start rex-forward@box.service' ]
+  [ "$(grep -E -- '--user (disable|start)' "$CALLS")" = $'--user disable --now rex-forward@box.service\n--user start rex-forward@box.service' ]
 }
 
 @test "rex-forward removes dropped hosts and leaves other files alone" {
@@ -76,14 +78,27 @@ echo "$*" >>"$CALLS"
   if grep -q disable "$CALLS"; then return 1; fi
 }
 
-@test "rex-forward stops a changed forward before writing its settings" {
+@test "rex-forward disables a changed forward before writing its settings" {
   bash "$INSTALLER" --apply
   printf 'box 27309 server\n' >"$CONFIG/hosts"
-  stub_command systemctl 'if [[ "$*" == *" stop "* ]]; then cp "$XDG_CONFIG_HOME/rex-forward/box.env" "$TEST_ROOT/at-stop"; exit 1; fi'
+  stub_command systemctl 'if [[ "$*" == *" disable "* ]]; then cp "$XDG_CONFIG_HOME/rex-forward/box.env" "$TEST_ROOT/at-stop"; exit 1; fi'
   run bash "$INSTALLER" --apply
   [ "$status" -ne 0 ]
   grep -Fxq 'PORT=27301' "$TEST_ROOT/at-stop"
   grep -Fxq 'PORT=27301' "$CONFIG/box.env"
+}
+
+@test "rex-forward leaves a complete settings file when writing is cut short" {
+  bash "$INSTALLER" --apply
+  printf 'box 27309 server\nmac-rex 27302 app\n' >"$CONFIG/hosts"
+  stub_command mv 'exit 1'
+  run bash "$INSTALLER" --apply
+  [ "$status" -ne 0 ]
+  grep -Fxq 'PORT=27301' "$CONFIG/box.env"
+  rm "$STUB_BIN/mv"
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  grep -Fxq 'PORT=27309' "$CONFIG/box.env"
 }
 
 @test "rex-forward allows a host name that looks like another host's port" {

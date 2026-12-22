@@ -139,13 +139,14 @@ apply() {
     say "removed ${stale[i]}"
   done
 
-  # Stop changed forwards before writing their files. If this run is cut short
-  # they stay stopped, and the next run starts them with the new settings.
+  # Take changed forwards down before writing their files. If this run is cut
+  # short they stay down, even after a restart, until the next run.
   # Unchanged forwards are left alone, so open Rex connections survive.
   unit_current || unit_changed=1
   for ((i = 0; i < ${#names[@]}; i++)); do
     if ((unit_changed)) || ! env_current "$i" || ! active "${names[i]}"; then
-      systemctl --user stop "rex-forward@${names[i]}.service"
+      # On a first install there is no unit yet, and systemctl would fail.
+      [[ ! -e "$UNIT_DIR/$UNIT" ]] || systemctl --user disable --now "rex-forward@${names[i]}.service"
       changed+=("$i")
     fi
   done
@@ -156,7 +157,10 @@ apply() {
   systemctl --user daemon-reload
 
   for ((i = 0; i < ${#changed[@]}; i++)); do
-    env_file "${changed[i]}" >"$CONFIG_DIR/${names[changed[i]]}.env"
+    # Rename into place: a partly written file would lack the marker, and the
+    # next run would refuse to touch it.
+    env_file "${changed[i]}" >"$CONFIG_DIR/.new"
+    mv -f "$CONFIG_DIR/.new" "$CONFIG_DIR/${names[changed[i]]}.env"
     systemctl --user start "rex-forward@${names[changed[i]]}.service"
   done
   for ((i = 0; i < ${#names[@]}; i++)); do
