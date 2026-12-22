@@ -23,16 +23,17 @@
 # Profiles that set their own "colorScheme" are left alone -- an explicit
 # per-profile choice outranks the default. The "Tmux" profile is one of these.
 #
-# Windows user: a single directory under /mnt/c/Users is used automatically.
-# When several exist -- an Entra/AzureAD machine typically carries a couple of
-# service-account directories alongside the real one -- pick with --win-user or
-# $WT_WINDOWS_USER (the same variable the profiles script reads). Only when
+# Windows user: only directories under /mnt/c/Users that hold a Windows Terminal
+# settings.json count, which skips service accounts (Entra/AzureAD, WSI, the
+# Codex sandbox). A single match is used automatically. For several, pick with
+# --win-user or $WT_WINDOWS_USER (read by the profiles script too). Only when
 # neither is supplied *and* stdin is a terminal does this prompt. A
 # non-interactive run fails with that instruction rather than tripping over the
 # unset variable `select` leaves behind, which is what lets bin/dot-install call
 # this unattended.
 #
-# Testing hook: WT_SETTINGS_PATH overrides settings.json discovery.
+# Testing hooks: WT_SETTINGS_PATH overrides settings.json discovery, and
+# WT_USERS_ROOT replaces /mnt/c/Users.
 
 set -euo pipefail
 
@@ -129,20 +130,38 @@ else
   detect_os
   [[ "$OS" == WSL ]] || die "Not inside WSL. Run this from a WSL shell."
 
+  USERS_ROOT="${WT_USERS_ROOT:-/mnt/c/Users}"
+
+  # Print the user's Windows Terminal settings.json, or fail if there is none.
+  # A service account's unreadable profile counts as having none.
+  find_settings() {
+    local app_data="$USERS_ROOT/$1/AppData/Local" candidate
+    for candidate in \
+      "$app_data/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json" \
+      "$app_data/Packages/Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe/LocalState/settings.json" \
+      "$app_data/Microsoft/Windows Terminal/settings.json"; do
+      if [[ -f "$candidate" ]]; then
+        printf '%s\n' "$candidate"
+        return 0
+      fi
+    done
+    return 1
+  }
+
   if [[ -n "$WIN_USER_CHOICE" ]]; then
     WIN_USER="$WIN_USER_CHOICE"
-    [[ -d "/mnt/c/Users/$WIN_USER" ]] ||
-      die "No such Windows user directory: /mnt/c/Users/$WIN_USER"
+    [[ -d "$USERS_ROOT/$WIN_USER" ]] ||
+      die "No such Windows user directory: $USERS_ROOT/$WIN_USER"
   else
     declare -a CANDIDATES=()
     while IFS= read -r -d '' name; do
-      CANDIDATES+=("$name")
+      if find_settings "$name" >/dev/null; then CANDIDATES+=("$name"); fi
     done < <(
-      find /mnt/c/Users -mindepth 1 -maxdepth 1 -type d \
+      find "$USERS_ROOT" -mindepth 1 -maxdepth 1 -type d \
         -not -iname Public -not -iname Default -not -iname 'Default User' -not -iname 'All Users' \
         -printf '%f\0' 2>/dev/null
     )
-    [[ ${#CANDIDATES[@]} -gt 0 ]] || die "No Windows user directory found under /mnt/c/Users."
+    [[ ${#CANDIDATES[@]} -gt 0 ]] || die "No Windows user with a Windows Terminal settings.json found under $USERS_ROOT."
     if [[ ${#CANDIDATES[@]} -eq 1 ]]; then
       WIN_USER="${CANDIDATES[0]}"
     elif [[ ! -t 0 ]]; then
@@ -159,18 +178,8 @@ else
     fi
   fi
 
-  LOCAL_PKGS="/mnt/c/Users/$WIN_USER/AppData/Local/Packages"
-  SETTINGS=""
-  for candidate in \
-    "$LOCAL_PKGS/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json" \
-    "$LOCAL_PKGS/Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe/LocalState/settings.json" \
-    "/mnt/c/Users/$WIN_USER/AppData/Local/Microsoft/Windows Terminal/settings.json"; do
-    if [[ -f "$candidate" ]]; then
-      SETTINGS="$candidate"
-      break
-    fi
-  done
-  [[ -n "$SETTINGS" ]] || die "Could not find Windows Terminal settings.json for user $WIN_USER."
+  SETTINGS="$(find_settings "$WIN_USER")" ||
+    die "Could not find Windows Terminal settings.json for user $WIN_USER."
 fi
 
 info "settings.json: $SETTINGS"
