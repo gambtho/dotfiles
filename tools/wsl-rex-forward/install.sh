@@ -28,7 +28,7 @@ managed() { [[ -f "$1" && ! -L "$1" && "$(head -n 1 "$1")" == "$MARKER" ]]; }
 preflight() {
   local tool
   grep -qi microsoft "$OSRELEASE" 2>/dev/null || die 'this is only for WSL'
-  for tool in socat tailscale jq curl systemctl; do
+  for tool in socat tailscale jq curl flock systemctl; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool is missing; run dot-install first"
   done
   systemctl --user show-environment >/dev/null || die 'systemd user services are not available'
@@ -223,6 +223,11 @@ if [[ ! -f "$HOSTS_FILE" ]]; then
   say "not set up; copy $SCRIPT_DIR/hosts.example to $HOSTS_FILE and edit it"
   [[ "$1" == --check ]]
   exit
+fi
+if [[ "$1" == --apply ]]; then
+  # Held until exit, so two runs cannot act on different versions of the list.
+  exec 9<"$CONFIG_DIR"
+  flock -n 9 || die 'another run is in progress'
 fi
 read_hosts
 find_stale

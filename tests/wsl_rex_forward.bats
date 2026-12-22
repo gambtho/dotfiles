@@ -80,12 +80,22 @@ echo "$*" >>"$CALLS"
 
 @test "rex-forward disables a changed forward before writing its settings" {
   bash "$INSTALLER" --apply
-  printf 'box 27309 server\n' >"$CONFIG/hosts"
+  printf 'box 27309 server\nmac-rex 27302 app\n' >"$CONFIG/hosts"
   stub_command systemctl 'if [[ "$*" == *" disable "* ]]; then cp "$XDG_CONFIG_HOME/rex-forward/box.env" "$TEST_ROOT/at-stop"; exit 1; fi'
   run bash "$INSTALLER" --apply
   [ "$status" -ne 0 ]
   grep -Fxq 'PORT=27301' "$TEST_ROOT/at-stop"
   grep -Fxq 'PORT=27301' "$CONFIG/box.env"
+}
+
+@test "rex-forward refuses to run twice at once" {
+  exec 8<"$CONFIG"
+  flock -n 8
+  run bash "$INSTALLER" --apply
+  exec 8<&-
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'another run is in progress'* ]]
+  [ ! -e "$UNIT" ]
 }
 
 @test "rex-forward leaves a complete settings file when writing is cut short" {
