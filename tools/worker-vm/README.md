@@ -236,8 +236,9 @@ for controller GitHub mode before bootstrap, so dotfiles do not add GitHub or
 Gist credential helpers. The lane-worker installer exposes mise's `node`, `npm`,
 and `npx` in `~/.local/bin`, where worker enrollment can find them without mise's
 shell setup. Rex logs warnings and errors, not per-request INFO. On an existing
-worker, rerun `bash tools/worker-vm/install-rex.sh` as the worker user, then
-run `make rex-restart` once its lane sessions are idle.
+worker, `dot-update` refreshes the Rex drop-in without restarting the service.
+If it reports a pending restart, run `make rex-restart` once the lane sessions
+are idle.
 
 Before the lane-worker install, cloud-init runs the same reviewed
 Claude Code installer used by the coordinator VM and re-pins the skills plugin.

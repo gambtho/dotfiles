@@ -163,6 +163,126 @@ make_old_rex() {
   [ ! -L "$HOME/.local/bin/rex-open" ]
 }
 
+run_rex_update_phase() {
+  local role
+  mkdir -p "$FIXTURE/bin"
+  cp "$REPO_ROOT/bin/dot-install" "$FIXTURE/bin/"
+  : >"$FIXTURE/libexec/common.sh" # No other provisioning phases run in this fixture.
+  cp "$REPO_ROOT/libexec/lib/"{wsl-packages,tool-path}.sh "$FIXTURE/libexec/lib/"
+  for role in worker-vm coordinator-vm; do
+    mkdir -p "$FIXTURE/tools/$role"
+    cp "$REPO_ROOT/tools/$role/rex.service.conf" "$FIXTURE/tools/$role/"
+  done
+  run env INSTALL_SOURCE_ONLY=1 DOTFILES_REX_PROVISIONING=0 bash -c '
+    source "$1/bin/dot-install"
+    PROFILE=server
+    setup_rex
+  ' _ "$FIXTURE"
+}
+
+@test "Rex updates replace stale worker and coordinator drop-ins without starting or restarting Rex" {
+  local role drop_in source
+  export XDG_CONFIG_HOME="$HOME/config with spaces"
+  export DROP_IN SOURCE
+  local drop_in_dir="$XDG_CONFIG_HOME/systemd/user/rex.service.d"
+  mkdir -p "$drop_in_dir" "$HOME/.config/systemd/user"
+  touch "$HOME/.config/systemd/user/worker-vm-maintenance.timer"
+  cp "$TEST_ROOT/archive/rex" "$HOME/.local/bin/rex"
+  stub_command systemctl '
+    printf "%s\n" "$*" >>"$CALLS"
+    [[ "$*" == "--user daemon-reload" ]] && cmp -s "$SOURCE" "$DROP_IN"
+  '
+
+  for role in worker-vm coordinator-vm; do
+    case "$role" in
+      worker-vm) drop_in=tailnet.conf ;;
+      coordinator-vm) drop_in=50-coordinator-vm.conf ;;
+    esac
+    SOURCE="$REPO_ROOT/tools/$role/rex.service.conf"
+    DROP_IN="$drop_in_dir/$drop_in"
+    sed 's/ --log-level warn//' "$SOURCE" >"$DROP_IN"
+    : >"$CALLS"
+
+    run_rex_update_phase
+    [ "$status" -eq 0 ]
+    cmp "$SOURCE" "$DROP_IN"
+    [ "$(<"$CALLS")" = '--user daemon-reload' ]
+    [ "$(grep -c '^Rex restart pending:' <<<"$output")" -eq 1 ]
+    rm "$DROP_IN"
+  done
+}
+
+@test "Rex updates leave an unchanged drop-in alone and do not reload or print a restart notice" {
+  local drop_in_dir="$XDG_CONFIG_HOME/systemd/user/rex.service.d"
+  mkdir -p "$drop_in_dir"
+  cp "$TEST_ROOT/archive/rex" "$HOME/.local/bin/rex"
+  cp "$REPO_ROOT/tools/coordinator-vm/rex.service.conf" "$drop_in_dir/50-coordinator-vm.conf"
+  ln "$drop_in_dir/50-coordinator-vm.conf" "$TEST_ROOT/original"
+
+  run_rex_update_phase
+  [ "$status" -eq 0 ]
+  [ "$drop_in_dir/50-coordinator-vm.conf" -ef "$TEST_ROOT/original" ]
+  [ ! -s "$CALLS" ]
+  [[ "$output" != *'Rex restart pending:'* ]]
+}
+
+@test "Rex updates restore a missing worker VM drop-in and print one notice when the binary also changes" {
+  local unit_dir="$XDG_CONFIG_HOME/systemd/user"
+  mkdir -p "$unit_dir"
+  touch "$unit_dir/rex.service" "$unit_dir/worker-vm-maintenance.timer"
+  make_old_rex
+  stub_command systemctl 'printf "systemctl %s\n" "$*" >>"$CALLS"; [[ "$*" == "--user daemon-reload" ]]'
+
+  run_rex_update_phase
+  [ "$status" -eq 0 ]
+  cmp "$REPO_ROOT/tools/worker-vm/rex.service.conf" "$unit_dir/rex.service.d/tailnet.conf"
+  [ "$(grep '^systemctl ' "$CALLS")" = 'systemctl --user daemon-reload' ]
+  [ "$(grep -c '^Rex restart pending:' <<<"$output")" -eq 1 ]
+  [[ "$output" == *'Installed Rex 1.0.1'* ]]
+}
+
+@test "Rex updates leave a standalone server's custom tailnet drop-in alone" {
+  local drop_in_dir="$XDG_CONFIG_HOME/systemd/user/rex.service.d"
+  mkdir -p "$drop_in_dir"
+  cp "$TEST_ROOT/archive/rex" "$HOME/.local/bin/rex"
+  # Even recognizable worker-style arguments do not make this a worker VM.
+  printf 'ExecStart=/opt/rex server run --tailscale-hostname %%l-rex\n' >"$drop_in_dir/tailnet.conf"
+
+  run_rex_update_phase
+  [ "$status" -eq 0 ]
+  [ "$(<"$drop_in_dir/tailnet.conf")" = 'ExecStart=/opt/rex server run --tailscale-hostname %l-rex' ]
+  [ ! -s "$CALLS" ]
+  [[ "$output" != *'Rex restart pending:'* ]]
+}
+
+@test "Rex updates retry a failed reload without rewriting the new configuration" {
+  local drop_in_dir="$XDG_CONFIG_HOME/systemd/user/rex.service.d"
+  local drop_in="$drop_in_dir/50-coordinator-vm.conf"
+  mkdir -p "$drop_in_dir"
+  printf 'stale\n' >"$drop_in"
+  cp "$TEST_ROOT/archive/rex" "$HOME/.local/bin/rex"
+  stub_command systemctl 'printf "%s\n" "$*" >>"$CALLS"; exit 1'
+
+  run_rex_update_phase
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'reload failed. Rerun dot-update'* ]]
+  cmp "$REPO_ROOT/tools/coordinator-vm/rex.service.conf" "$drop_in"
+  ln "$drop_in" "$TEST_ROOT/published"
+
+  stub_command systemctl 'printf "%s\n" "$*" >>"$CALLS"; [[ "$*" == "--user daemon-reload" ]]'
+  run_rex_update_phase
+  [ "$status" -eq 0 ]
+  [ "$drop_in" -ef "$TEST_ROOT/published" ]
+  [ "$(grep -c '^Rex restart pending:' <<<"$output")" -eq 1 ]
+  [ "$(<"$CALLS")" = $'--user daemon-reload\n--user daemon-reload' ]
+
+  : >"$CALLS"
+  run_rex_update_phase
+  [ "$status" -eq 0 ]
+  [ ! -s "$CALLS" ]
+  [[ "$output" != *'Rex restart pending:'* ]]
+}
+
 stub_restart_rex() {
   mkdir -p "$HOME/.local/bin"
   cat >"$HOME/.local/bin/rex" <<'REX'

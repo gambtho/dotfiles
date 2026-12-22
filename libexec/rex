@@ -9,7 +9,7 @@ source "$ROOT/libexec/lib/artifacts.sh"
 source "$ROOT/config/versions.env"
 
 usage() {
-  printf 'Usage: %s {install|uninstall|restart}\n' "${0##*/}" >&2
+  printf 'Usage: %s {install [--refresh-drop-in]|uninstall|restart}\n' "${0##*/}" >&2
 }
 
 die() {
@@ -78,7 +78,46 @@ install_rex() {
     die "installed Rex did not report version $REX_VERSION."
   install_rex_open
   printf 'Installed Rex %s into %s.\n' "$REX_VERSION" "$HOME/.local/bin/rex"
-  printf 'Rex restart pending: run make -C %s rex-restart when lane windows are idle.\n' "$ROOT"
+  restart_pending=true
+}
+
+refresh_rex_drop_in() {
+  [[ "$(rex_os)" == Linux ]] || return 0
+  local unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+  local drop_in_dir="$unit_dir/rex.service.d" role name source destination pending staged
+  # Both VM recipes use the server profile. The coordinator drop-in has a
+  # dedicated name; the worker's generic tailnet.conf needs the VM's user timer
+  # as proof of ownership. Worker provisioning writes that timer under ~/.config
+  # even when Rex uses XDG_CONFIG_HOME.
+  if [[ -f "$drop_in_dir/50-coordinator-vm.conf" ]]; then
+    role=coordinator-vm name=50-coordinator-vm.conf
+  elif [[ -f "$HOME/.config/systemd/user/worker-vm-maintenance.timer" ]] &&
+    [[ -f "$unit_dir/rex.service" || -f "$drop_in_dir/tailnet.conf" ]]; then
+    role=worker-vm name=tailnet.conf
+  elif [[ -f "$unit_dir/rex.service" && -d /etc/coordinator-vm ]]; then
+    role=coordinator-vm name=50-coordinator-vm.conf
+  else
+    return 0
+  fi
+
+  source="$ROOT/tools/$role/rex.service.conf"
+  destination="$drop_in_dir/$name"
+  pending="$drop_in_dir/.dotfiles-rex-reload-pending"
+  if [[ ! -f "$destination" ]] || ! cmp -s "$source" "$destination"; then
+    # Mark before publication so a failed or interrupted reload is retried
+    # even if the on-disk config already matches on the next update.
+    mkdir -p -- "$pending"
+    staged=$(mktemp "$drop_in_dir/.rex.XXXXXX")
+    if ! install -m 0644 -- "$source" "$staged" || ! publish_staged_file "$staged" "$destination"; then
+      rm -f -- "$staged"
+      die "could not install the Rex drop-in: $destination"
+    fi
+  fi
+  [[ -d "$pending" ]] || return 0
+  XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" systemctl --user daemon-reload ||
+    die 'Rex drop-in written, but the reload failed. Rerun dot-update to retry before restarting Rex.'
+  rmdir -- "$pending"
+  restart_pending=true
 }
 
 # Binary-only cleanup; do not stop Rex or remove its service or state.
@@ -159,11 +198,18 @@ restart_rex() {
 
 case "${1:-}" in
   install)
-    [[ $# -eq 1 ]] || {
+    [[ $# -eq 1 || $# -eq 2 && "$2" == --refresh-drop-in ]] || {
       usage
       exit 2
     }
+    restart_pending=false
     install_rex
+    if [[ $# -eq 2 ]]; then
+      refresh_rex_drop_in
+    fi
+    if [[ "$restart_pending" == true ]]; then
+      printf 'Rex restart pending: run make -C %s rex-restart when lane windows are idle.\n' "$ROOT"
+    fi
     ;;
   uninstall)
     [[ $# -eq 1 ]] || {
