@@ -300,7 +300,11 @@ case "$*" in
     printf '%s\n' 'rex server stop --if-idle' >>"$CALLS"
     exit "${REX_STOP_STATUS:-0}" ;;
   "api call server.version")
-    printf '{"version":"%s"}\n' "${REX_API_VERSION:-1.0.1}" ;;
+    if [[ -n "${REX_API_RESPONSE:-}" ]]; then
+      printf '%s\n' "$REX_API_RESPONSE"
+    else
+      printf '%s\n' '{"rex_version":"1.0.1"}'
+    fi ;;
   "server status --json")
     if [[ -n "${REX_STATUS:-}" ]]; then
       printf '%s\n' "$REX_STATUS"
@@ -389,9 +393,43 @@ REX
   [ "$(sed -n '2p' "$CALLS")" = '--user restart rex.service' ]
 }
 
-@test "rex restart refuses a stale version elsewhere in server status" {
+@test "rex restart preserves the idle guard and explains how to disconnect a desktop link" {
   stub_restart_rex
-  export REX_SESSIONS='[]' REX_API_VERSION=0.9.0
+  export REX_SESSIONS='[]' REX_STOP_STATUS=1
+
+  run env FORCE=0 bash "$FIXTURE/libexec/rex" restart
+
+  [ "$status" -eq 1 ]
+  [ "$(<"$CALLS")" = 'rex server stop --if-idle' ]
+  [[ "$output" == *'quit the Rex app there'*'stop its local Rex server'* ]]
+}
+
+@test "rex restart refuses when the server cannot perform an atomic idle stop" {
+  stub_restart_rex
+  export REX_SESSIONS='[]' REX_STOP_STATUS=4
+
+  run env FORCE=0 bash "$FIXTURE/libexec/rex" restart
+
+  [ "$status" -eq 1 ]
+  [ "$(<"$CALLS")" = 'rex server stop --if-idle' ]
+  [[ "$output" == *'Could not confirm an idle stop'* ]]
+  [[ "$output" != *'quit the Rex app'* ]]
+}
+
+@test "rex restart accepts the legacy version field when the current field is absent" {
+  stub_restart_rex
+  export REX_API_RESPONSE='{"version":"1.0.1"}'
+
+  run env FORCE=0 bash "$FIXTURE/libexec/rex" restart
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"server and tailnet listener are ready"* ]]
+}
+
+@test "rex restart rejects a stale current version even if a legacy field matches" {
+  stub_restart_rex
+  export REX_SESSIONS='[]' REX_API_RESPONSE='{"rex_version":"0.9.0","version":"1.0.1"}'
+  stub_command sleep ':'
 
   run bash "$FIXTURE/libexec/rex" restart
 

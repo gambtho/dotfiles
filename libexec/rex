@@ -174,14 +174,19 @@ restart_rex() {
       count=$(jq -r '(if type == "array" then . else .windows end) | length' <<<"$windows")
       [[ "$count" == 0 ]] || die "open windows in the $label Rex session; stop or move them before restarting (or use FORCE=1)."
     done < <(session_rows "$sessions")
-    env -u REX_SERVER "$HOME/.local/bin/rex" server stop --if-idle ||
-      die 'Rex became active after the guard check; refusing to restart.'
+    env -u REX_SERVER "$HOME/.local/bin/rex" server stop --if-idle || {
+      if [[ $? == 1 ]]; then
+        die 'Rex did not stop. Close any remaining sessions and disconnect Rex clients before retrying.' \
+          'A desktop can stay connected in the background: quit the Rex app there and, after saving any desktop work, stop its local Rex server if it is still connected.'
+      fi
+      die 'Could not confirm an idle stop; refusing to restart Rex.'
+    }
   fi
 
   systemctl --user restart rex.service
   for _ in 1 2 3 4 5 6 7 8 9 10; do
     if server_version=$(env -u REX_SERVER "$HOME/.local/bin/rex" api call server.version 2>/dev/null) &&
-      jq -e --arg version "$REX_VERSION" '.version == $version' <<<"$server_version" >/dev/null 2>&1 &&
+      jq -e --arg version "$REX_VERSION" '(.rex_version // .version) == $version' <<<"$server_version" >/dev/null 2>&1 &&
       status=$(env -u REX_SERVER "$HOME/.local/bin/rex" server status --json 2>/dev/null) &&
       jq -e '
         ( [.. | strings | select(test("tailnet[^[:space:]]*:7297($|[/?#])"))] | length > 0 ) or
