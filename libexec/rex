@@ -116,7 +116,10 @@ refresh_rex_drop_in() {
   [[ -d "$pending" ]] || return 0
   XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" systemctl --user daemon-reload ||
     die 'Rex drop-in written, but the reload failed. Rerun dot-update to retry before restarting Rex.'
-  rmdir -- "$pending"
+  # An overlapping refresh may have already cleared the marker.
+  if ! rmdir -- "$pending" 2>/dev/null && [[ -e "$pending" || -L "$pending" ]]; then
+    die "could not clear the Rex reload marker: $pending"
+  fi
   restart_pending=true
 }
 

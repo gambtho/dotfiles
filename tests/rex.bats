@@ -283,6 +283,39 @@ run_rex_update_phase() {
   [[ "$output" != *'Rex restart pending:'* ]]
 }
 
+@test "Rex updates succeed if an overlapping reload already removed the pending marker" {
+  local drop_in_dir="$XDG_CONFIG_HOME/systemd/user/rex.service.d"
+  local drop_in="$drop_in_dir/50-coordinator-vm.conf"
+  export PENDING="$drop_in_dir/.dotfiles-rex-reload-pending"
+  mkdir -p "$drop_in_dir"
+  printf 'stale\n' >"$drop_in"
+  cp "$TEST_ROOT/archive/rex" "$HOME/.local/bin/rex"
+  # Model another update clearing the shared marker while this one reloads.
+  stub_command systemctl '[[ "$*" == "--user daemon-reload" ]] && rmdir -- "$PENDING"'
+
+  run_rex_update_phase
+  [ "$status" -eq 0 ]
+  cmp "$REPO_ROOT/tools/coordinator-vm/rex.service.conf" "$drop_in"
+  [ ! -e "$PENDING" ]
+  [ "$(grep -c '^Rex restart pending:' <<<"$output")" -eq 1 ]
+  [[ "$output" != *'rmdir:'* ]]
+}
+
+@test "Rex updates report a cleanup error if the pending marker still exists" {
+  local drop_in_dir="$XDG_CONFIG_HOME/systemd/user/rex.service.d"
+  export PENDING="$drop_in_dir/.dotfiles-rex-reload-pending"
+  mkdir -p "$PENDING"
+  touch "$PENDING/unexpected"
+  cp "$REPO_ROOT/tools/coordinator-vm/rex.service.conf" "$drop_in_dir/50-coordinator-vm.conf"
+  cp "$TEST_ROOT/archive/rex" "$HOME/.local/bin/rex"
+  stub_command systemctl '[[ "$*" == "--user daemon-reload" ]]'
+
+  run_rex_update_phase
+  [ "$status" -eq 1 ]
+  [ -f "$PENDING/unexpected" ]
+  [[ "$output" == *'could not clear the Rex reload marker'* ]]
+}
+
 stub_restart_rex() {
   mkdir -p "$HOME/.local/bin"
   cat >"$HOME/.local/bin/rex" <<'REX'
