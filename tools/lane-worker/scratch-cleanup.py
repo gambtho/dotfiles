@@ -161,7 +161,11 @@ def thread_identity(thread):
     return fields[19], fields[0]  # starttime, state
 
 
-def use_link(link, paths, inodes):
+def file_key(st):
+    return st.st_dev, st.st_ino
+
+
+def use_link(link, paths, files):
     try:
         target = os.readlink(link)
     except FileNotFoundError:
@@ -170,7 +174,7 @@ def use_link(link, paths, inodes):
         paths.add(target.removesuffix(" (deleted)"))
         paths.add(target)  # a real filename can also end in " (deleted)"
         try:
-            inodes.add(link.stat().st_ino)
+            files.add(file_key(link.stat()))
         except FileNotFoundError:
             pass  # The handle was closed after readlink; its path is still tracked.
     return True
@@ -178,7 +182,7 @@ def use_link(link, paths, inodes):
 
 def process_use(proc, uid):
     """Snapshot worker-UID cwd, handles and maps; never hide opaque live tasks."""
-    paths, inodes = set(), set()
+    paths, files = set(), set()
     for pid in proc.iterdir():
         if not pid.name.isascii() or not pid.name.isdecimal():
             continue
@@ -204,10 +208,10 @@ def process_use(proc, uid):
                     raise Keep(f"thread {thread.name} has invalid UID data")
                 if uid not in map(int, uids[0]):
                     continue
-                if not use_link(thread / "cwd", paths, inodes):
+                if not use_link(thread / "cwd", paths, files):
                     raise FileNotFoundError(thread / "cwd")
                 for link in (thread / "fd").iterdir():
-                    use_link(link, paths, inodes)
+                    use_link(link, paths, files)
                 with (thread / "maps").open("rb") as maps:
                     for line in maps:
                         fields = line.rstrip(b"\n").split(None, 5)
@@ -218,7 +222,8 @@ def process_use(proc, uid):
                             for spelling in (target, target.replace(r"\012", "\n")):
                                 paths.update((spelling, spelling.removesuffix(" (deleted)")))
                             if inode := int(fields[4]):
-                                inodes.add(inode)
+                                major, minor = fields[3].split(b":")
+                                files.add((os.makedev(int(major, 16), int(minor, 16)), inode))
                 if thread_identity(thread)[0] != start:
                     raise Keep(f"thread {thread.name} was replaced during inspection")
             except FileNotFoundError:
@@ -231,7 +236,7 @@ def process_use(proc, uid):
                 if after == start and state in (b"Z", b"X", b"x"):
                     continue
                 raise Keep(f"thread {thread.name} changed or has an unreadable process view") from None
-    return paths, inodes
+    return paths, files
 
 
 def info(parent, name):
@@ -239,7 +244,7 @@ def info(parent, name):
 
 
 def identity(st):
-    return st.st_ino, st.st_uid, st.st_mode  # No device or mount-point comparison.
+    return st.st_ino, st.st_uid, st.st_mode
 
 
 def fingerprint(st):
@@ -254,41 +259,71 @@ class Entry:
     size: int
 
 
-def inspect(parent, name, cutoff, uid, *, top=False):
+def mount_id(fd):
+    # Linux reports the mount of the opened object, including same-device
+    # bind mounts. Never infer a mount boundary from st_dev.
+    with open(f"/proc/self/fdinfo/{fd}", "rb") as stream:
+        for line in stream:
+            if line.startswith(b"mnt_id:\t"):
+                return int(line.split()[1])
+    raise Keep("could not determine scratch mount identity")
+
+
+def check_mount(fd, root_mount):
+    if mount_id(fd) != root_mount:
+        raise Keep("mount point below a scratch root")
+
+
+def check_leaf_mount(parent, name, root_mount):
+    fd = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=parent)
+    try:
+        check_mount(fd, root_mount)
+    finally:
+        os.close(fd)
+
+
+def inspect(parent, name, cutoff, uid, root_mount, *, top=False):
     st = info(parent, name)
     if st.st_uid != uid or st.st_mtime_ns >= cutoff:
         raise Keep("recent or not owned by the worker")
+    # /proc fd links for bound Unix sockets do not show the pathname.
+    # Keep even stale socket entries rather than guessing whether one is bound.
+    if stat.S_ISSOCK(st.st_mode):
+        raise Keep("entry contains a Unix socket")
     children = ()
     is_dir = stat.S_ISDIR(st.st_mode)
     if is_dir:
         if st.st_mode & 0o002:
             raise Keep("world-writable directory")
         with directory(name, parent) as fd:
+            check_mount(fd, root_mount)
             if fingerprint(os.fstat(fd)) != fingerprint(st):
                 raise Keep("directory changed during inspection")
             names = os.listdir(fd)
             if top and ".active" in names:
                 raise Keep("explicitly active scratch")
-            children = tuple(inspect(fd, child, cutoff, uid) for child in names)
+            children = tuple(inspect(fd, child, cutoff, uid, root_mount) for child in names)
             if fingerprint(os.fstat(fd)) != fingerprint(st):
                 raise Keep("directory changed during inspection")
+    else:
+        check_leaf_mount(parent, name, root_mount)
     size = st.st_blocks * 512 if is_dir or st.st_nlink == 1 else 0
     return Entry(name, st, children, size + sum(c.size for c in children))
 
 
-def in_use(path, entry, paths, inodes):
+def in_use(path, entry, paths, files):
     if any(Path(target) == path or path in Path(target).parents for target in paths):
         return True
     todo = [entry]
     while todo:
         item = todo.pop()
-        if item.st.st_ino in inodes:
+        if file_key(item.st) in files:
             return True
         todo.extend(item.children)
     return False
 
 
-def remove(parent, entry, verify_parent):
+def remove(parent, entry, verify_parent, root_mount):
     # Recheck each ancestor by identity, not by timestamps: removing a child
     # changes its own parent's mtime/ctime, but must not permit a replacement.
     def verify():
@@ -301,14 +336,16 @@ def remove(parent, entry, verify_parent):
         raise Keep("entry metadata changed before deletion")
     if stat.S_ISDIR(entry.st.st_mode):
         with directory(entry.name, parent) as fd:
+            check_mount(fd, root_mount)
             if (fingerprint(os.fstat(fd)) != fingerprint(entry.st)
                     or set(os.listdir(fd)) != {child.name for child in entry.children}):
                 raise Keep("directory changed before deletion")
             for child in entry.children:
-                remove(fd, child, verify)
+                remove(fd, child, verify, root_mount)
             verify()
             os.rmdir(entry.name, dir_fd=parent)
     else:
+        check_leaf_mount(parent, entry.name, root_mount)
         os.unlink(entry.name, dir_fd=parent)
 
 
@@ -342,11 +379,13 @@ def cleanup(home, temp, proc, registry, days, dry_run):
                 st = os.fstat(fd)
                 if root != temp and (st.st_uid != uid or st.st_mode & 0o002):
                     raise Keep("lanes-test must be worker-owned and not world-writable")
-                roots.append((root, fd, st))
-            paths, inodes = process_use(proc, uid)
+                # A bind mount at the root itself is valid; pin that mount as
+                # the boundary for the candidate and all its descendants.
+                roots.append((root, fd, st, mount_id(fd)))
+            paths, files = process_use(proc, uid)
             if lane_tasks(registry, scratch, temp) != (known, protected):
                 raise Keep("worker lane state changed during inspection")
-            for root, fd, st in roots:
+            for root, fd, st, root_mount in roots:
                 def verify_root():
                     if (root == scratch and identity(home.lstat()) != identity(home_st)
                             or identity(root.lstat()) != identity(st)):
@@ -365,7 +404,7 @@ def cleanup(home, temp, proc, registry, days, dry_run):
                     path = root / name
                     try:
                         verify_root()
-                        entry = inspect(fd, name, cutoff, uid, top=True)
+                        entry = inspect(fd, name, cutoff, uid, root_mount, top=True)
                     except (Keep, FileNotFoundError):
                         continue
                     except (OSError, RecursionError) as exc:
@@ -375,12 +414,12 @@ def cleanup(home, temp, proc, registry, days, dry_run):
                     if not dry_run:
                         if lane_tasks(registry, scratch, temp) != (known, protected):
                             raise Keep("worker lane state changed before deletion")
-                        paths, inodes = process_use(proc, uid)
-                    if in_use(path, entry, paths, inodes):
+                        paths, files = process_use(proc, uid)
+                    if in_use(path, entry, paths, files):
                         continue
                     if not dry_run:
                         try:
-                            remove(fd, entry, verify_root)
+                            remove(fd, entry, verify_root, root_mount)
                         except (Keep, OSError, RecursionError) as exc:
                             print(f"Stopped removing {str(path)!r}: {exc}", file=sys.stderr)
                             failed = True

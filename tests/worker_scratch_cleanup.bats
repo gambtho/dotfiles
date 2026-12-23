@@ -49,6 +49,21 @@ if os.environ.get('FAKE_REPLACEMENT'):
             path.symlink_to(Path.home() / 'moved', target_is_directory=True)
         return use(proc, uid)
     m.process_use = patched_use
+if mount_fixture := os.environ.get('FAKE_NESTED_MOUNTS'):
+    mount_id = m.mount_id
+    if mount_fixture == 'late':
+        use = m.process_use
+        calls = 0
+        def patched_use(proc, uid):
+            global calls
+            calls += 1
+            return use(proc, uid)
+        m.process_use = patched_use
+    def patched_mount_id(fd):
+        name = Path(os.readlink(f'/proc/self/fd/{fd}')).name
+        mounted = mount_fixture != 'late' or calls == 2
+        return -1 if mounted and name in ('mounted-dir', 'mounted-file') else mount_id(fd)
+    m.mount_id = patched_mount_id
 args = [Path(os.environ[key]) for key in ('HOME', 'FIXTURE_TMP', 'FIXTURE_PROC', 'FIXTURE_STATE')]
 sys.exit(m.cleanup(*args, int(sys.argv[2]) if len(sys.argv) == 3 else 7, sys.argv[1] == '--dry-run'))
 PY
@@ -200,6 +215,59 @@ PY
   [ -f "$SCRATCH/alias/file" ]
 }
 
+@test 'mapped aliases protect only a matching device and inode pair' {
+  old_tree "$SCRATCH/mapped"
+  old_tree "$SCRATCH/other-device"
+  ln "$SCRATCH/mapped/file" "$TEST_ROOT/mapped-alias"
+  thread_fixture 500 "$(id -u)"
+  python3 - "$FIXTURE_PROC/500/task/500/maps" <<'PY'
+import os
+from pathlib import Path
+import sys
+root = Path(os.environ['TEST_ROOT'])
+mapped = (root / 'mapped-alias').stat()
+other = (Path(os.environ['SCRATCH']) / 'other-device/file').stat()
+Path(sys.argv[1]).write_text(
+    f'1-2 r--p 00000000 {os.major(mapped.st_dev):x}:{os.minor(mapped.st_dev):x} '
+    f'{mapped.st_ino} {root}/mapped-alias\n'
+    f'2-3 r--p 00000000 {os.major(other.st_dev):x}:{os.minor(other.st_dev) ^ 1:x} '
+    f'{other.st_ino} {root}/unrelated\n'
+)
+PY
+  run cleanup --apply
+  [ "$status" -eq 0 ]
+  [ -f "$SCRATCH/mapped/file" ]
+  [ ! -e "$SCRATCH/other-device" ]
+}
+
+@test 'a bound Unix socket protects its entire entry without a pathname in proc fd' {
+  old_tree "$SCRATCH/server/nested"
+  old_tree "$SCRATCH/idle"
+  export -f cleanup
+  run python3 - <<'PY'
+import os
+from pathlib import Path
+import socket
+import subprocess
+scratch = Path(os.environ['SCRATCH'])
+os.chdir(scratch / 'server/nested')
+with socket.socket(socket.AF_UNIX) as server:
+    server.bind('sock')
+    server.listen()
+    target = os.readlink(f'/proc/self/fd/{server.fileno()}')
+    assert target.startswith('socket:['), target
+    os.chdir(Path.home())
+    subprocess.run(['touch', '-d', '10 days ago', scratch / 'server/nested/sock',
+                    scratch / 'server/nested', scratch / 'server'], check=True)
+    subprocess.run(['bash', '-ec', 'cleanup --dry-run; cleanup --apply'], check=True)
+PY
+  [ "$status" -eq 0 ]
+  [[ "$output" != *server* ]]
+  [ -S "$SCRATCH/server/nested/sock" ]
+  [ -f "$SCRATCH/server/nested/file" ]
+  [ ! -e "$SCRATCH/idle" ]
+}
+
 @test 'an opaque worker thread stops deletion, but a foreign UID is out of scope' {
   old_tree "$SCRATCH/old"
   thread_fixture 500 "$(id -u)"
@@ -273,6 +341,54 @@ PY
   run unshare -Urnm bash -ec 'mount --bind "$TEST_ROOT/backing" "$SCRATCH"; cleanup --apply; [ -d "$SCRATCH" ]'
   [ "$status" -eq 0 ]
   [ ! -e "$TEST_ROOT/backing/old" ]
+}
+
+@test 'a different mount ID protects entries even when the device is unchanged' {
+  old_tree "$SCRATCH/tree/mounted-dir"
+  old_tree "$SCRATCH/file-tree"
+  old_tree "$SCRATCH/idle"
+  mv "$SCRATCH/file-tree/file" "$SCRATCH/file-tree/mounted-file"
+  touch -d '10 days ago' "$SCRATCH/tree" "$SCRATCH/file-tree"
+  export FAKE_NESTED_MOUNTS=1
+  run cleanup --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *idle* ]]
+  [[ "$output" != *tree* ]]
+  run cleanup --apply
+  [ "$status" -eq 0 ]
+  [ -f "$SCRATCH/tree/mounted-dir/file" ]
+  [ -f "$SCRATCH/file-tree/mounted-file" ]
+  [ ! -e "$SCRATCH/idle" ]
+}
+
+@test 'a mount boundary is checked again before descending during removal' {
+  old_tree "$SCRATCH/tree/mounted-dir"
+  touch -d '10 days ago' "$SCRATCH/tree"
+  export FAKE_NESTED_MOUNTS=late
+  run cleanup --apply
+  [ "$status" -eq 2 ]
+  [[ "$output" == *'mount point below a scratch root'* ]]
+  [ -f "$SCRATCH/tree/mounted-dir/file" ]
+}
+
+@test 'nested directory and file bind mounts retain whole entries and backing data' {
+  unshare -Urnm true 2>/dev/null || skip 'user and mount namespaces unavailable'
+  old_tree "$TEST_ROOT/backing"
+  old_tree "$SCRATCH/tree/mount-dir"
+  old_tree "$SCRATCH/file-tree"
+  old_tree "$SCRATCH/idle"
+  touch -d '10 days ago' "$SCRATCH/tree"
+  export -f cleanup
+  run unshare -Urnm bash -ec '
+    mount --bind "$TEST_ROOT/backing" "$SCRATCH/tree/mount-dir"
+    mount --bind "$TEST_ROOT/backing/file" "$SCRATCH/file-tree/file"
+    cleanup --apply
+    [ -f "$SCRATCH/tree/mount-dir/file" ]
+    [ -f "$SCRATCH/file-tree/file" ]
+    [ ! -e "$SCRATCH/idle" ]
+  '
+  [ "$status" -eq 0 ]
+  [ -f "$TEST_ROOT/backing/file" ]
 }
 
 @test 'installer check is read-only, apply installs only daily systemd user units' {

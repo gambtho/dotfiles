@@ -165,16 +165,18 @@ it. macOS has no cleanup agent: the health check's LaunchAgent does not provide 
 way to verify the required process view.
 
 Under `~/lanes-test` the script only removes immediate entries, not the scratch
-root itself. A bind mount at that root works as-is. Do not mount unrelated data
-inside the scratch tree: cleanup does not distinguish mount points. In `/tmp` it
-only considers `lanes-N` and `lanes-N-PID`, where both numbers are positive decimal
-integers without leading zeroes and `N` is a known, closed local task number. This
-matches the numbered lane scratch convention without matching generic temp names.
+root itself. A bind mount at that root works as-is. In both cleanup roots, the
+cleaner retains any entry that is or contains a mount point, including a bind
+mount on the same filesystem. In `/tmp` it only considers `lanes-N` and
+`lanes-N-PID`, where both numbers are positive decimal integers without leading
+zeroes and `N` is a known, closed local task number. This matches the numbered
+lane scratch convention without matching generic temp names.
 
 The cleaner retains recent entries, trees with objects owned by another user,
-and trees with a top-level `.active` marker. It never follows symlinks in the
-scratch tree. It reads the worker registry and project task state without writing
-it, and skips all cleanup if that information cannot be read or validated. A task
+trees with a top-level `.active` marker, and entries containing Unix sockets
+(even stale sockets). It never follows symlinks in the scratch tree. It reads the
+worker registry and project task state without writing it, and skips all cleanup
+if that information cannot be read or validated. A task
 number still open in any local project protects matching entries. Unrecognized
 close records also keep their entries.
 
