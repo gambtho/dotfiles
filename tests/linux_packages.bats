@@ -58,7 +58,9 @@ setup_asciinema_apt_fixture() {
       [ "$status" -eq 0 ]
       printf '%s\n' "$output" | grep -Fxq ripgrep
       printf '%s\n' "$output" | grep -Fxq python3-jsonschema
-      ! printf '%s\n' "$output" | grep -Eq '^(bubblewrap|socat)$'
+      ! printf '%s\n' "$output" | grep -Fxq bubblewrap
+      # WSL needs socat for tools/wsl-rex-forward.
+      [ "$(printf '%s\n' "$output" | grep -Fxc socat)" -eq "$([ "$os" = WSL ] && echo 1 || echo 0)" ]
     done
   done
 }

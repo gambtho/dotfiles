@@ -1,0 +1,9 @@
+# Copy to ~/.config/rex-forward/hosts and use your own tailnet machine names.
+# Keep real names out of this repository.
+#
+# server: Rex listening on tailnet port 7297 (Linux hosts)
+# app:    the tailnet node inside the Rex app, usually NAME-rex (HTTPS)
+#
+# name           port    type
+coordinator      27301   server
+laptop-rex       27302   app

@@ -35,6 +35,16 @@ cache-maintenance: ## Install and enable weekly native cache pruning on this mac
 cache-maintenance-check: ## Inspect cache timer and last service result without cleanup
 	bash tools/cache-maintenance/install.sh --check
 
+# ── Opt-in Rex forwards for WSL ────────────────────────────────────────────────
+
+.PHONY: rex-forward rex-forward-check
+
+rex-forward: ## Opt-in, WSL: let Rex on Windows reach tailnet hosts through localhost ports
+	bash tools/wsl-rex-forward/install.sh --apply
+
+rex-forward-check: ## Dry-run: show Rex forwards and what make rex-forward would change
+	bash tools/wsl-rex-forward/install.sh --check
+
 # ── Linux credential keyring ───────────────────────────────────────────────────
 
 .PHONY: keyring-check keyring-init keyring-unlock keyring-seal keyring-seal-windows

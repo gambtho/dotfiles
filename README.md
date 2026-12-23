@@ -657,6 +657,12 @@ echo 'export WT_WINDOWS_USER=yourname' >> ~/.localrc
 
 Without it, the install phase warns and is skipped rather than prompting.
 
+## Rex on Windows (WSL)
+
+If Tailscale runs only in WSL, `make rex-forward` lets Rex on Windows reach your
+tailnet hosts through localhost ports. It is opt-in; see
+[tools/wsl-rex-forward](tools/wsl-rex-forward/README.md).
+
 ## Runtime Manager
 
 All language runtimes are managed by [mise](https://mise.jdx.dev/). Versions are defined
