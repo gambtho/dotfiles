@@ -203,8 +203,8 @@ listener with `admission: tailscale_owner`. `rex skill status` must show Claude'
 skill and hook as current. `dot-update` updates the pinned binary and reloads
 the systemd user manager if it changes the Rex drop-in. It never restarts Rex.
 If the update reports a pending restart, wait until the sessions are idle
-before running `make rex-restart`. The command refuses while the `lanes` or
-`coordinators` Rex sessions have windows, unless explicitly run with `FORCE=1`.
+before running `make -C ~/.dotfiles rex-restart`. The command refuses while the
+`lanes` or `coordinators` Rex sessions have windows, unless you set `FORCE=1`.
 It restarts the user service, then verifies the pinned server version and
 tailnet listener. The `warn` log level takes effect on the next start; warnings
 and errors still go to the journal.
