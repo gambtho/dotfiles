@@ -3,7 +3,10 @@
 #
 # server: Rex listening on tailnet port 7297 (Linux hosts)
 # app:    the tailnet node inside the Rex app, usually NAME-rex (HTTPS)
+# nomachine: NoMachine on tailnet port 4000. Avoid 4000 as the local port,
+#         because NoMachine on Windows may use it.
 #
 # name           port    type
 coordinator      27301   server
 laptop-rex       27302   app
+laptop           14000   nomachine

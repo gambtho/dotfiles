@@ -41,6 +41,37 @@ echo "$*" >>"$CALLS"
   if grep -q 'loginctl enable-linger' "$CALLS"; then return 1; fi
 }
 
+@test "rex-forward gives a Rex host a NoMachine forward beside it" {
+  stub_command timeout 'echo "timeout $*" >>"$CALLS"; exit "${NX_STATUS:-0}"'
+  printf 'box 27301 server\nbox 14000 nomachine\n' >"$CONFIG/hosts"
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  grep -Fxq 'PORT=14000' "$CONFIG/box.nomachine.env"
+  grep -Fxq "TARGET=\"EXEC:$STUB_BIN/tailscale nc box.tail.example.invalid 4000\"" "$CONFIG/box.nomachine.env"
+  grep -Fq 7297 "$CONFIG/box.env"
+  [[ "$output" == *'box: host 127.0.0.1, port 14000'* ]]
+  [[ "$output" == *'rex hosts add "box" http://127.0.0.1:27301'* ]]
+  [[ "$output" != *'rex hosts add "box.nomachine"'* ]]
+  if grep -q 'curl.*14000' "$CALLS"; then return 1; fi
+
+  printf 'box 14000 nomachine\n' >"$CONFIG/hosts"
+  NX_STATUS=1 run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [ ! -e "$CONFIG/box.env" ]
+  [[ "$output" == *'box.nomachine: forward is up on 127.0.0.1:14000, but nothing answered'* ]]
+  [[ "$output" != *'rex hosts add'* ]]
+}
+
+@test "rex-forward keeps a NoMachine forward apart from a similarly named host" {
+  stub_command timeout 'exit 0'
+  STATUS_JSON="${STATUS_JSON//mac-rex/box-nomachine}"
+  printf 'box 14000 nomachine\nbox-nomachine 27301 server\n' >"$CONFIG/hosts"
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  grep -Fxq 'PORT=14000' "$CONFIG/box.nomachine.env"
+  grep -Fxq 'PORT=27301' "$CONFIG/box-nomachine.env"
+}
+
 @test "rex-forward reapply restarts only changed forwards" {
   bash "$INSTALLER" --apply
   : >"$CALLS"
@@ -130,7 +161,7 @@ echo "$*" >>"$CALLS"
 @test "rex-forward rejects a bad list before changing anything" {
   local bad
   for bad in 'box 27301 server\nbox 27302 server' 'box 27301 server\nmac-rex 27301 app' \
-    'box 80 server' 'box 99999 server' 'box 27301 ssh' 'gone 27301 server' '../x 27301 server' 'box 27301 server extra'; do
+    'box 80 server' 'box 99999 server' 'box 27301 ssh' 'box 14000 nomachine\nbox 14001 nomachine' 'gone 27301 server' '../x 27301 server' 'box 27301 server extra'; do
     printf 'mac-rex 27303 app\n%b\n' "$bad" >"$CONFIG/hosts"
     run bash "$INSTALLER" --apply
     [ "$status" -eq 1 ]

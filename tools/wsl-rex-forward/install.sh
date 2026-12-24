@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Forward localhost ports to Rex on tailnet hosts, for Rex on Windows when
-# Tailscale runs only inside WSL. Opt-in; see README.md.
+# Forward localhost ports to Rex and NoMachine on tailnet hosts, for Windows
+# apps when Tailscale runs only inside WSL. Opt-in; see README.md.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -13,6 +13,7 @@ MARKER='# Managed by dotfiles: make rex-forward'
 OSRELEASE="${REX_FORWARD_OSRELEASE:-/proc/sys/kernel/osrelease}"
 
 names=()
+types=()
 ports=()
 targets=()
 stale=()
@@ -43,32 +44,38 @@ load_tailnet() {
 
 # Read the whole list and resolve every host before anything is changed.
 read_hosts() {
-  local list status='' suffix='' name port type extra line=0 seen_names=' ' seen_ports=' ' ip
+  local list status='' suffix='' name port type extra id line=0 seen_names=' ' seen_ports=' ' ip
   # An unreadable list must not look like an empty one, which removes everything.
   list="$(tr -d '\r' <"$HOSTS_FILE")" || die "cannot read $HOSTS_FILE"
   while read -r name port type extra || [[ -n "$name" ]]; do
     line=$((line + 1))
     [[ -z "$name" || "$name" == '#'* ]] && continue
-    [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ && -z "$extra" ]] || die "hosts line $line: expected NAME PORT server|app"
+    [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ && -z "$extra" ]] || die "hosts line $line: expected NAME PORT server|app|nomachine"
     [[ "$port" =~ ^[1-9][0-9]{3,4}$ ]] && ((port >= 1024 && port <= 65535)) ||
       die "hosts line $line: port must be 1024-65535"
-    [[ "$seen_names" != *" $name "* ]] || die "hosts line $line: $name is listed twice"
+    # A host can have a NoMachine forward beside its Rex one. Host names have no
+    # dots, so this cannot match another host.
+    id="$name"
+    [[ "$type" != nomachine ]] || id="$name.nomachine"
+    [[ "$seen_names" != *" $id "* ]] || die "hosts line $line: $id is listed twice"
     [[ "$seen_ports" != *" $port "* ]] || die "hosts line $line: port $port is used twice"
-    seen_names="$seen_names$name "
+    seen_names="$seen_names$id "
     seen_ports="$seen_ports$port "
     # An empty list never needs the tailnet, so removal works while it is down.
     [[ -n "$status" ]] || load_tailnet
     ip="$(jq -r --arg dns "$name.$suffix." \
       '[.Peer[]? | select(.DNSName == $dns) | .TailscaleIPs[] | select(contains("."))][0] // ""' <<<"$status")"
     [[ -n "$ip" ]] || die "hosts line $line: $name is not in this tailnet"
-    # Neither target needs working DNS: WSL and Tailscale both rewrite
+    # No target needs working DNS: WSL and Tailscale both rewrite
     # /etc/resolv.conf, so tailnet names can stop resolving at any time.
     case "$type" in
       server) targets+=("EXEC:$(command -v tailscale) nc $name.$suffix 7297") ;;
       app) targets+=("OPENSSL:$ip:443,commonname=$name.$suffix,snihost=$name.$suffix,verify=1,cafile=/etc/ssl/certs/ca-certificates.crt") ;;
-      *) die "hosts line $line: type must be server or app" ;;
+      nomachine) targets+=("EXEC:$(command -v tailscale) nc $name.$suffix 4000") ;;
+      *) die "hosts line $line: type must be server, app or nomachine" ;;
     esac
-    names+=("$name")
+    names+=("$id")
+    types+=("$type")
     ports+=("$port")
   done <<<"$list"
 }
@@ -103,10 +110,15 @@ unit_current() { cmp -s "$SCRIPT_DIR/systemd/$UNIT" "$UNIT_DIR/$UNIT"; }
 
 active() { systemctl --user is-active --quiet "rex-forward@$1.service"; }
 
-# Ask Rex on Windows when it is installed, else accept any HTTP answer.
+# NoMachine answers its client's greeting with its own version. For Rex, ask the
+# Windows app when it is installed, else accept any HTTP answer.
 probe() {
   local url="http://127.0.0.1:$1" rex
-  if rex="$(command -v rex.exe)"; then
+  if [[ "$2" == nomachine ]]; then
+    # shellcheck disable=SC2016 # Expanded by the inner shell.
+    timeout 15 bash -c 'exec 3<>"/dev/tcp/127.0.0.1/$1" && printf "NXSH-9.0.0\n" >&3 &&
+      IFS= read -r reply <&3 && [[ "$reply" == NXD-* ]]' _ "$1" 2>/dev/null
+  elif rex="$(command -v rex.exe)"; then
     (cd "${rex%/*}" && timeout 25 "$rex" --autostart=false --timeout 15s -S "$url" session list) </dev/null >/dev/null 2>&1
   else
     curl -s -o /dev/null -m 15 "$url/"
@@ -141,7 +153,7 @@ apply() {
 
   # Take changed forwards down before writing their files. If this run is cut
   # short they stay down, even after a restart, until the next run.
-  # Unchanged forwards are left alone, so open Rex connections survive.
+  # Unchanged forwards are left alone, so open connections survive.
   unit_current || unit_changed=1
   for ((i = 0; i < ${#names[@]}; i++)); do
     if ((unit_changed)) || ! env_current "$i" || ! active "${names[i]}"; then
@@ -172,7 +184,7 @@ apply() {
   sleep "${REX_FORWARD_SETTLE:-1}"
   results="$(mktemp -d)"
   for ((i = 0; i < ${#names[@]}; i++)); do
-    (probe "${ports[i]}" && : >"$results/$i") &
+    (probe "${ports[i]}" "${types[i]}" && : >"$results/$i") &
     pids+=("$!")
   done
   for ((i = 0; i < ${#pids[@]}; i++)); do
@@ -190,10 +202,18 @@ apply() {
   done
   rm -rf "$results"
 
-  printf '\nAdd any new hosts to Rex, in PowerShell. A shared Rex host list shows them on\nother devices too, where these addresses do not work:\n'
-  for ((i = 0; i < ${#names[@]}; i++)); do
-    printf '  rex hosts add "%s" http://127.0.0.1:%s\n' "${names[i]}" "${ports[i]}"
-  done
+  if [[ " ${types[*]} " == *' server '* || " ${types[*]} " == *' app '* ]]; then
+    printf '\nAdd any new hosts to Rex, in PowerShell. A shared Rex host list shows them on\nother devices too, where these addresses do not work:\n'
+    for ((i = 0; i < ${#names[@]}; i++)); do
+      [[ "${types[i]}" == nomachine ]] || printf '  rex hosts add "%s" http://127.0.0.1:%s\n' "${names[i]}" "${ports[i]}"
+    done
+  fi
+  if [[ " ${types[*]} " == *' nomachine '* ]]; then
+    printf '\nAdd any new NoMachine connections on Windows, with protocol NX:\n'
+    for ((i = 0; i < ${#names[@]}; i++)); do
+      [[ "${types[i]}" != nomachine ]] || printf '  %s: host 127.0.0.1, port %s\n' "${names[i]%.nomachine}" "${ports[i]}"
+    done
+  fi
   if [[ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null || true)" != yes ]]; then
     printf '\nTo keep forwards running with no WSL window open:\n  sudo loginctl enable-linger %s\n' "$(id -un)"
   fi

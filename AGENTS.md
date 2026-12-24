@@ -73,7 +73,7 @@ The package's prompts dispatch the named agents in `ai/pi/agents/`. Renaming or 
 
 ## Rex forwards on WSL
 
-`tools/wsl-rex-forward/` (`make rex-forward[-check]`) is the opt-in bridge for Rex on Windows when Tailscale runs only in WSL. The host list is machine-local (`~/.config/rex-forward/hosts`); never commit real tailnet names or addresses. Forwards bind to `127.0.0.1` only, must not depend on `/etc/resolv.conf`, and are never started by `dot-install`. The installer prints the linger and `rex hosts add` commands and runs neither. `tests/wsl_rex_forward.bats` covers it.
+`tools/wsl-rex-forward/` (`make rex-forward[-check]`) is the opt-in bridge for Rex and NoMachine on Windows when Tailscale runs only in WSL. The host list is machine-local (`~/.config/rex-forward/hosts`); never commit real tailnet names or addresses. Forwards bind to `127.0.0.1` only, must not depend on `/etc/resolv.conf`, and are never started by `dot-install`. The installer prints the linger and `rex hosts add` commands and runs neither. `tests/wsl_rex_forward.bats` covers it.
 
 ## Legacy cleanup
 
