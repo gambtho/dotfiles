@@ -33,7 +33,8 @@ are removed; an empty list removes them all.
 Rex keeps its own copy of each address. After changing a host's port, run
 `rex hosts edit NAME --endpoint http://127.0.0.1:PORT` in PowerShell. Before
 giving a port to another host, run `rex hosts remove NAME` in PowerShell, or the
-old entry opens the new host.
+old entry opens the new host. The same goes for saved NoMachine connections:
+edit or delete them on Windows.
 
 ## Good to know
 

@@ -46,20 +46,30 @@ echo "$*" >>"$CALLS"
   printf 'box 27301 server\nbox 14000 nomachine\n' >"$CONFIG/hosts"
   run bash "$INSTALLER" --apply
   [ "$status" -eq 0 ]
-  grep -Fxq 'PORT=14000' "$CONFIG/box-nomachine.env"
-  grep -Fxq "TARGET=\"EXEC:$STUB_BIN/tailscale nc box.tail.example.invalid 4000\"" "$CONFIG/box-nomachine.env"
+  grep -Fxq 'PORT=14000' "$CONFIG/box.nomachine.env"
+  grep -Fxq "TARGET=\"EXEC:$STUB_BIN/tailscale nc box.tail.example.invalid 4000\"" "$CONFIG/box.nomachine.env"
   grep -Fq 7297 "$CONFIG/box.env"
   [[ "$output" == *'box: host 127.0.0.1, port 14000'* ]]
   [[ "$output" == *'rex hosts add "box" http://127.0.0.1:27301'* ]]
-  [[ "$output" != *'rex hosts add "box-nomachine"'* ]]
+  [[ "$output" != *'rex hosts add "box.nomachine"'* ]]
   if grep -q 'curl.*14000' "$CALLS"; then return 1; fi
 
   printf 'box 14000 nomachine\n' >"$CONFIG/hosts"
   NX_STATUS=1 run bash "$INSTALLER" --apply
   [ "$status" -eq 0 ]
   [ ! -e "$CONFIG/box.env" ]
-  [[ "$output" == *'box-nomachine: forward is up on 127.0.0.1:14000, but nothing answered'* ]]
+  [[ "$output" == *'box.nomachine: forward is up on 127.0.0.1:14000, but nothing answered'* ]]
   [[ "$output" != *'rex hosts add'* ]]
+}
+
+@test "rex-forward keeps a NoMachine forward apart from a similarly named host" {
+  stub_command timeout 'exit 0'
+  STATUS_JSON="${STATUS_JSON//mac-rex/box-nomachine}"
+  printf 'box 14000 nomachine\nbox-nomachine 27301 server\n' >"$CONFIG/hosts"
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  grep -Fxq 'PORT=14000' "$CONFIG/box.nomachine.env"
+  grep -Fxq 'PORT=27301' "$CONFIG/box-nomachine.env"
 }
 
 @test "rex-forward reapply restarts only changed forwards" {

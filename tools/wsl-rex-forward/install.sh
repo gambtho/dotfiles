@@ -53,9 +53,10 @@ read_hosts() {
     [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ && -z "$extra" ]] || die "hosts line $line: expected NAME PORT server|app|nomachine"
     [[ "$port" =~ ^[1-9][0-9]{3,4}$ ]] && ((port >= 1024 && port <= 65535)) ||
       die "hosts line $line: port must be 1024-65535"
-    # A host can have a NoMachine forward beside its Rex one.
+    # A host can have a NoMachine forward beside its Rex one. Host names have no
+    # dots, so this cannot match another host.
     id="$name"
-    [[ "$type" != nomachine ]] || id="$name-nomachine"
+    [[ "$type" != nomachine ]] || id="$name.nomachine"
     [[ "$seen_names" != *" $id "* ]] || die "hosts line $line: $id is listed twice"
     [[ "$seen_ports" != *" $port "* ]] || die "hosts line $line: port $port is used twice"
     seen_names="$seen_names$id "
@@ -210,7 +211,7 @@ apply() {
   if [[ " ${types[*]} " == *' nomachine '* ]]; then
     printf '\nAdd any new NoMachine connections on Windows, with protocol NX:\n'
     for ((i = 0; i < ${#names[@]}; i++)); do
-      [[ "${types[i]}" != nomachine ]] || printf '  %s: host 127.0.0.1, port %s\n' "${names[i]%-nomachine}" "${ports[i]}"
+      [[ "${types[i]}" != nomachine ]] || printf '  %s: host 127.0.0.1, port %s\n' "${names[i]%.nomachine}" "${ports[i]}"
     done
   fi
   if [[ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null || true)" != yes ]]; then
