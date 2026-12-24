@@ -1,13 +1,14 @@
 # Managed by dotfiles: make rex-forward
 [Unit]
-Description=Forward a localhost port to Rex on tailnet host %i
+Description=Forward a localhost port to tailnet host %i
 StartLimitIntervalSec=0
 
 [Service]
 # PORT and TARGET come from the installer. Localhost only: anything that can
-# open this port controls the host's Rex sessions.
+# open a Rex port controls that host's sessions. nodelay keeps small screen and
+# input updates from being held back.
 EnvironmentFile=%E/rex-forward/%i.env
-ExecStart=/usr/bin/socat TCP-LISTEN:${PORT},bind=127.0.0.1,reuseaddr,fork ${TARGET}
+ExecStart=/usr/bin/socat TCP-LISTEN:${PORT},bind=127.0.0.1,reuseaddr,nodelay,fork ${TARGET}
 # socat exits 143 when it is stopped normally.
 SuccessExitStatus=143
 Restart=always

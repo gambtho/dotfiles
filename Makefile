@@ -39,10 +39,10 @@ cache-maintenance-check: ## Inspect cache timer and last service result without 
 
 .PHONY: rex-forward rex-forward-check
 
-rex-forward: ## Opt-in, WSL: let Rex on Windows reach tailnet hosts through localhost ports
+rex-forward: ## Opt-in, WSL: let Rex and NoMachine on Windows reach tailnet hosts through localhost ports
 	bash tools/wsl-rex-forward/install.sh --apply
 
-rex-forward-check: ## Dry-run: show Rex forwards and what make rex-forward would change
+rex-forward-check: ## Dry-run: show Rex and NoMachine forwards and what make rex-forward would change
 	bash tools/wsl-rex-forward/install.sh --check
 
 # ── Linux credential keyring ───────────────────────────────────────────────────
