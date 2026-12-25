@@ -183,7 +183,7 @@ The named `review` child is separate from the retained main-session `review` mod
 
 Each `subagent` invocation supplies one self-contained `prompt`, a 3–5 word `description`, and a `subagent_type`. Parallel work uses sibling calls with `run_in_background: true`; record each returned ID and poll with `get_subagent_result({ agent_id, wait: false })`. An explicit `model` is reserved for a user request or deliberate cross-family review.
 
-`rush`, `inspector`, `deep`, and `review` omit write/edit tools and allow routine inspection and verification silently. Their explicit rules deny selected repository and remote mutations; other recognized risky operations follow the composed permission policy instead of an absolute read-only guarantee. `smart` otherwise inherits the permissive global attention policy. Every named child hard-denies Bash commands containing unresolved `$` expansion so a curated reader cannot hide a sensitive operand from path extraction. Children cannot recursively dispatch more children. Worktree and file-context UI packages are excluded from children; permission-system, worktree-guard, and the selected skills remain inherited. Full Superpowers is the process router; the filtered agent-skills router and commands are not loaded. The pinned `gambtho-skills` package provides prompts and skills, with no extensions; its README lists them.
+`rush`, `inspector`, `deep`, and `review` omit write/edit tools and allow routine inspection and verification silently. They inherit global rules rather than repeating them: later scopes win even over specific global denies. For Git they deny `*git *` except for the literal reads listed in their frontmatter (including `git -C .` variants). Extra arguments and other directories can turn a read into a denial. Their explicit rules deny selected repository and remote mutations; other recognized risky operations follow the composed permission policy instead of an absolute read-only guarantee. `smart` otherwise inherits the permissive global attention policy. Every named child hard-denies Bash commands containing unresolved `$` expansion so a curated reader cannot hide a sensitive operand from path extraction. Children cannot recursively dispatch more children. Worktree and file-context UI packages are excluded from children; permission-system, worktree-guard, and the selected skills remain inherited. Full Superpowers is the process router; the filtered agent-skills router and commands are not loaded. The pinned `gambtho-skills` package provides prompts and skills, with no extensions; its README lists them.
 
 ### Exact runtime metadata queries
 
@@ -228,7 +228,7 @@ Superpowers planning is a development process, not a read-only UI/security mode.
 - the parent allows twenty literal Git HEAD queries: bare and `/usr/bin/git ls-remote https://github.com/OWNER/REPO.git HEAD` for the ten repositories explicitly listed in the policy. Other Git remote queries still ask. Read-oriented children retain their Git-query deny and use existing `gh api` read permissions: query `.default_branch`, then the verified literal branch ref. API mutation flags still ask; selected destructive/DELETE operations and child variable indirection remain denied;
 - only the canonical `~/.dotfiles/config/versions.env` dependency inventory has a narrow read exception, after operator verification; writes stay denied and worktree copies remain denied unless explicitly authorized for that exact temporary file;
 - external-directory read and write catch-alls allow ambiguous external paths to avoid false prompts; explicit protected-path denies remain later tripwires, not containment;
-- `/permission-system` can enable temporary YOLO, which converts asks to allows but preserves explicit denies.
+- Auto-approval is off by default. It answers eligible asks at the deciding session, not policy denies. Changes to live policy, agent definitions and forwarding state, and relaxed Pi launches require a human even with auto-approval. An operation of unknown write effect (including a Git diff against live policy) can trigger this protection.
 
 ### Important containment boundaries
 
@@ -241,7 +241,7 @@ Gotgenes children inherit permission-system and worktree-guard, with restrictive
 - LSP server subprocesses are extension-internal. Permission-system still gates the model-facing LSP call, and worktree-guard blocks a mutating fix targeting a primary checkout.
 - `pi-web-access network calls` are extension-internal. The tracked config disables cookie use, remote hosted fetch providers, clone/media/image features, environment proxy trust, and SSRF range exceptions.
 
-Do not put secrets in the agent environment, run Pi against untrusted code, enable YOLO for interactive work, or describe these controls as a security boundary. Keep extension selection and installed compatibility under review.
+Do not put secrets in the agent environment, run Pi against untrusted code, enable unattended approvals or unrestricted mode for interactive work, or describe these controls as a security boundary. Keep extension selection and installed compatibility under review.
 
 ### Staging the coordinator file policy
 
@@ -470,22 +470,22 @@ Immutable guidance, keybindings, named agents, and the six authored extensions a
 |---|---|---|
 | `ai/pi/settings.json` | `~/.pi/agent/settings.json` | owns `.packages` and `.selfUpdateCommand`; preserves other runtime keys |
 | `ai/pi/config/modes.json` | `~/.pi/agent/modes.json` | installs when missing; preserves drift |
-| `ai/pi/config/permission-system.json` | `~/.pi/agent/extensions/pi-permission-system/config.json` | repository-owned permission map and permission-review logging are republished on `make ai`; valid runtime `yoloMode` and `debugLog` values are preserved; publication refuses active YOLO |
+| `ai/pi/config/permission-system.json` | `~/.pi/agent/extensions/pi-permission-system/config.json` | repository-owned permission map and permission-review logging are republished on `make ai`; valid runtime `debugLog` is preserved; normal publication refuses active legacy YOLO |
 | `ai/pi/config/subagents.json` | `~/.pi/agent/subagents.json` | installs when missing; removes ignored top-level `graceTurns`; preserves turn/concurrency preferences; normalizes exact owned child exclusions |
 | `ai/pi/config/file-context.json` | `~/.pi/agent/pi-file-context.json` | installs when missing; preserves custom shortcuts; explicit refresh changes only the known old Ctrl+Shift+X to F8 |
 | `ai/pi/config/web-search.json` | `$PI_CODING_AGENT_DIR/web-search.json`, `$XDG_CONFIG_HOME/pi/web-search.json`, or `~/.pi/web-search.json` | installs when missing; preserves drift |
 
-Use runtime commands such as `/permission-system` and `/subagents:settings` for intentional machine-local changes. Runtime permission-map or stable-field edits are temporary and are replaced by the next `make ai`; `yoloMode` and `debugLog` survive publication, while `permissionReviewLog` is repository-owned so the weekly report has a durable source. To back up differing files and reset the other runtime-owned mutable baselines explicitly:
+Use `/permission-system:settings` and `/subagents:settings` for intentional machine-local changes. Permission settings and saved rules can now live in global or trusted project `config.local.json` files. Those overrides survive `make ai` and may change effective permissions or logging. Review them separately. The managed `config.json` keeps `debugLog` but restores the tracked permission map and `permissionReviewLog` for weekly reporting. To back up differing files and reset the other runtime-owned mutable baselines explicitly:
 
 ```bash
 PI_AI_RESET_MUTABLE_CONFIG=1 make ai
 ```
 
-`PI_AI_RESET_MUTABLE_CONFIG=1` preserves permission-system `yoloMode` and `debugLog`, but authoritative reconciliation restores the repository-owned `permissionReviewLog` setting. During normal authoritative reconciliation, the same active-YOLO refusal applies with or without reset. Authentication, sessions, trust decisions, upstream-generated model catalogs, package caches, permission logs, grants, and runtime credentials remain machine-local and untracked. Runtime `models.json` is user-owned except for the one-time Astra retirement described above.
+`PI_AI_RESET_MUTABLE_CONFIG=1` preserves permission-system `debugLog` and drops inactive legacy `yoloMode`, but authoritative reconciliation restores the repository-owned `permissionReviewLog` setting. During normal authoritative reconciliation, the same active-YOLO refusal applies with or without reset. Authentication, sessions, trust decisions, upstream-generated model catalogs, package caches, permission logs, grants, and runtime credentials remain machine-local and untracked. Runtime `models.json` is user-owned except for the one-time Astra retirement described above.
 
 For selective preference refresh rather than a full reset, stop Pi and use `PI_AI_REFRESH_PREFERENCES=1` with `make ai`. It advances only known old Copilot role/startup IDs, moves the known old large global compaction values into missing selected-model overrides with safe global fallbacks, adds Codemode without replacing other tools/settings, sets its mode to `on`, and changes only the old file-context copy-key shortcut to F8. Other preferences, custom role choices, existing model overrides, and unrelated config fields survive. It does not translate `graceTurns` into `wrapUpTurns` or change `wrapUpTurns`, concurrency, or custom turn budgets; removal of the ignored `graceTurns` key is part of normal reconciliation, independent of this flag. F8 leaves native message copy on Ctrl+Shift+X and editor copy on Ctrl+C; no replacement clipboard extension is loaded.
 
-When retiring a legacy `pi-sandbox` installation, the installer backs up and resets the permission policy to the tracked non-YOLO, unmatched-Bash-allows baseline before removing the package declaration. It removes the retired `pi-sandbox` child exclusion after native package reconciliation and installed-runtime validation. This transitional retirement path is the only exception to normal authoritative publication: it safely resets active YOLO and publishes the tracked baseline before the package schema is available so a permission layer remains present while the old containment package is retired. Normal reconciliation refuses active YOLO and validates the candidate against the exact installed schema before publication. A previous `~/.pi/agent/sandbox.json` and cached package checkout are preserved as inactive machine-local state; neither is loaded once the package source is absent from `settings.json`. They may be deleted manually after restarting Pi if rollback is not needed.
+When retiring a legacy `pi-sandbox` installation, the installer backs up and resets the permission policy to the tracked non-YOLO, unmatched-Bash-allows baseline before removing the package declaration. It removes the retired `pi-sandbox` child exclusion after native package reconciliation and installed-runtime validation. This transitional retirement path is the only exception to normal authoritative publication: it refuses active legacy YOLO like normal publication, but publishes the tracked baseline before the package schema is available so a permission layer remains present while the old containment package is retired. Normal reconciliation refuses active YOLO and validates the candidate against the exact installed schema before publication. A previous `~/.pi/agent/sandbox.json` and cached package checkout are preserved as inactive machine-local state; neither is loaded once the package source is absent from `settings.json`. They may be deleted manually after restarting Pi if rollback is not needed.
 
 ## Installation and rollout
 
@@ -547,12 +547,12 @@ For an older installation, see [removing retired Herdr artifacts](../docs/guides
 Before `overnight-improve`:
 
 1. Work in a clean linked worktree.
-2. Open `/permission-system`, enable YOLO temporarily, and verify status.
+2. Verify auto-approval and unrestricted mode are off. No managed job opts in.
 3. Run a representative build/test gate and resolve every permission denial before leaving the workflow unattended.
 4. Treat any permission denial or prompt timeout as blocked.
-5. Disable permission-system YOLO and verify it is off during wrap-up.
+5. Review any blocked requests with a human. Headless operation alone never grants approval.
 
-YOLO never bypasses explicit denies. Parent and child commands are not OS-contained; direct write/edit and mutating LSP calls remain worktree-guarded, but approved Bash commands can mutate a primary checkout. Use unattended mode only for reviewed code and commands.
+Do not substitute unrestricted mode: it can override denies. Parent and child commands are not OS-contained; direct write/edit and mutating LSP calls remain worktree-guarded, but approved Bash commands can mutate a primary checkout. Use unattended mode only for reviewed code and commands.
 
 ## Validation
 
@@ -615,11 +615,11 @@ Here the leading `2` is the number of matching prompts, `bash` is the tool surfa
 
 Status: **not yet recorded as run**. After the operator provisions authentication outside
 agent-issued commands, use canonical Pi with the selected packages and real main/named-agent
-sessions, without YOLO. Confirm these routine calls complete without approval:
+sessions, without auto-approval or unrestricted mode. Confirm these routine calls complete without approval:
 
 - [ ] Main: run a referenced skill script with `node`.
 - [ ] Main: read Pi metadata with `jq`.
-- [ ] Main: run `git diff` against an external runtime file.
+- [ ] Main: run `git diff` against an external file outside the protected roots.
 - [ ] `deep`: inspect a file with `nl`.
 - [ ] `deep`: run `make ai-check`.
 - [ ] `deep`: run `bash libexec/validate-ai`.
@@ -636,7 +636,7 @@ Permission and migration publication use compare-before-publish guards and per-f
 
 ## Historical security-stack rollback
 
-This older procedure is for reverting the original Amp-to-gotgenes rollout, not recovering a current floating-extension update. For a permission-policy-only rollback, stop Pi and restore the exact permission-config backup path printed by the publishing installer (a sibling of `~/.pi/agent/extensions/pi-permission-system/config.json` named `config.json.backup...`). Confirm the restored config has `yoloMode: false`, preserve the permission directory's `0700` mode and config file's `0644` mode, then restart Pi. Revert or amend the tracked policy before the next `make ai`, or authoritative reconciliation will republish it. If publication reported no backup, the installed policy was already identical or no prior runtime policy existed.
+This older procedure is for reverting the original Amp-to-gotgenes rollout, not recovering a current floating-extension update. For a permission-policy-only rollback, stop Pi and restore the exact permission-config backup path printed by the publishing installer (a sibling of `~/.pi/agent/extensions/pi-permission-system/config.json` named `config.json.backup...`). Confirm the restored config has no active legacy `yoloMode`, preserve the permission directory's `0700` mode and config file's `0644` mode, then restart Pi. Revert or amend the tracked policy before the next `make ai`, or authoritative reconciliation will republish it. If publication reported no backup, the installed policy was already identical or no prior runtime policy existed.
 
 The broader original security-stack rollback is coupled and non-YOLO. Choose the last commit before that rollout as `PRE_ROLLOUT`, revert the rollout commits, and **do not run the reverted old installer**, because it would recreate the whole-directory extension link.
 

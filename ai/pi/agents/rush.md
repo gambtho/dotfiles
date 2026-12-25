@@ -9,84 +9,54 @@ permission:
   write: deny
   edit: deny
   bash:
-    "*": allow
-    "printenv PI_PROVIDER": allow
-    "printenv PI_MODEL": allow
-    "printenv PI_REASONING_LEVEL": allow
-    "printenv PI_PROVIDER PI_MODEL": allow
-    "printenv PI_PROVIDER PI_MODEL PI_REASONING_LEVEL": allow
-    "printenv XDG_CONFIG_HOME PI_CODING_AGENT_DIR": allow
-    "/usr/bin/printenv PI_PROVIDER": allow
-    "/usr/bin/printenv PI_MODEL": allow
-    "/usr/bin/printenv PI_REASONING_LEVEL": allow
-    "/usr/bin/printenv PI_PROVIDER PI_MODEL": allow
-    "/usr/bin/printenv PI_PROVIDER PI_MODEL PI_REASONING_LEVEL": allow
-    "/usr/bin/printenv XDG_CONFIG_HOME PI_CODING_AGENT_DIR": allow
     "*git *": deny
-    "git status*": allow
-    "git show*": allow
-    "git diff*": allow
-    "git log*": allow
-    "git grep*": allow
-    "git rev-parse*": allow
-    "git merge-base*": allow
-    "git branch --show-current*": allow
-    "git branch --list*": allow
-    "git branch --merged*": allow
-    "git worktree list*": allow
-    "git blame*": allow
-    "git describe*": allow
-    "git shortlog*": allow
-    "git name-rev*": allow
-    "git ls-files*": allow
-    "git ls-tree*": allow
-    "git cat-file*": allow
-    "git for-each-ref*": allow
-    "git check-ignore*": allow
-    "git check-attr*": allow
-    "git range-diff*": allow
-    "git fsck*": allow
-    "git count-objects*": allow
-    "git reflog show*": allow
-    "git submodule status*": allow
-    "git remote -v": allow
-    "git remote get-url*": allow
-    "git config --get*": allow
-    "git config --get-regexp*": allow
-    "git config --list*": allow
-    "git config -l*": allow
-    "git -C ?* status*": allow
-    "git -C ?* show*": allow
-    "git -C ?* diff*": allow
-    "git -C ?* log*": allow
-    "git -C ?* grep*": allow
-    "git -C ?* rev-parse*": allow
-    "git -C ?* merge-base*": allow
-    "git -C ?* branch --show-current*": allow
-    "git -C ?* branch --list*": allow
-    "git -C ?* branch --merged*": allow
-    "git -C ?* worktree list*": allow
-    "git -C ?* blame*": allow
-    "git -C ?* describe*": allow
-    "git -C ?* shortlog*": allow
-    "git -C ?* name-rev*": allow
-    "git -C ?* ls-files*": allow
-    "git -C ?* ls-tree*": allow
-    "git -C ?* cat-file*": allow
-    "git -C ?* for-each-ref*": allow
-    "git -C ?* check-ignore*": allow
-    "git -C ?* check-attr*": allow
-    "git -C ?* range-diff*": allow
-    "git -C ?* fsck*": allow
-    "git -C ?* count-objects*": allow
-    "git -C ?* reflog show*": allow
-    "git -C ?* submodule status*": allow
-    "git -C ?* remote -v": allow
-    "git -C ?* remote get-url*": allow
-    "git -C ?* config --get*": allow
-    "git -C ?* config --get-regexp*": allow
-    "git -C ?* config --list*": allow
-    "git -C ?* config -l*": allow
+    "git status": allow
+    "git status --short": allow
+    "git status --porcelain": allow
+    "git show": allow
+    "git show HEAD": allow
+    "git diff": allow
+    "git diff --stat": allow
+    "git diff --check": allow
+    "git diff --cached": allow
+    "git diff --cached --stat": allow
+    "git diff HEAD": allow
+    "git log": allow
+    "git log -1": allow
+    "git log --oneline": allow
+    "git grep TODO": allow
+    "git grep -n TODO": allow
+    "git rev-parse HEAD": allow
+    "git rev-parse --show-toplevel": allow
+    "git branch --show-current": allow
+    "git branch --list": allow
+    "git worktree list": allow
+    "git worktree list --porcelain": allow
+    "git ls-files": allow
+    "git -C . status": allow
+    "git -C . status --short": allow
+    "git -C . status --porcelain": allow
+    "git -C . show": allow
+    "git -C . show HEAD": allow
+    "git -C . diff": allow
+    "git -C . diff --stat": allow
+    "git -C . diff --check": allow
+    "git -C . diff --cached": allow
+    "git -C . diff --cached --stat": allow
+    "git -C . diff HEAD": allow
+    "git -C . log": allow
+    "git -C . log -1": allow
+    "git -C . log --oneline": allow
+    "git -C . grep TODO": allow
+    "git -C . grep -n TODO": allow
+    "git -C . rev-parse HEAD": allow
+    "git -C . rev-parse --show-toplevel": allow
+    "git -C . branch --show-current": allow
+    "git -C . branch --list": allow
+    "git -C . worktree list": allow
+    "git -C . worktree list --porcelain": allow
+    "git -C . ls-files": allow
+    "git -C . config --get user.name": allow
     "git show *--ext-d*": deny
     "git show *--textc*": deny
     "git diff *--ext-d*": deny
@@ -99,12 +69,6 @@ permission:
     "git -C ?* diff *--textc*": deny
     "git -C ?* log *--ext-d*": deny
     "git -C ?* log *--textc*": deny
-    "*git *show *--ext-d*": deny
-    "*git *show *--textc*": deny
-    "*git *diff *--ext-d*": deny
-    "*git *diff *--textc*": deny
-    "*git *log *--ext-d*": deny
-    "*git *log *--textc*": deny
     "git grep -O*": deny
     "git grep -nO*": deny
     "git grep -inO*": deny
@@ -129,15 +93,6 @@ permission:
     "git -C ?* grep * --open*": deny
     "git -C ?* grep --op=*": deny
     "git -C ?* grep * --op=*": deny
-    "gh auth status*": allow
-    "gh repo view*": allow
-    "gh pr list*": allow
-    "gh pr view*": allow
-    "gh pr checks*": allow
-    "gh issue list*": allow
-    "gh issue view*": allow
-    "gh run list*": allow
-    "gh run view*": allow
     "*gh pr create*": deny
     "*gh pr edit*": deny
     "*gh pr merge*": deny

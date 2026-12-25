@@ -145,7 +145,6 @@ try {
     import(moduleUrl) as Promise<{
       PermissionManager: new (options: {
         agentDir: string;
-        isYoloEnabled?: () => boolean;
       }) => PermissionManagerLike;
     }>,
     import(bashProgramUrl) as Promise<{
@@ -242,12 +241,35 @@ try {
     throw new Error(`permission config issues:\n${issues.map((issue) => `- ${issue}`).join("\n")}`);
   }
 
-  await runPermissionPipelineChecks({ packageRoot, agentDir, repoRoot });
+  // Later scopes win even over specific global denies. The only agent
+  // exceptions are literal Bash reads which must already be globally safe.
+  const { parseAgentFrontmatter } = await import(
+    pathToFileURL(join(packageRoot, "src/config/agent-frontmatter.ts")).href
+  );
+  for (const agentName of issueScopes) {
+    if (!agentName) continue;
+    const { config } = parseAgentFrontmatter(readFileSync(join(agentsDir, `${agentName}.md`), "utf8"));
+    for (const [surface, rules] of Object.entries(config.permission)) {
+      if (rules === "deny") continue;
+      if (surface !== "bash" || !rules || typeof rules !== "object") {
+        throw new Error(`${agentName}: unexpected permission override on ${surface}`);
+      }
+      for (const [command, action] of Object.entries(rules)) {
+        if (action === "deny") continue;
+        if (action !== "allow" || /[*?]/.test(command)) throw new Error(`${agentName}: unsafe exception ${command}`);
+        checkBash(manager, command, "allow");
+        checkBash(manager, command, "allow", agentName);
+      }
+    }
+  }
 
   // Visibility and raw path surfaces are distinct from the shared query pipeline table.
   for (const agentName of issueScopes) {
     expectState(`${agentName ?? "global"} bash visibility`, manager.getToolPermission("bash", agentName), "allow");
-    expectState(`${agentName ?? "global"} unknown visibility`, manager.getToolPermission("unknown_extension_tool", agentName), "ask");
+    for (const tool of ["unknown_extension_tool", "mcp", "mcp__sample__query"]) {
+      expectState(`${agentName ?? "global"} ${tool} visibility`, manager.getToolPermission(tool, agentName), "ask");
+      expectState(`${agentName ?? "global"} ${tool} call`, manager.check({ kind: "tool", surface: tool, input: { tool: "query" }, agentName }).state, "ask");
+    }
     const canonicalMetadata = join(homeDir, ".dotfiles", "config", "versions.env");
     checkPath(manager, "path_read", canonicalMetadata, "allow", agentName);
     checkPath(manager, "path_write", canonicalMetadata, "deny", agentName);
@@ -944,29 +966,28 @@ try {
     checkBash(manager, 'cat "$SECRET_PATH"', "deny", agentName);
   }
 
-  const yolo = new loaded.PermissionManager({ agentDir, isYoloEnabled: () => true });
-  yolo.configureForCwd(repoRoot);
-  checkBash(yolo, "git push origin main", "allow");
-  checkBash(yolo, 'cat "$SECRET_PATH"', "allow");
-  checkBash(yolo, "sudo true", "deny");
-  checkBash(yolo, "rg --pre cat pattern .", "deny");
-  for (const command of destructiveCommands) checkBash(yolo, command, "deny");
-  for (const command of sensitiveReadCommands) await checkBashPath(yolo, command, "deny");
-  await checkBashPath(yolo, "ls ~/.ssh", "deny", "smart");
-  checkPath(yolo, "path_read", authPath, "deny");
-  for (const agentName of ["rush", "inspector", "deep", "review"] as const) {
-    checkBash(yolo, "git reset --hard HEAD", "deny", agentName);
-    checkBash(yolo, "git branch -D feature/example", "deny", agentName);
-    checkBash(yolo, "git worktree remove --force /tmp/example", "deny", agentName);
-    checkBash(yolo, "git commit --amend --no-edit", "deny", agentName);
-    checkBash(yolo, "git restore README.md", "deny", agentName);
-    checkBash(yolo, "git push -qf origin main", "deny", agentName);
-    checkBash(yolo, "gh repo delete owner/repo", "deny", agentName);
-    checkBash(yolo, "gh api repos/o/r --method DELETE", "deny", agentName);
-  }
-  for (const agentName of ["rush", "smart", "inspector", "deep", "review"] as const) {
-    checkBash(yolo, 'cat "$SECRET_PATH"', "deny", agentName);
-  }
+  // Auto-approval is a terminal decision, not a manager option. Check each
+  // negative both at policy resolution and through the opted-in pipeline.
+  const readers = ["rush", "inspector", "deep", "review"] as const;
+  const bashDenials = [
+    ...["sudo true", "rg --pre cat pattern .", ...destructiveCommands].map(command => ({ command, agentName: undefined })),
+    ...readers.flatMap(agentName => [
+      "git reset --hard HEAD", "git branch -D feature/example", "git worktree remove --force /tmp/example",
+      "git commit --amend --no-edit", "git restore README.md", "git push -qf origin main",
+      "gh repo delete owner/repo", "gh api repos/o/r --method DELETE",
+      'git log --grep="branch -d example"', 'git log --grep="sudo example"',
+    ].map(command => ({ command, agentName }))),
+    ...([...readers, "smart"] as const).map(agentName => ({ command: 'cat "$SECRET_PATH"', agentName })),
+  ];
+  for (const { command, agentName } of bashDenials) checkBash(manager, command, "deny", agentName);
+  for (const command of sensitiveReadCommands) await checkBashPath(manager, command, "deny");
+  await checkBashPath(manager, "ls ~/.ssh", "deny", "smart");
+  checkPath(manager, "path_read", authPath, "deny");
+  await runPermissionPipelineChecks({ packageRoot, agentDir, repoRoot, denied: [
+    ...bashDenials, ...sensitiveReadCommands.map(command => ({ command })),
+    { command: "ls ~/.ssh", agentName: "smart" },
+    { command: "read auth store", toolName: "read", input: { path: authPath } },
+  ] });
 
   console.log("Pi permission schema and deterministic engine validation passed.");
 } catch (cause) {

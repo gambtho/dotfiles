@@ -213,7 +213,7 @@ permission_runtime_controls_are_valid() {
     type == "object"
     and (.debugLog | type) == "boolean"
     and (.permissionReviewLog | type) == "boolean"
-    and (.yoloMode | type) == "boolean"
+    and ((has("yoloMode") | not) or .yoloMode == false)
   ' "$destination" >/dev/null 2>&1
 }
 
@@ -227,11 +227,7 @@ permission_candidate_contents() {
   fi
   jq -s '
     .[0] as $baseline | .[1] as $runtime
-    | $baseline + {
-        debugLog: $runtime.debugLog,
-        permissionReviewLog: $baseline.permissionReviewLog,
-        yoloMode: $runtime.yoloMode
-      }
+    | $baseline + {debugLog: $runtime.debugLog}
   ' <(printf '%s\n' "$rendered") "$destination"
 }
 
@@ -314,6 +310,13 @@ run_permission_before_publish_test_hook() {
   return 1
 }
 
+refuse_active_legacy_yolo() {
+  if [[ -f "$1" ]] && jq -e 'type == "object" and .yoloMode == true' "$1" >/dev/null 2>&1; then
+    log_warning "Refusing to replace the Pi permission policy while YOLO mode is active; disable YOLO in the legacy config and rerun the installer."
+    return 1
+  fi
+}
+
 reconcile_permission_policy() {
   local source=$1 destination=$2 package_root=$3 schema
   local kind=absent link_target='' snapshot_hash=absent candidate candidate_hash backup=''
@@ -344,11 +347,7 @@ reconcile_permission_policy() {
     snapshot_hash=$(sha256_file "$destination")
   fi
 
-  if [[ "$kind" != absent && "$snapshot_hash" != absent ]] &&
-    jq -e 'type == "object" and .yoloMode == true' "$destination" >/dev/null 2>&1; then
-    log_warning "Refusing to replace the Pi permission policy while YOLO mode is active; disable YOLO in /permission-system and rerun the installer."
-    return 1
-  fi
+  refuse_active_legacy_yolo "$destination" || return 1
 
   rendered=$(permission_candidate_contents "$source" "$destination") || return 1
   if [[ "$MODE" == check ]]; then
@@ -532,6 +531,7 @@ reset_permission_policy_for_sandbox_retirement() {
     return 1
   fi
 
+  refuse_active_legacy_yolo "$destination" || return 1
   rendered=$(rendered_baseline_contents "$source")
   if [[ -f "$destination" ]] && cmp -s <(printf '%s\n' "$rendered") "$destination"; then
     return 0
@@ -926,7 +926,7 @@ update_pi_extensions() {
 }
 
 # Exact-version npm sources in the package baseline, such as the permission
-# evaluator, whose 44.x rule placement our agent policies don't support yet.
+# evaluator tested against the tracked policy and agent precedence rules.
 pinned_npm_sources() {
   jq -r '
     .packages[] | if type == "object" then .source else . end
@@ -988,7 +988,11 @@ preflight_destinations() {
   # Preserve the approved legacy sandbox reset, not a general YOLO bypass.
   if [[ -f "$PI_AGENT_DIR/settings.json" ]] &&
     jq -e 'any(.packages[]?; (if type == "object" then .source else . end) == "git:github.com/carderne/pi-sandbox@53bd1d64d896d4a6bfab3769023201891e76ba72")' "$PI_AGENT_DIR/settings.json" >/dev/null; then
-    return 0
+    reset_permission_policy_for_sandbox_retirement \
+      "$ROOT/ai/pi/config/permission-system.json" \
+      "$PI_AGENT_DIR/extensions/pi-permission-system/config.json" \
+      "$PI_AGENT_DIR/settings.json"
+    return
   fi
   reconcile_permission_policy "$ROOT/ai/pi/config/permission-system.json" \
     "$PI_AGENT_DIR/extensions/pi-permission-system/config.json" \

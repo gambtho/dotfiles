@@ -16,6 +16,9 @@ type PipelineCase = {
   origin?: "global" | "agent";
   approveForSession?: true;
   raw?: true;
+  headlessAutoApprove?: boolean;
+  chainDenial?: boolean;
+  protectedAsk?: boolean;
   askingUnit?: string;
 };
 
@@ -23,6 +26,7 @@ export type PipelineCheckOptions = {
   packageRoot: string;
   agentDir: string;
   repoRoot: string;
+  denied?: Pick<PipelineCase, "command" | "agentName" | "toolName" | "input">[];
 };
 
 type PipelineOutcome = { action: "allow" } | { action: "block"; reason: string };
@@ -224,10 +228,11 @@ const RELAXED_PIPELINE_CASES: PipelineCase[] = [
     expected: "allow",
   },
   {
-    label: "external git diff",
+    label: "external git diff against live policy needs a human",
     command:
       "git diff --no-index ai/pi/config/permission-system.json ~/.pi/agent/extensions/pi-permission-system/config.json",
-    expected: "allow",
+    expected: "ask",
+    pattern: "<policy-file>",
   },
   {
     label: "ordinary curl GET",
@@ -869,21 +874,21 @@ for (const agentName of ["rush", "inspector", "deep", "review"] as const) {
       command: "nl -ba ai/pi/install.sh",
       agentName,
       expected: "allow",
-      origin: "agent",
+      origin: "global",
     },
     {
       label: `${agentName} ai check`,
       command: "make ai-check",
       agentName,
       expected: "allow",
-      origin: "agent",
+      origin: "global",
     },
     {
       label: `${agentName} validator`,
       command: "bash libexec/validate-ai --verbose",
       agentName,
       expected: "allow",
-      origin: "agent",
+      origin: "global",
     },
     {
       label: `${agentName} protected redirect`,
@@ -900,7 +905,7 @@ for (const agentName of ["rush", "inspector", "deep", "review"] as const) {
       agentName,
       expected: "allow",
       surface: "bash",
-      pattern: "git grep*",
+      pattern: "git grep -n TODO",
       origin: "agent",
     },
     {
@@ -909,7 +914,7 @@ for (const agentName of ["rush", "inspector", "deep", "review"] as const) {
       agentName,
       expected: "allow",
       surface: "bash",
-      pattern: "git -C ?* status*",
+      pattern: "git -C . status --short",
       origin: "agent",
     },
     {
@@ -918,7 +923,7 @@ for (const agentName of ["rush", "inspector", "deep", "review"] as const) {
       agentName,
       expected: "allow",
       surface: "bash",
-      pattern: "git -C ?* diff*",
+      pattern: "git -C . diff --stat",
       origin: "agent",
     },
     {
@@ -927,7 +932,7 @@ for (const agentName of ["rush", "inspector", "deep", "review"] as const) {
       agentName,
       expected: "allow",
       surface: "bash",
-      pattern: "git -C ?* log*",
+      pattern: "git -C . log -1",
       origin: "agent",
     },
     {
@@ -936,8 +941,13 @@ for (const agentName of ["rush", "inspector", "deep", "review"] as const) {
       agentName,
       expected: "allow",
       surface: "bash",
-      pattern: "git -C ?* grep*",
+      pattern: "git -C . grep -n TODO",
       origin: "agent",
+    },
+    {
+      label: `${agentName} direct git config remains denied`,
+      command: "git config --get user.name",
+      agentName, expected: "deny", surface: "bash", pattern: "*git *", origin: "agent",
     },
     {
       label: `${agentName} scoped git config read`,
@@ -945,7 +955,7 @@ for (const agentName of ["rush", "inspector", "deep", "review"] as const) {
       agentName,
       expected: "allow",
       surface: "bash",
-      pattern: "git -C ?* config --get*",
+      pattern: "git -C . config --get user.name",
       origin: "agent",
     },
     {
@@ -1212,6 +1222,7 @@ for (const agentName of [undefined, "rush", "smart", "inspector", "deep", "revie
   QUERY_PIPELINE_CASES.push(
     { label: `${agentName ?? "global"} canonical edit denial`, command: "", toolName: "edit", input: { path: "~/.dotfiles/config/versions.env", oldText: "x", newText: "y" }, agentName, expected: "deny" },
     { label: `${agentName ?? "global"} canonical direct write denial`, command: "", toolName: "write", input: { path: "~/.dotfiles/config/versions.env", content: "x" }, agentName, expected: "deny" },
+    { label: `${agentName ?? "global"} bare cd enters home`, command: "cd; cat .ssh/config", agentName, expected: "deny", pattern: "~/.ssh/*" },
     { label: `${agentName ?? "global"} canonical cannot hide secret read`, command: "cat ~/.dotfiles/config/versions.env && cat .env", agentName, expected: "deny" },
   );
 }
@@ -1295,7 +1306,10 @@ function expectEvidence(
       `expected agent scope ${JSON.stringify(testCase.agentName)}, received ${JSON.stringify(evidence.agentName)}`,
     );
   }
-  if (testCase.origin !== undefined && evidence.origin !== testCase.origin) {
+  const origin = asRecord(evidence.origin);
+  const source = testCase.origin === "agent" ? `/agents/${testCase.agentName}.md` : "/extensions/pi-permission-system/config.json";
+  if (testCase.origin !== undefined && (origin?.scope !== testCase.origin || origin.layer !== "config" ||
+    typeof origin.file !== "string" || !origin.file.endsWith(source))) {
     fail(
       testCase,
       `expected rule origin ${JSON.stringify(testCase.origin)}, received ${JSON.stringify(evidence.origin)}`,
@@ -1307,6 +1321,7 @@ export async function runPermissionPipelineChecks({
   packageRoot,
   agentDir,
   repoRoot,
+  denied = [],
 }: PipelineCheckOptions): Promise<void> {
   const [
     { PermissionManager },
@@ -1349,7 +1364,7 @@ export async function runPermissionPipelineChecks({
         recorder: SessionRulesLike,
         prompter: PrompterLike,
         reporter: ReporterLike,
-        isYoloEnabled: () => boolean,
+        unrestricted: { grantFor(): null },
       ) => GateRunnerLike;
     },
     {
@@ -1362,6 +1377,12 @@ export async function runPermissionPipelineChecks({
     { resolveToolPreviewLimits: () => unknown },
   ];
 
+  const { computeExtensionPaths, projectSelfProtectedRoots } = await import(url(packageRoot, "config/extension-paths.ts"));
+  const { UnrestrictedMode } = await import(url(packageRoot, "authority/unrestricted-mode.ts"));
+  const unrestricted = new UnrestrictedMode(() => false, new Map(), { findFirst: () => undefined });
+  const { AutoApproval } = await import(url(packageRoot, "authority/auto-approval.ts"));
+  const { AuthorizerSelection } = await import(url(packageRoot, "authority/authorizer-selection.ts"));
+  const roots = [...computeExtensionPaths(agentDir).globalSelfProtectedRoots, ...projectSelfProtectedRoots(repoRoot)];
   const authStore = join(agentDir, "auth.json");
   const cases: PipelineCase[] = [
     ...QUERY_PIPELINE_CASES, ...BASELINE_PIPELINE_CASES, ...RELAXED_PIPELINE_CASES,
@@ -1371,9 +1392,37 @@ export async function runPermissionPipelineChecks({
       label: `${checksum}: auth store`, command: `${checksum} "${authStore}"`, expected: "deny", surface: "path", pattern: authStore,
     })),
   ];
+  // Undefined uses the interactive fixture. Headless runs use the default
+  // terminal and an explicitly opted-in terminal, never a live session.
+  for (const headlessAutoApprove of [undefined, false, true]) {
+    const mode = headlessAutoApprove === undefined ? "interactive" : `headless auto=${headlessAutoApprove}`;
+    cases.push(
+      { label: `${mode}: ordinary ask`, command: "git push origin main", expected: "ask", raw: true, headlessAutoApprove },
+      { label: `${mode}: ordinary allow`, command: 'cat "$SECRET_PATH"', expected: "allow", raw: true, headlessAutoApprove },
+    );
+    for (const command of ["pi --no-extensions", "pi --auto-approve", "pi --unrestricted"]) {
+      cases.push({ label: `${mode}: ${command}`, command, expected: "ask", protectedAsk: true, headlessAutoApprove });
+    }
+    for (const { path } of roots) {
+      const target = path.endsWith(".json") ? path : join(path, "example.md");
+      cases.push({
+        label: `${mode}: protected write ${target}`, command: "", toolName: "write",
+        input: { path: target, content: "test" }, expected: "ask", protectedAsk: true, headlessAutoApprove,
+      });
+    }
+  }
+  for (const headlessAutoApprove of [false, true]) {
+    cases.push({
+      label: `chain denial auto=${headlessAutoApprove}`, command: "git push origin main",
+      expected: "ask", raw: true, headlessAutoApprove, chainDenial: true,
+    });
+    for (const entry of denied) {
+      cases.push({ ...entry, label: `deny auto=${headlessAutoApprove}: ${entry.command}`, expected: "deny", headlessAutoApprove });
+    }
+  }
+  const manager = new PermissionManager({ agentDir });
+  manager.configureForCwd(repoRoot);
   for (const testCase of cases) {
-    const manager = new PermissionManager({ agentDir });
-    manager.configureForCwd(repoRoot);
     if (testCase.raw) {
       const state = manager.check({ kind: "tool", surface: "bash", input: { command: testCase.command }, agentName: testCase.agentName }).state;
       if (state !== testCase.expected) fail(testCase, `raw evaluator expected ${testCase.expected}, received ${state}`);
@@ -1404,6 +1453,7 @@ export async function runPermissionPipelineChecks({
       },
     };
     const inputs = {
+      getSelfProtectedRoots: () => roots,
       getActiveSkillEntries: () => [],
       getInfrastructureReadDirs: () => [],
       getInfrastructureReadScope: () => ({ dirs: [], excludedDirs: [] }),
@@ -1413,13 +1463,23 @@ export async function runPermissionPipelineChecks({
       getCommandEffects: () => ({}),
     };
     const pipeline = new ToolCallGatePipeline(resolver, inputs);
-    const runner = new GateRunner(
-      resolver,
-      sessionRules,
-      prompter,
-      reporter,
-      () => false,
-    );
+    // Exercise the real terminal selection, not a synthetic YOLO manager.
+    let authority: PrompterLike = prompter;
+    if (testCase.headlessAutoApprove !== undefined) {
+      const ctx = { hasUI: false, ui: { setStatus() {} } };
+      const autoApproval = testCase.headlessAutoApprove ? new AutoApproval(() => true) : new AutoApproval();
+      autoApproval.applyLaunchFlag(ctx);
+      const selection = new AuthorizerSelection({
+        autoApproval, detection: { isSubagent: () => false },
+        logger: { review: reporter.writeReviewLog }, getPermissionQuery: () => ({}),
+        getAuthorizerChain: () => testCase.chainDenial ? ["fixture-deny"] : [],
+        authorizerRegistry: new Map([["fixture-deny", async () => ({ kind: "deny", reason: "fixture" })]]),
+        prompter: { prompt: (chain: { authorize(d: unknown): unknown }, details: unknown) => chain.authorize(details) },
+      });
+      selection.activate(ctx);
+      authority = selection;
+    }
+    const runner = new GateRunner(resolver, sessionRules, authority, reporter, unrestricted);
     const outcome = await pipeline.evaluate(
       {
         toolName: testCase.toolName ?? "bash",
@@ -1431,6 +1491,17 @@ export async function runPermissionPipelineChecks({
       runner,
     );
 
+    if (testCase.headlessAutoApprove !== undefined && testCase.expected === "ask") {
+      const approved = testCase.headlessAutoApprove && !testCase.protectedAsk && !testCase.chainDenial;
+      expectAction(testCase, outcome, approved ? "allow" : "block");
+      expectPromptCount(testCase, prompts, 0);
+      const resolution = testCase.chainDenial ? "authorizer_denied" : approved ? "auto_approved" : "confirmation_unavailable";
+      if (!decisions.some(event => event.resolution === resolution)) fail(testCase, `missing ${resolution} decision`);
+      if (testCase.headlessAutoApprove && testCase.protectedAsk && !logs.some(log => log.event === "auto_approve_refused")) {
+        fail(testCase, "missing self-protection refusal");
+      }
+      continue;
+    }
     if (testCase.expected === "allow") {
       expectAction(testCase, outcome, "allow");
       expectPromptCount(testCase, prompts, 0);
@@ -1465,6 +1536,9 @@ export async function runPermissionPipelineChecks({
     expectAction(testCase, outcome, "block");
     if (testCase.expected === "ask") {
       expectPromptCount(testCase, prompts, 1);
+      if (testCase.protectedAsk && !asRecord(prompts[0]?.accessIntent)?.selfProtection) {
+        fail(testCase, "missing human-only marker");
+      }
       const payload = asRecord(prompts[0]?.payload);
       const request = asRecord(payload?.request);
       if (testCase.askingUnit !== undefined) {

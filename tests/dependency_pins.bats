@@ -102,13 +102,11 @@ permission_pin() {
 }
 
 @test "Pi installs an exact permission evaluator release" {
-  # 44.0.0 places each scope's rules after earlier scopes', so the read-only
-  # agents' bash catch-all overrides the global printenv and env asks.
-  # Move this pin only together with agent policies that keep those asks.
+  # Test exactly the reviewed evaluator: later scopes can override global denies.
   run permission_pin "$REPO_ROOT"
   [ "$status" -eq 0 ]
   [ "${#lines[@]}" -eq 1 ]
-  [[ "${lines[0]}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+  [ "${lines[0]}" = 58.0.0 ]
   run grep -F 'pi-permission-system@latest' "$REPO_ROOT/.github/workflows/check.yml"
   [ "$status" -eq 1 ]
 }
