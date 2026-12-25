@@ -51,13 +51,13 @@ ADVISORY_EXCEPTIONS = {
     ("kubernetes", "1.37", "CVE-2024-7598"): (
         "The APT channel is used for kubectl; this advisory affects kube-apiserver."
     ),
-    ("kubernetes", "v1.37.3", "CVE-2024-7598"): (
+    ("kubernetes", "v1.37.4", "CVE-2024-7598"): (
         "Only kubectl is pinned here; this advisory affects kube-apiserver."
     ),
     ("kubernetes", "1.37", "CVE-2025-1767"): (
         "The APT channel is used for kubectl; this advisory affects kubelet gitRepo volumes."
     ),
-    ("kubernetes", "v1.37.3", "CVE-2025-1767"): (
+    ("kubernetes", "v1.37.4", "CVE-2025-1767"): (
         "Only kubectl is pinned here; this advisory affects kubelet gitRepo volumes."
     ),
     ("mise", "v2026.7.18", "GHSA-g74g-rg72-j2p3"): (

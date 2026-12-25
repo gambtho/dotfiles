@@ -32,6 +32,10 @@ main() {
   fi
 
   install_tools
+  local data=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}
+  if [[ -d $data/installs/node ]]; then
+    mise exec python -- python3 -I "$(dirname "$0")/prune-node.py" "$data/installs/node"
+  fi
 }
 
 main "$@"

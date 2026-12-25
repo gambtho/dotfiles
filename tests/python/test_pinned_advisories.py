@@ -207,10 +207,10 @@ class AdvisoryTests(unittest.TestCase):
 
     def test_cli_reports_exact_exceptions_without_publishing_them(self):
         client = advisories.Pin(
-            "artifact", "kubernetes", "v1.37.3", "Go", "k8s.io/kubernetes"
+            "artifact", "kubernetes", "v1.37.4", "Go", "k8s.io/kubernetes"
         )
         next_client = advisories.Pin(
-            "artifact", "kubernetes", "v1.37.4", "Go", "k8s.io/kubernetes"
+            "artifact", "kubernetes", "v1.37.5", "Go", "k8s.io/kubernetes"
         )
         server = {"id": "GO-2025-3547", "aliases": ["CVE-2024-7598"]}
         another = {"id": "GO-unrelated"}
@@ -232,15 +232,15 @@ class AdvisoryTests(unittest.TestCase):
         self.assertEqual(len(report["exceptions"]), 1)
         exception = report["exceptions"][0]
         self.assertEqual(exception["pin_name"], "kubernetes")
-        self.assertEqual(exception["version"], "v1.37.3")
+        self.assertEqual(exception["version"], "v1.37.4")
         self.assertEqual(exception["advisory"], "CVE-2024-7598")
         self.assertIn("kube-apiserver", exception["reason"])
         findings, _, _ = publish.call_args.args
         self.assertEqual(
             {(finding.version, finding.advisory) for finding in findings},
             {
-                ("v1.37.4", "CVE-2024-7598"),
-                ("v1.37.3", "GO-unrelated"),
+                ("v1.37.5", "CVE-2024-7598"),
+                ("v1.37.5", "GO-unrelated"),
                 ("v1.37.4", "GO-unrelated"),
             },
         )
