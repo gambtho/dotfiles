@@ -928,6 +928,53 @@ CASES
   [ "$(cat "$TEST_ROOT/mise-calls")" = "install --yes" ]
 }
 
+@test "mise removes only superseded prunable Node installs without global packages" {
+  export NODES="$XDG_DATA_HOME/mise/installs/node"
+  local pin version
+  pin=$(awk -F '"' '/^node = / {print $2}' "$REPO_ROOT/config/mise/config.toml")
+  grep -Fq "mise exec node@$pin -- pi" "$REPO_ROOT/core/aliases.zsh"
+  mkdir -p "$NODES/$pin/bin" "$HOME/.local/bin"
+  touch "$NODES/$pin/bin/node"
+  for version in 26.4.0 26.5.0 26.6.0 26.14.0 26.15.0 26.99.0 24.0.0; do
+    mkdir -p "$NODES/$version/lib/node_modules/npm" "$NODES/$version/bin"
+    touch "$NODES/$version/bin/node"
+  done
+  mkdir -p "$NODES/26.14.0/lib/node_modules/@example/plugin"
+  ln -s "$NODES/26.4.0/bin/node" "$HOME/.local/bin/node"
+  ln -s missing "$NODES/26.6.0/lib/node_modules/cli"
+  cat >"$STUB_BIN/mise" <<'EOF'
+#!/bin/bash
+case "$*" in
+  'install --yes') touch "$HOME/installed" ;;
+  'exec python -- python3 -I '*) shift 3; exec "$@" ;;
+  'ls --prunable --json node')
+    test -f "$HOME/installed" || exit 1
+    # A tracked project uses 26.5.0, so mise omits it.
+    printf '['
+    sep=''
+    # The first entry is incomplete. It must not block cleanup of the rest.
+    for v in 26.3.0 26.4.0 26.6.0 26.14.0 26.15.0 26.99.0 24.0.0; do
+      printf '%s{"version":"%s","install_path":"%s/%s","installed":true,"active":false}' "$sep" "$v" "$NODES" "$v"
+      sep=,
+    done
+    printf ']\n'
+    echo "${LIST_NOTICE:-mise WARN  mise version 2026.12.17 available}" >&2
+    exit "${LIST_STATUS:-0}" ;;
+  *) echo "$*" >>"$HOME/actions" ;;
+esac
+EOF
+  chmod +x "$STUB_BIN/mise"
+  LIST_STATUS=1 run bash "$REPO_ROOT/languages/mise/install.sh"
+  [ "$status" -eq 0 ]
+  [ ! -e "$HOME/actions" ]
+  LIST_NOTICE='mise WARN  error loading tracked config file' run bash "$REPO_ROOT/languages/mise/install.sh"
+  [ "$status" -eq 0 ]
+  [ ! -e "$HOME/actions" ]
+  run bash "$REPO_ROOT/languages/mise/install.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$HOME/actions")" = 'uninstall --yes node@26.15.0' ]
+}
+
 # --- work profile Krew bootstrap --------------------------------------------
 #
 # The ctx/ns plugins are installed through Krew, and Linux/WSL has no package
