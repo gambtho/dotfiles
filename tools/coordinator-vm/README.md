@@ -200,16 +200,14 @@ rex server status
 
 `rex server status` must show the local owner socket and the intended tailnet
 listener with `admission: tailscale_owner`. `rex skill status` must show Claude's
-skill and hook as current. For Rex updates, `dot-update` replaces only the
-pinned binary and prints a restart-pending line if needed; it never restarts a
-running Rex service.
-`make rex-restart` refuses while the `lanes` or `coordinators` Rex sessions have
-windows, unless explicitly run with `FORCE=1`. It restarts the user service,
-then verifies the pinned server version and tailnet listener. A changed drop-in
-is still provisioned through the coordinator recipe; the normal update path
-does not rewrite it. To apply the `warn` log level on a deployed coordinator,
-stop Rex after its sessions are idle or moved, rerun `provision.sh`, then
-start and verify `rex.service`. Warnings and errors still go to the journal.
+skill and hook as current. `dot-update` updates the pinned binary and reloads
+the systemd user manager if it changes the Rex drop-in. It never restarts Rex.
+If the update reports a pending restart, wait until the sessions are idle
+before running `make -C ~/.dotfiles rex-restart`. The command refuses while the
+`lanes` or `coordinators` Rex sessions have windows, unless you set `FORCE=1`.
+It restarts the user service, then verifies the pinned server version and
+tailnet listener. The `warn` log level takes effect on the next start; warnings
+and errors still go to the journal.
 
 **Manual, once:** after `gh auth login`, run `make -C ~/.dotfiles keyring-seal`
 (types the keyring password once, uses sudo), then `sudo reboot` and check

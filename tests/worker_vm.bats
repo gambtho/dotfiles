@@ -205,7 +205,7 @@ chromium_deps() {
   export CALLS="$TEST_ROOT/rex-calls"
   export UNIT_DIR="$HOME/.config/systemd/user"
   mkdir -p "$checkout/libexec" "$checkout/tools/worker-vm" "$HOME/.local/bin"
-  cp "$SRC/install-rex.sh" "$checkout/tools/worker-vm/"
+  cp "$SRC/install-rex.sh" "$SRC/rex.service.conf" "$checkout/tools/worker-vm/"
   printf '%s\n' '[[ "$*" == install ]] || exit 1' 'echo pinned-install >>"$CALLS"' >"$checkout/libexec/rex"
   cat >"$HOME/.local/bin/rex" <<'EOF'
 #!/usr/bin/env bash

@@ -202,7 +202,11 @@ uses_rex() {
 
 setup_rex() {
   uses_rex || return 0
-  bash "$DOTFILES_ROOT/libexec/rex" install
+  local -a args=(install)
+  if [[ "${DOTFILES_REX_PROVISIONING:-0}" != 1 ]]; then
+    args+=(--refresh-drop-in)
+  fi
+  bash "$DOTFILES_ROOT/libexec/rex" "${args[@]}"
 }
 
 setup_server_logs() {

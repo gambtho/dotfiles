@@ -28,7 +28,8 @@ else
   bash "$DOTFILES_ROOT/libexec/bootstrap" --non-interactive --profile server
 fi
 
-bash "$DOTFILES_ROOT/bin/dot-install"
+# Provisioning handles its own drop-in and checks for an active service below.
+DOTFILES_REX_PROVISIONING=1 bash "$DOTFILES_ROOT/bin/dot-install"
 
 # shellcheck source=libexec/lib/artifacts.sh
 source "$DOTFILES_ROOT/libexec/lib/artifacts.sh"
