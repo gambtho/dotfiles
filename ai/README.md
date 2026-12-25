@@ -634,9 +634,19 @@ Stop Pi before restoring configuration. Preserve failure output and the private 
 
 Permission and migration publication use compare-before-publish guards and per-file atomic replacement, not a shared transaction/lock with runtime writers. Restore order matters, particularly the Astra receipt; stop on partial failures rather than treating backups as automatic rollback.
 
+## Permission policy recovery
+
+**Restore only the policy file.** Stop Pi and restore the exact permission-config backup printed by the publishing installer (a sibling of `~/.pi/agent/extensions/pi-permission-system/config.json` named `config.json.backup...`). Confirm the restored config has no active legacy `yoloMode`, preserve the permission directory's `0700` mode and config file's `0644` mode, and validate it against the installed evaluator before restarting Pi. If publication reported no backup, the installed policy was already identical or no prior runtime policy existed. The next `make ai` republishes the tracked policy unless you revert or amend it first.
+
+**Roll back the 43 → 58 upgrade.** Restoring a file and restarting leaves evaluator 58 and the new reader definitions in place. To recover the earlier behavior:
+
+1. Stop Pi. Revert the upgrade as a unit: restore the `@gotgenes/pi-permission-system@43.0.0` pin in `ai/pi/settings.json` together with the previous package declarations, tracked permission policy, agent definitions, installer and matching validation code.
+2. Run `make ai` from the canonical checkout with those changes applied. A repository revert alone does not reconcile installed packages and configuration.
+3. Verify the installed evaluator is 43.0.0 and run `make pi-security-gate` against the restored policy and agents before restarting Pi. If reconciliation or validation fails, keep Pi stopped.
+
 ## Historical security-stack rollback
 
-This older procedure is for reverting the original Amp-to-gotgenes rollout, not recovering a current floating-extension update. For a permission-policy-only rollback, stop Pi and restore the exact permission-config backup path printed by the publishing installer (a sibling of `~/.pi/agent/extensions/pi-permission-system/config.json` named `config.json.backup...`). Confirm the restored config has no active legacy `yoloMode`, preserve the permission directory's `0700` mode and config file's `0644` mode, then restart Pi. Revert or amend the tracked policy before the next `make ai`, or authoritative reconciliation will republish it. If publication reported no backup, the installed policy was already identical or no prior runtime policy existed.
+This older procedure is for reverting the original Amp-to-gotgenes rollout, not recovering a current floating-extension update or rolling back the permission guard upgrade.
 
 The broader original security-stack rollback is coupled and non-YOLO. Choose the last commit before that rollout as `PRE_ROLLOUT`, revert the rollout commits, and **do not run the reverted old installer**, because it would recreate the whole-directory extension link.
 
