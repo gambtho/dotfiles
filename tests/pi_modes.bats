@@ -309,6 +309,15 @@ JS
         "rev-parse HEAD", "rev-parse --show-toplevel", "branch --show-current",
         "branch --list", "worktree list", "worktree list --porcelain", "ls-files"
       ];
+      def argument_reads: [
+        "status", "show", "diff", "log", "grep", "rev-parse", "merge-base", "blame",
+        "describe", "shortlog", "name-rev", "ls-files", "ls-tree", "cat-file", "for-each-ref",
+        "check-ignore", "check-attr", "range-diff", "count-objects", "worktree list",
+        "reflog show", "submodule status", "remote get-url"
+      ];
+      def extra_literals: ["describe", "shortlog", "for-each-ref", "count-objects", "reflog show", "submodule status", "branch --merged"];
+      def paired($reads): ["git ", "git -C . "] | [.[] as $p | $reads[] | $p + .];
+      def argument_rules: paired([argument_reads[] + " ?*"]);
       def direct_read_rules: [reads[] | "git " + .];
       def scoped_read_rules: [(reads + ["config --get user.name"])[] | "git -C . " + .];
       def git_tripwire_rules: [
@@ -352,7 +361,10 @@ JS
       .permission.bash as $bash
       | ($bash | keys_unsorted) as $keys
       | $bash["*git *"] == "deny"
-      and ([$bash | to_entries[] | select(.value != "deny") | .key] == direct_read_rules + scoped_read_rules)
+      and ([$bash | to_entries[] | select(.value != "deny") | .key] == argument_rules + paired(extra_literals) + direct_read_rules + scoped_read_rules)
+      and (argument_rules | all(.[]; . as $p | $bash[$p] == "allow" and ($keys | index($p)) > ($keys | index("*git *"))))
+      and (["git *--ou*", "git *--exec*", "git * -c*", "git *--ext*", "git *--textc*", "git *--pag*", "git *--op*"]
+        | all(.[]; . as $p | $bash[$p] == "deny" and ($keys | index($p)) > ($keys | index(argument_rules[-1]))))
       and ([$bash | keys[] | select(. as $k | $global[0].permission.bash | has($k))] == [])
       and (direct_read_rules
         | all(.[]; . as $pattern | $bash[$pattern] == "allow"))

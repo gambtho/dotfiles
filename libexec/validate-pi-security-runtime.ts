@@ -76,6 +76,52 @@ function checkPath(
   );
 }
 
+// Stock 58 Bash globs have only '*' and '?' (including whitespace). Keep
+// every possible remainder after consuming a fixed launch prefix: a star
+// can consume the next character or yield it to the following token.
+function residuals(pattern: string, prefix: string): Set<string> {
+  let remaining = new Set([pattern]);
+  for (const char of prefix) {
+    const next = new Set<string>();
+    for (const tail of remaining) {
+      if (tail.startsWith("*")) next.add(tail);
+      const token = tail.replace(/^\*+/, "");
+      if (token.startsWith(char) || token.startsWith("?")) next.add(token.slice(1));
+    }
+    remaining = next;
+  }
+  return remaining;
+}
+
+// Sufficient containment proof, not a sample of arguments. For every global
+// restriction which can start like a read, a later deny must cover a mandatory
+// subpattern of its remainder. The outer stars of that deny absorb everything
+// else. A trailing ' *' is optional in both patterns: a fragment ending at
+// that space also ends in ' *' in the deny, so it covers the bare form too.
+function proveReaderFloor(agent: string, rules: Record<string, string>, global: Record<string, string>) {
+  const entries = Object.entries(rules);
+  const lastRead = entries.findLastIndex(([key, action]) => action === "allow" && key.includes("*"));
+  const denies = entries.slice(lastRead + 1).filter(([, action]) => action === "deny").map(([key]) => key);
+  for (const launch of ["git ", "git -C . "]) {
+    const reads = entries.filter(([key, action]) => action === "allow" && key.endsWith(" ?*") &&
+      key.startsWith(launch) && !key.slice(launch.length).startsWith("-"))
+      .map(([key]) => key.slice(launch.length, -2));
+    const guards = denies.flatMap(key => [...new Set(["git *", `${launch}*`])]
+      .filter(start => key.startsWith(start) && key.endsWith("*") && key.length > start.length + 1)
+      .map(start => key.slice(start.length, -1)));
+    for (const [pattern, action] of Object.entries(global)) {
+      if (action === "allow") continue;
+      for (const tail of residuals(pattern, launch)) {
+        const fixed = tail.split(/[?*]/, 1)[0];
+        if (!reads.some(read => read.startsWith(fixed) || fixed.startsWith(read))) continue;
+        if (!guards.some(guard => tail.includes(guard))) {
+          throw new Error(`${agent}: unguarded ${action} intersection: ${launch}read vs ${pattern} (${tail})`);
+        }
+      }
+    }
+  }
+}
+
 const packageRoot = option("--package-root");
 const repoRoot = option("--repo-root");
 const packageJson = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as {
@@ -123,7 +169,7 @@ try {
 
   const baseline = JSON.parse(
     readFileSync(join(repoRoot, "ai", "pi", "config", "permission-system.json"), "utf8"),
-  ) as unknown;
+  ) as { permission: { bash: Record<string, string> } };
   writeFileSync(
     join(configDir, "config.json"),
     `${JSON.stringify(renderAgentDir(baseline, agentDir), null, 2)}\n`,
@@ -241,8 +287,8 @@ try {
     throw new Error(`permission config issues:\n${issues.map((issue) => `- ${issue}`).join("\n")}`);
   }
 
-  // Later scopes win even over specific global denies. The only agent
-  // exceptions are literal Bash reads which must already be globally safe.
+  // Later scopes win even over specific global denies. Verify exact allows
+  // independently, including those ordered after the argument guards.
   const { parseAgentFrontmatter } = await import(
     pathToFileURL(join(packageRoot, "src/config/agent-frontmatter.ts")).href
   );
@@ -254,9 +300,14 @@ try {
       if (surface !== "bash" || !rules || typeof rules !== "object") {
         throw new Error(`${agentName}: unexpected permission override on ${surface}`);
       }
+      proveReaderFloor(agentName, rules as Record<string, string>, baseline.permission.bash);
       for (const [command, action] of Object.entries(rules)) {
         if (action === "deny") continue;
-        if (action !== "allow" || /[*?]/.test(command)) throw new Error(`${agentName}: unsafe exception ${command}`);
+        if (action !== "allow") throw new Error(`${agentName}: unexpected action for ${command}`);
+        if (/[*?]/.test(command)) {
+          if (!/^git (?:-C \. )?[a-z][a-z -]* \?\*$/.test(command)) throw new Error(`${agentName}: unsafe exception ${command}`);
+          continue;
+        }
         checkBash(manager, command, "allow");
         checkBash(manager, command, "allow", agentName);
       }
@@ -926,6 +977,31 @@ try {
     checkPath(manager, "path_read", join(homedir(), ".ssh", "config"), "deny", agentName);
     checkPath(manager, "path_write", join(homedir(), ".ssh", "config"), "deny", agentName);
     checkPath(manager, "path_write", join(repoRoot, "README.md"), "allow", agentName);
+    for (const launch of ["git ", "git -C . "]) {
+      for (const read of [
+        "status --short --branch", "diff --stat HEAD~1 -- src/main.ts", "diff origin/main...HEAD -- README.md",
+        "show HEAD:src/main.ts", "log -3 --oneline --decorate -- src", "grep -n TODO -- src", "rev-parse --verify HEAD",
+        "merge-base HEAD origin/main", "blame -L 1,10 HEAD -- README.md", "describe --tags --always HEAD",
+        "shortlog -sn HEAD", "name-rev HEAD", "ls-files -- src", "ls-tree -r HEAD -- src", "cat-file -p HEAD:README.md",
+        "for-each-ref --format='%(refname)' refs/heads", "check-ignore -v file", "check-attr -a -- README.md",
+        "range-diff HEAD~2..HEAD HEAD~1..HEAD", "count-objects -v", "worktree list --porcelain", "reflog show -5 HEAD",
+        "submodule status --recursive", "remote get-url origin",
+      ]) {
+        checkBash(manager, launch + read, "allow");
+        checkBash(manager, launch + read, "allow", agentName);
+      }
+      // Cover the preceding flag in bundles of arbitrary length. Short
+      // options taking a value consume the rest instead of parsing O.
+      for (const flag of "viwaIrEGFPnhHlLzocpWq0123456789") {
+        checkBash(manager, `${launch}grep -${flag}Oless TODO`, "deny", agentName);
+        checkBash(manager, `${launch}grep -n -in${flag}Oless TODO`, "deny", agentName);
+      }
+      for (const blocked of [
+        "log --output=report", "diff --output result", "show --exec=tool", "log -c alias.x=test", "grep -niOless TODO",
+        "log --grep='sudo example'", "log --grep='branch -d example'", "diff -- /usr/bin/rm", "show --textconv HEAD",
+        "log --ext-diff", "cat-file --filters HEAD:file", "log --pager", "diff-index --cached HEAD", "fsck --lost-found",
+      ]) checkBash(manager, launch + blocked, "deny", agentName);
+    }
     checkBash(manager, "git status", "allow", agentName);
     checkBash(manager, "git -C . status --short", "allow", agentName);
     checkBash(manager, "git -C . diff --stat", "allow", agentName);
