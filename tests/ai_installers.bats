@@ -69,11 +69,10 @@ write_permission_test_schema() {
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
-  "required": ["debugLog", "permissionReviewLog", "yoloMode", "permission"],
+  "required": ["debugLog", "permissionReviewLog", "permission"],
   "properties": {
     "debugLog": {"type": "boolean"},
     "permissionReviewLog": {"type": "boolean"},
-    "yoloMode": {"type": "boolean"},
     "permission": {
       "type": "object",
       "required": ["bash"],
@@ -1159,11 +1158,20 @@ EOF
     "$REPO_ROOT/ai/pi/settings.json" >"$HOME/.pi/agent/settings.json"
   printf '{"custom":"retired policy"}\n' >"$HOME/.pi/agent/sandbox.json"
 
+  local before
+  before=$(snapshot_home)
+  run env HOME="$HOME" PATH="$PATH" PI_VERSION="$PI_VERSION" bash "$REPO_ROOT/ai/pi/install.sh"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"disable YOLO"* ]]
+  [ "$before" = "$(snapshot_home)" ]
+  [ ! -e "$HOME/pi-invocations" ]
+
+  printf '{"yoloMode":false,"permission":{"bash":{"*":"allow"}}}\n' >"$permission"
   run env HOME="$HOME" PATH="$PATH" PI_VERSION="$PI_VERSION" \
     bash "$REPO_ROOT/ai/pi/install.sh"
 
   [ "$status" -eq 0 ]
-  run jq -e '.yoloMode == false and .permission.bash["*"] == "allow"' "$permission"
+  run jq -e '(has("yoloMode") | not) and .permission.bash["*"] == "allow"' "$permission"
   [ "$status" -eq 0 ]
   run jq -e '
     [.excludedExtensionPackages[] | select(contains("pi-sandbox"))] | length == 0
@@ -1190,7 +1198,7 @@ EOF
   mkdir -p "$(dirname "$permission")"
 
   local policy
-  for policy in '{invalid' '{"yoloMode":true}'; do
+  for policy in '{invalid' '{"yoloMode":false}'; do
     printf '%s\n' "$policy" >"$permission"
     jq '.packages = [{"source":"git:github.com/carderne/pi-sandbox@53bd1d64d896d4a6bfab3769023201891e76ba72"}] + .packages' \
       "$REPO_ROOT/ai/pi/settings.json" >"$HOME/.pi/agent/settings.json"
@@ -1199,7 +1207,7 @@ EOF
       bash "$REPO_ROOT/ai/pi/install.sh"
 
     [ "$status" -eq 0 ]
-    run jq -e '.yoloMode == false and .permission.bash["*"] == "allow"' "$permission"
+    run jq -e '(has("yoloMode") | not) and .permission.bash["*"] == "allow"' "$permission"
     [ "$status" -eq 0 ]
     run jq -e '
       [.packages[] | if type == "string" then . else .source end]
@@ -1349,7 +1357,7 @@ SCRIPT
     | $runtime.permission == $baseline.permission
     and $runtime.debugLog == true
     and $runtime.permissionReviewLog == true
-    and $runtime.yoloMode == false
+    and ($runtime | has("yoloMode") | not)
     and ($runtime | has("custom") | not)
   ' "$HOME/.pi/agent/extensions/pi-permission-system/config.json" \
     "$REPO_ROOT/ai/pi/config/permission-system.json"
@@ -1380,10 +1388,17 @@ SCRIPT
     bash "$REPO_ROOT/ai/pi/install.sh"
   [ "$status" -eq 0 ]
 
+  run jq -e 'has("yoloMode") or has("autoApprove") or has("unrestricted") | not' "$permission"
+  [ "$status" -eq 0 ]
+  ! grep -Eq -- '--(auto-approve|unrestricted)' "$HOME/pi-invocations"
   local candidate="$TEST_ROOT/active-yolo.json" before after
   jq '.yoloMode = true' "$permission" >"$candidate"
   mv "$candidate" "$permission"
   before=$(snapshot_home)
+  run env HOME="$HOME" PATH="$PATH" PI_VERSION="$PI_VERSION" bash "$REPO_ROOT/ai/pi/install.sh"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"disable YOLO"* ]]
+  [ "$before" = "$(snapshot_home)" ]
 
   run env HOME="$HOME" PATH="$PATH" PI_VERSION="$PI_VERSION" \
     PI_AI_RESET_MUTABLE_CONFIG=1 bash "$REPO_ROOT/ai/pi/install.sh"
@@ -1454,7 +1469,7 @@ JSON
   run jq -e '
     .debugLog == false
     and .permissionReviewLog == true
-    and .yoloMode == false
+    and (has("yoloMode") | not)
     and .permission.bash["*"] == "allow"
     and (has("custom") | not)
   ' "$permission"
@@ -1647,7 +1662,7 @@ JSON
   [ -f "$permission.backup" ]
   [ "$(stat -c '%a' "$permission")" = 644 ]
   run jq -e --arg auth "$agent_dir/auth.json" '
-    .yoloMode == false
+    (has("yoloMode") | not)
     and .permission.path_read[$auth] == "deny"
     and .permission.path_write[$auth] == "deny"
   ' "$permission"

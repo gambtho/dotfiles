@@ -293,9 +293,9 @@ Run the runtime validator against both the tracked candidate and the isolated in
 
 ## Rollback
 
-Rollback restores the backed-up runtime permission config and restarts Pi. Reverting the repository change alone is insufficient until `make ai` republishes the reverted tracked policy.
+**Policy file only:** Stop Pi before restoring the installer’s backup. Validate the file against the installed evaluator before restarting. The next `make ai` republishes the tracked policy. Restoring the file does not undo evaluator 58’s rule ordering or replace the new reader definitions.
 
-If the permissive policy causes unacceptable behavior, restore the prior runtime config first, then revert or amend the tracked policy. Do not enable permanent YOLO as a rollback shortcut.
+**Full rollback to 43:** Keep Pi stopped. Restore the 43.0.0 pin, previous package declarations, tracked policy, agent definitions, installer and matching validation code together. Then run `make ai` from the canonical checkout. Verify the installed version and run `make pi-security-gate` before restarting. See [Permission policy recovery](../README.md#permission-policy-recovery). Do not enable permanent YOLO as a rollback shortcut.
 
 ## Acceptance criteria
 

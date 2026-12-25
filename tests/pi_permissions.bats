@@ -29,7 +29,7 @@ setup() {
   run jq -e '
     .debugLog == false
     and .permissionReviewLog == true
-    and .yoloMode == false
+    and (has("yoloMode") or has("autoApprove") or has("unrestricted") | not)
     and .doublePressToConfirm == false
     and .forwardingTimeoutMs == 600000
     and .permission["*"] == "ask"

@@ -180,23 +180,26 @@ JS
   local agent actual
   for agent in rush inspector deep review; do
     actual=$(agent_frontmatter "$agent")
-    run jq -e '
+    run jq -e --slurpfile global "$REPO_ROOT/ai/pi/config/permission-system.json" '
       (.permission | has("path_write") | not)
       and .permission.write == "deny"
       and .permission.edit == "deny"
-      and .permission.bash["*"] == "allow"
+      and (.permission.bash | has("*") | not)
       and .permission.bash["*git *"] == "deny"
       and .permission.bash["*$*"] == "deny"
       and (.permission.bash as $bash
         | all([
-            "git status*",
-            "git show*",
-            "git diff*",
-            "git log*",
-            "git grep*",
-            "git rev-parse*",
-            "git branch --show-current*",
-            "git worktree list*",
+            "git status",
+            "git show",
+            "git diff",
+            "git log",
+            "git grep TODO",
+            "git rev-parse HEAD",
+            "git branch --show-current",
+            "git worktree list"
+          ][]; . as $pattern | $bash[$pattern] == "allow"))
+      and ($global[0].permission.bash as $bash
+        | all([
             "gh auth status*",
             "gh repo view*",
             "gh pr list*",
@@ -207,14 +210,17 @@ JS
             "gh run list*",
             "gh run view*"
           ][]; . as $pattern | $bash[$pattern] == "allow"))
-      and (.permission.bash as $bash
+      and ($global[0].permission.bash as $bash
         | all([
             "*git *show *--ext-d*",
             "*git *show *--textc*",
             "*git *diff *--ext-d*",
             "*git *diff *--textc*",
             "*git *log *--ext-d*",
-            "*git *log *--textc*",
+            "*git *log *--textc*"
+          ][]; . as $pattern | $bash[$pattern] == "deny"))
+      and (.permission.bash as $bash
+        | all([
             "git grep -O*",
             "git grep -nO*",
             "git grep -inO*",
@@ -256,8 +262,8 @@ JS
   local agent actual
   for agent in rush inspector deep review; do
     actual=$(agent_frontmatter "$agent")
-    run jq -e '
-      .permission.bash as $bash
+    run jq -e --slurpfile global "$REPO_ROOT/ai/pi/config/permission-system.json" '
+      $global[0].permission.bash as $bash
       | all(["printenv", "/usr/bin/printenv"][]; . as $program
         | all([
           "PI_PROVIDER",
@@ -270,10 +276,11 @@ JS
           and ($bash | has($command + "*") | not)))
       and ([$bash | to_entries[] | select(.value == "allow"
         and (.key | startswith("printenv ") or startswith("/usr/bin/printenv ")))] | length) == 12
-      and ([$bash | keys[] | select(contains("ls-remote"))] | length == 0)
+      and (.permission.bash as $bash
+      | ([$bash | keys[] | select(contains("ls-remote"))] | length == 0)
       and ($bash | has("gh api *") | not)
       and ($bash | has("*/gh api *") | not)
-      and $bash["*git *"] == "deny" and $bash["*$*"] == "deny"
+      and $bash["*git *"] == "deny" and $bash["*$*"] == "deny")
     ' <<<"$actual"
     [ "$status" -eq 0 ]
   done
@@ -294,75 +301,25 @@ JS
   local agent actual
   for agent in rush inspector deep review; do
     actual=$(agent_frontmatter "$agent")
-    run jq -e '
-      def direct_read_rules: [
-        "git status*",
-        "git show*",
-        "git diff*",
-        "git log*",
-        "git grep*",
-        "git rev-parse*",
-        "git merge-base*",
-        "git branch --show-current*",
-        "git branch --list*",
-        "git branch --merged*",
-        "git worktree list*",
-        "git blame*",
-        "git describe*",
-        "git shortlog*",
-        "git name-rev*",
-        "git ls-files*",
-        "git ls-tree*",
-        "git cat-file*",
-        "git for-each-ref*",
-        "git check-ignore*",
-        "git check-attr*",
-        "git range-diff*",
-        "git fsck*",
-        "git count-objects*",
-        "git reflog show*",
-        "git submodule status*",
-        "git remote -v",
-        "git remote get-url*",
-        "git config --get*",
-        "git config --get-regexp*",
-        "git config --list*",
-        "git config -l*"
+    run jq -e --slurpfile global "$REPO_ROOT/ai/pi/config/permission-system.json" '
+      def reads: [
+        "status", "status --short", "status --porcelain", "show", "show HEAD",
+        "diff", "diff --stat", "diff --check", "diff --cached", "diff --cached --stat",
+        "diff HEAD", "log", "log -1", "log --oneline", "grep TODO", "grep -n TODO",
+        "rev-parse HEAD", "rev-parse --show-toplevel", "branch --show-current",
+        "branch --list", "worktree list", "worktree list --porcelain", "ls-files"
       ];
-      def scoped_read_rules: [
-        "git -C ?* status*",
-        "git -C ?* show*",
-        "git -C ?* diff*",
-        "git -C ?* log*",
-        "git -C ?* grep*",
-        "git -C ?* rev-parse*",
-        "git -C ?* merge-base*",
-        "git -C ?* branch --show-current*",
-        "git -C ?* branch --list*",
-        "git -C ?* branch --merged*",
-        "git -C ?* worktree list*",
-        "git -C ?* blame*",
-        "git -C ?* describe*",
-        "git -C ?* shortlog*",
-        "git -C ?* name-rev*",
-        "git -C ?* ls-files*",
-        "git -C ?* ls-tree*",
-        "git -C ?* cat-file*",
-        "git -C ?* for-each-ref*",
-        "git -C ?* check-ignore*",
-        "git -C ?* check-attr*",
-        "git -C ?* range-diff*",
-        "git -C ?* fsck*",
-        "git -C ?* count-objects*",
-        "git -C ?* reflog show*",
-        "git -C ?* submodule status*",
-        "git -C ?* remote -v",
-        "git -C ?* remote get-url*",
-        "git -C ?* config --get*",
-        "git -C ?* config --get-regexp*",
-        "git -C ?* config --list*",
-        "git -C ?* config -l*"
+      def argument_reads: [
+        "status", "show", "diff", "log", "grep", "rev-parse", "merge-base", "blame",
+        "describe", "shortlog", "name-rev", "ls-files", "ls-tree", "cat-file", "for-each-ref",
+        "check-ignore", "check-attr", "range-diff", "count-objects", "worktree list",
+        "reflog show", "submodule status", "remote get-url"
       ];
+      def extra_literals: ["describe", "shortlog", "for-each-ref", "count-objects", "reflog show", "submodule status", "branch --merged"];
+      def paired($reads): ["git ", "git -C . "] | [.[] as $p | $reads[] | $p + .];
+      def argument_rules: paired([argument_reads[] + " ?*"]);
+      def direct_read_rules: [reads[] | "git " + .];
+      def scoped_read_rules: [(reads + ["config --get user.name"])[] | "git -C . " + .];
       def git_tripwire_rules: [
         "git show *--ext-d*",
         "git show *--textc*",
@@ -376,12 +333,6 @@ JS
         "git -C ?* diff *--textc*",
         "git -C ?* log *--ext-d*",
         "git -C ?* log *--textc*",
-        "*git *show *--ext-d*",
-        "*git *show *--textc*",
-        "*git *diff *--ext-d*",
-        "*git *diff *--textc*",
-        "*git *log *--ext-d*",
-        "*git *log *--textc*",
         "git grep -O*",
         "git grep -nO*",
         "git grep -inO*",
@@ -410,6 +361,11 @@ JS
       .permission.bash as $bash
       | ($bash | keys_unsorted) as $keys
       | $bash["*git *"] == "deny"
+      and ([$bash | to_entries[] | select(.value != "deny") | .key] == argument_rules + paired(extra_literals) + direct_read_rules + scoped_read_rules)
+      and (argument_rules | all(.[]; . as $p | $bash[$p] == "allow" and ($keys | index($p)) > ($keys | index("*git *"))))
+      and (["git *--ou*", "git *--exec*", "git * -c*", "git *--ext*", "git *--textc*", "git *--pag*", "git *--op*"]
+        | all(.[]; . as $p | $bash[$p] == "deny" and ($keys | index($p)) > ($keys | index(argument_rules[-1]))))
+      and ([$bash | keys[] | select(. as $k | $global[0].permission.bash | has($k))] == [])
       and (direct_read_rules
         | all(.[]; . as $pattern | $bash[$pattern] == "allow"))
       and (scoped_read_rules
