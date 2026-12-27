@@ -18,7 +18,7 @@ so `~/.gitconfig` is free for the managed link). It also accepts `--profile pers
 `--allow-remote-installers`; there is no Make argument-forwarding interface.
 
 `make bootstrap` will:
-1. Install OS prerequisites (Homebrew on macOS; APT on Ubuntu, Debian, and WSL; pacman on Arch and CachyOS), plus Zsh and mise
+1. Install OS prerequisites (Homebrew on macOS; APT on Ubuntu, Debian, and WSL; pacman on Arch and CachyOS; tdnf on Azure Linux 3), plus Zsh and mise
 2. Set up `.gitconfig.local` from template (prompts for name and email)
 3. Offer to set up secondary GitHub identities and a machine-local owner map
    (skipped with `--non-interactive`; see [Multiple GitHub Accounts](#multiple-github-accounts))
@@ -49,6 +49,13 @@ upgrades. It uses the configured repositories for `github-cli` and `azure-cli`
 profile installs Microsoft's VS Code build (`visual-studio-code-bin`) only
 if it's in a configured repository or an existing `paru` or `yay` can build
 it as your regular user. Otherwise the installer names the skipped package.
+
+On Azure Linux 3, `tdnf` installs packages from the configured Azure Linux
+repositories without adding repositories or running a system-wide upgrade.
+GitHub CLI comes from Azure Linux's base repository, and the `work` profile
+gets Azure CLI from its Microsoft Open-Source repository. Neovim stays pinned
+through mise on `personal` and `work`. The installer names unavailable tools
+and points to their upstream installation options.
 
 After bootstrap, open a new terminal so it picks up Homebrew's PATH, then run
 `~/.dotfiles/bin/dot-install` (or `~/.dotfiles/bin/dot-update`) to install

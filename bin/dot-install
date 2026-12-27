@@ -123,6 +123,34 @@ install_arch_packages() {
   fi
 }
 
+install_azure_linux_packages() {
+  local package_list
+  local -a manifests=("$DOTFILES_ROOT/platforms/linux/packages/base_tdnf") packages=()
+  case "$PROFILE" in
+    personal | work) manifests+=("$DOTFILES_ROOT/profiles/packages/${PROFILE}_tdnf") ;;
+    server | worker) ;;
+    *)
+      log_warning "Unsupported Azure Linux profile: $PROFILE"
+      return 2
+      ;;
+  esac
+
+  log_info "Skipping APT repositories, preferences, package audit, keyring setup, WSL provisioning, and Arch AUR on Azure Linux."
+  package_list=$(sort -u "${manifests[@]}") || return
+  [[ -n "$package_list" ]] || return 1
+  mapfile -t packages <<<"$package_list"
+  install_tdnf_packages "${packages[@]}" || return
+
+  log_info "Skipping bats, pass, ripgrep, ShellCheck, and shfmt (no Azure Linux 3 packages); install them from their upstream releases if needed."
+  if [[ "$PROFILE" == personal || "$PROFILE" == work ]]; then
+    log_info "Skipping Flatpak and distribution fonts (no Azure Linux 3 packages); see Flatpak and the Powerline and Ubuntu font projects for manual setup."
+  fi
+  case "$PROFILE" in
+    personal) log_info "Skipping Hugo (no Azure Linux 3 package); use the official Hugo release if needed." ;;
+    work) log_info "Skipping asciinema, VS Code, and FFmpeg (no Azure Linux 3 packages); use their upstream installation instructions if needed. Rust comes from tdnf, not rustup." ;;
+  esac
+}
+
 APT_ETC=/etc/apt
 
 # Ubuntu's own gh trails upstream by years, and Ubuntu Pro's esm-apps pin can
@@ -183,6 +211,7 @@ install_platform_packages() {
   case "$(linux_package_manager)" in
     apt) install_apt_packages ;;
     pacman) install_arch_packages ;;
+    tdnf) install_azure_linux_packages ;;
     *)
       log_warning "Unsupported OS: $OS"
       return 1
@@ -208,7 +237,7 @@ check_unsaved_apt_packages() {
 
 install_managed_tools() {
   case "$OS" in
-    Ubuntu | Debian | WSL | Arch)
+    Ubuntu | Debian | WSL | Arch | AzureLinux)
       install_pinned_yq "$HOME/.local/bin/yq"
       ;;
     macOS)

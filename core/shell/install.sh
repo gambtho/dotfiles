@@ -34,7 +34,7 @@ set_default_shell_to_zsh() {
         chsh -s "$zsh_path"
       fi
       ;;
-    Ubuntu | Debian | WSL | Arch)
+    Ubuntu | Debian | WSL | Arch | AzureLinux)
       if [[ "$(basename "${SHELL:-}")" != zsh ]]; then
         log_info "Setting login shell to zsh..."
         sudo chsh -s "$zsh_path" "$USER"

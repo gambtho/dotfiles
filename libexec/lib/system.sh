@@ -9,7 +9,7 @@ command_exists() {
 
 # Function to detect the operating system
 detect_os() {
-  local ID="" ID_LIKE="" UBUNTU_CODENAME=""
+  local ID="" ID_LIKE="" UBUNTU_CODENAME="" VERSION_ID=""
   case "$(uname)" in
     Darwin)
       OS="macOS"
@@ -27,6 +27,12 @@ detect_os() {
           ubuntu) OS="Ubuntu" ;;
           debian) OS="Debian" ;;
           arch | cachyos) OS="Arch" ;;
+          azurelinux)
+            case "$VERSION_ID" in
+              3 | 3.*) OS="AzureLinux" ;;
+              *) OS="Unsupported" ;;
+            esac
+            ;;
           linuxmint)
             # Preserve the Ubuntu-based Mint check (not Mint's Debian edition).
             if [[ -n "$UBUNTU_CODENAME" ]]; then OS="Ubuntu"; else OS="Unsupported"; fi
