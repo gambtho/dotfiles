@@ -55,7 +55,9 @@ repositories without adding repositories or running a system-wide upgrade.
 GitHub CLI comes from Azure Linux's base repository, and the `work` profile
 gets Azure CLI from its Microsoft Open-Source repository. Neovim stays pinned
 through mise on `personal` and `work`. The installer names unavailable tools
-and points to their upstream installation options.
+and points to their upstream installation options. GitHub CLI is installed, but
+[managed `gh auth login`](#linux-credential-keyring) is not ready on a stock
+Azure Linux 3 install: provisioning does not set up its credential store.
 
 After bootstrap, open a new terminal so it picks up Homebrew's PATH, then run
 `~/.dotfiles/bin/dot-install` (or `~/.dotfiles/bin/dot-update`) to install
@@ -356,8 +358,8 @@ Sign in one machine at a time, and run `gh auth status` on it, with the same
 
 GitHub CLI normally uses the system credential store. If that store is unavailable
 or locked, `gh auth login` can fall back to saving its token in a plaintext file.
-Linux provisioning installs GNOME Keyring and system-Python D-Bus bindings in a
-separate `--no-install-recommends` APT call. This does not add the recommended PAM
+On APT-based Linux, provisioning installs GNOME Keyring and system-Python D-Bus
+bindings in a separate `--no-install-recommends` APT call. This does not add the recommended PAM
 integration or change recommendation policy for other packages. Existing PAM
 configuration is left alone. GNOME Keyring still requires some GTK libraries;
 a graphical display, Seahorse, and a desktop session are not required by these
@@ -427,8 +429,14 @@ does not establish a bus in an already-running shell. The helper uses
 mise-managed Python. Main-checkout shell, wrapper and skill resources are linked
 live: stop Pi before integrating this change there; do not deploy from a worktree.
 
-On a fresh Linux host, after installing dependencies and establishing the user
-session bus, create the missing GNOME login keyring in a foreground human terminal:
+On Azure Linux 3, the default repositories do not provide GNOME Keyring.
+`keyring-init` and `keyring-unlock` cannot install a provider. If you already
+manage GNOME Keyring, system-Python Gio bindings, and a user D-Bus session
+separately, run `make keyring-check` before signing in with the wrapper. Otherwise
+use a host with the secure credential store configured for interactive sign-in.
+
+On a fresh Linux host with those dependencies and a working user session bus,
+create the missing GNOME login keyring in a foreground human terminal:
 
 ```bash
 make keyring-init
