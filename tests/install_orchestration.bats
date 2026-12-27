@@ -1085,7 +1085,7 @@ CASES
       login_shell=$2
       detect_os() { OS=macOS; }
       dscl() { printf "UserShell: %s\n" "$login_shell"; }
-      command() { [[ "$*" == '-v zsh' ]] && printf "/bin/zsh\n"; }
+      command() { [[ "$1" == -v && "$2" == zsh ]] && printf "/bin/zsh\n"; }
       chsh() { printf "chsh %s\n" "$*"; }
       sudo() { cat >/dev/null; }
       set_default_shell_to_zsh

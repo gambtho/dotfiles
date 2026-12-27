@@ -94,7 +94,7 @@ install_apt_packages() {
 }
 
 install_arch_packages() {
-  local package_list
+  local package package_list
   local -a manifests=("$DOTFILES_ROOT/platforms/linux/packages/base_pacman") packages=()
   case "$PROFILE" in
     personal | work) manifests+=("$DOTFILES_ROOT/profiles/packages/${PROFILE}_pacman") ;;
@@ -108,7 +108,9 @@ install_arch_packages() {
   log_info "Skipping APT repositories, preferences, package audit, and WSL provisioning on Arch."
   package_list=$(sort -u "${manifests[@]}") || return
   [[ -n "$package_list" ]] || return 1
-  mapfile -t packages <<<"$package_list"
+  while IFS= read -r package; do
+    [[ -n "$package" ]] && packages+=("$package")
+  done <<<"$package_list"
   install_pacman_packages "${packages[@]}" || return
   if [[ "$PROFILE" == work ]]; then
     install_arch_aur_package visual-studio-code-bin || return
