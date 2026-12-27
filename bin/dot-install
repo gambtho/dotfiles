@@ -124,7 +124,7 @@ install_arch_packages() {
 }
 
 install_azure_linux_packages() {
-  local package_list
+  local package package_list
   local -a manifests=("$DOTFILES_ROOT/platforms/linux/packages/base_tdnf") packages=()
   case "$PROFILE" in
     personal | work) manifests+=("$DOTFILES_ROOT/profiles/packages/${PROFILE}_tdnf") ;;
@@ -138,7 +138,9 @@ install_azure_linux_packages() {
   log_info "Skipping APT repositories, preferences, package audit, keyring setup, WSL provisioning, and Arch AUR on Azure Linux."
   package_list=$(sort -u "${manifests[@]}") || return
   [[ -n "$package_list" ]] || return 1
-  mapfile -t packages <<<"$package_list"
+  while IFS= read -r package; do
+    [[ -n "$package" ]] && packages+=("$package")
+  done <<<"$package_list"
   install_tdnf_packages "${packages[@]}" || return
 
   log_info "Skipping bats, pass, ripgrep, ShellCheck, and shfmt (no Azure Linux 3 packages); install them from their upstream releases if needed."

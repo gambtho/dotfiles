@@ -43,8 +43,11 @@ main() {
         log_success "git updated to latest version"
       fi
       ;;
-    pacman | tdnf)
-      log_info "Skipping the Ubuntu Git PPA on $OS; Git comes from the distribution's package list."
+    pacman)
+      log_info "Skipping the Ubuntu Git PPA on Arch; Git comes from the pacman package list."
+      ;;
+    tdnf)
+      log_info "Skipping the Ubuntu Git PPA on Azure Linux; Git comes from the tdnf package list."
       ;;
     *)
       if [[ "$OS" == macOS ]]; then

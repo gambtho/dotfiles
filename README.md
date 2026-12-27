@@ -130,7 +130,7 @@ a machine-local `work/*.local.zsh` (gitignored — copy
 `work/aliases.local.zsh.example` to get started). All `work/*.zsh` files
 self-guard with `[[ -z "$WORK_PROFILE" ]] && return` to prevent accidental loading.
 
-The Linux `work` package list includes ffmpeg, asciinema, and rustup. Arch uses
+The APT and pacman `work` package lists include ffmpeg, asciinema, and rustup. Arch uses
 its repository release of asciinema. APT package provisioning installs `/etc/apt/preferences.d/dotfiles-asciinema` to keep asciinema
 on upstream **2.4.0**, allowing newer distro revisions of that release. It fails
 before installing or upgrading packages if no compatible APT candidate is
