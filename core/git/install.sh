@@ -10,11 +10,16 @@ MARKER_FILE="$(dirname "$0")/git_updated"
 git_ppa() {
   # Mint lacks --no-update. Keep the lock-aware refresh below on both systems.
   local help
+  if dpkg_interrupted; then
+    log_warning "An earlier package install was interrupted; not adding the Git PPA."
+    return 1
+  fi
+  log_info "Adding the Git PPA (ppa:git-core/ppa) and installing git from it"
   help=$(apt-add-repository --help)
   if [[ "$help" == *--no-update* ]]; then
-    sudo apt-add-repository --no-update ppa:git-core/ppa
+    sudo apt-add-repository --yes --no-update ppa:git-core/ppa
   else
-    sudo apt-add-repository ppa:git-core/ppa
+    sudo apt-add-repository --yes ppa:git-core/ppa
   fi
   sudo_apt apt-get update
   sudo_apt apt-get install -y git

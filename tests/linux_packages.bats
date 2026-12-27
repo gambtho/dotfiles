@@ -714,8 +714,90 @@ $generator en_US.UTF-8" ]
     rm -f "$TEST_ROOT/core/git/git_updated"
     run env REPO_HELP="--yes ${flag}" bash "$TEST_ROOT/core/git/install.sh"
     [ "$status" -eq 0 ]
-    [ "$(head -1 "$TEST_ROOT/events")" = "apt-add-repository ${flag}ppa:git-core/ppa" ]
+    [ "$(head -1 "$TEST_ROOT/events")" = "apt-add-repository --yes ${flag}ppa:git-core/ppa" ]
     grep -q '^apt-get update ' "$TEST_ROOT/events"
     grep -q '^apt-get install .* -y git$' "$TEST_ROOT/events"
   done
+}
+
+@test "dpkg interruption check ignores a clean or busy package database" {
+  local updates="$TEST_ROOT/updates"
+  mkdir -p "$updates"
+  check() {
+    run env DPKG_UPDATES_DIR="$updates" DPKG_RUNNING="$1" bash -c '
+      source "$1/libexec/common.sh"
+      pgrep() { [[ "$DPKG_RUNNING" == yes ]]; }
+      dpkg_interrupted
+    ' _ "$REPO_ROOT"
+  }
+
+  check no
+  [ "$status" -eq 1 ]
+  : >"$updates/tmp.i"
+  check no
+  [ "$status" -eq 1 ]
+  : >"$updates/0001"
+  check yes
+  [ "$status" -eq 1 ]
+  check no
+  [ "$status" -eq 0 ]
+}
+
+run_interrupted_install() {
+  mkdir -p "$TEST_ROOT/updates"
+  : >"$TEST_ROOT/updates/0001"
+  : >"$TEST_ROOT/events"
+  run env INSTALL_SOURCE_ONLY=1 DPKG_UPDATES_DIR="$TEST_ROOT/updates" \
+    EVENTS="$TEST_ROOT/events" SSH_STATUS="$1" bash -c '
+    source "$1/bin/dot-install"
+    detect_os() { OS=WSL; }
+    pgrep() { return 1; }
+    sudo() { echo "sudo $*" >>"$EVENTS"; }
+    ensure_wsl_ssh_closed() { return "$SSH_STATUS"; }
+    eval "real_$(declare -f run_phase)"
+    run_phase() {
+      case "$2" in
+        packages) real_run_phase "$@" ;;
+        *) echo "$2" >>"$EVENTS" ;;
+      esac
+    }
+    main
+  ' _ "$REPO_ROOT"
+}
+
+@test "an interrupted package install skips APT but still runs the other phases" {
+  run_interrupted_install 0
+
+  [ "$status" -eq 1 ]
+  ! grep -q '^sudo' "$TEST_ROOT/events"
+  grep -Fxq git "$TEST_ROOT/events"
+  grep -Fxq ai-pi "$TEST_ROOT/events"
+  [[ "$output" == *"FAILED: packages"*"sudo dpkg --configure -a"* ]]
+}
+
+@test "an interrupted package install gives no repair command when the WSL SSH check refuses" {
+  run_interrupted_install 1
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"FAILED: packages"* ]]
+  [[ "$output" != *"dpkg --configure"* ]]
+}
+
+@test "Git setup does not add its PPA while a package install is interrupted" {
+  mkdir -p "$TEST_ROOT/core/git" "$TEST_ROOT/updates"
+  : >"$TEST_ROOT/updates/0001"
+  cp "$REPO_ROOT/core/git/install.sh" "$TEST_ROOT/core/git/"
+  ln -s "$REPO_ROOT/libexec" "$TEST_ROOT/libexec"
+  printf 'ID=ubuntu\n' >"$TEST_ROOT/os-release"
+  uname() { echo Linux; }
+  pgrep() { return 1; }
+  sudo() { echo "$*" >>"$TEST_ROOT/events"; }
+  export -f uname pgrep sudo
+
+  run env OS_RELEASE_FILE="$TEST_ROOT/os-release" DPKG_UPDATES_DIR="$TEST_ROOT/updates" \
+    bash "$TEST_ROOT/core/git/install.sh"
+
+  [ "$status" -ne 0 ]
+  [ ! -e "$TEST_ROOT/events" ]
+  [ ! -e "$TEST_ROOT/core/git/git_updated" ]
 }

@@ -133,6 +133,15 @@ does it. A machine that already lists
 GitHub's repository in another source file keeps that entry. macOS gets `gh`
 from the Brewfile.
 
+On Ubuntu and WSL, running `bin/dot-install` or `bin/dot-update` also authorizes
+adding the Git PPA (`ppa:git-core/ppa`) without a prompt. The source stays
+registered even if installing Git from it then fails. To remove it, run
+`sudo apt-add-repository --remove ppa:git-core/ppa`.
+
+If an earlier package install was cut off, `dot-install` skips packages and Git,
+still runs the other phases, and ends with the repair commands. On WSL it gives
+them only after the SSH check above passes.
+
 Linux provisioning also installs checksum-pinned Mike Farah `yq` into
 `~/.local/bin` as a required tools phase, using `config/versions.env`. This is not
 the Python/jq-wrapper package named `yq` in Ubuntu's APT repositories. macOS

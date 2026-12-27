@@ -75,6 +75,12 @@ install_apt_packages() {
 
   log_info "Updating composed APT packages for $OS/$PROFILE..."
   ensure_wsl_ssh_closed || return
+  # After the SSH check: the repair can configure an interrupted OpenSSH install.
+  if dpkg_interrupted; then
+    DPKG_REPAIR_NEEDED=1
+    log_warning "An earlier package install was interrupted; skipping packages. Repair steps follow at the end."
+    return 1
+  fi
   ensure_en_us_locale || log_warning "Could not generate the en_US.UTF-8 locale; apt may warn about it."
   setup_package_repositories || return
   sudo_apt apt update >/dev/null || return
@@ -401,7 +407,10 @@ main() {
   run_phase optional agent-knowledge setup_agent_knowledge
   setup_ai
 
-  finish_phases || exit 1
+  if ! finish_phases; then
+    [[ "${DPKG_REPAIR_NEEDED:-0}" != 1 ]] || print_dpkg_repair
+    exit 1
+  fi
   log_success "Install complete."
   suggest_lane_worker
 }
