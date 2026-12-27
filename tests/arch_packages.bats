@@ -9,7 +9,7 @@ setup() {
   export -f uname
 }
 
-@test "os-release selects Arch and APT families by ID or whole ID_LIKE tokens" {
+@test "os-release selects Linux package managers by ID or whole ID_LIKE tokens" {
   local release expected
   while IFS='|' read -r release expected; do
     printf '%b\n' "$release" >"$OS_RELEASE_FILE"
@@ -31,6 +31,10 @@ ID=custom\nID_LIKE="sibling arch"|Arch:pacman
 ID=custom\nID_LIKE=archlike|Unsupported:
 ID=ubuntu\nID_LIKE=debian|Ubuntu:apt
 ID=debian|Debian:apt
+ID=azurelinux\nVERSION_ID="3.0"|AzureLinux:tdnf
+ID=azurelinux\nVERSION_ID=2.0|Unsupported:
+ID=azurelinux|Unsupported:
+ID=custom\nID_LIKE=azurelinux|Unsupported:
 ID=custom\nID_LIKE="ubuntu debian"|Ubuntu:apt
 ID_LIKE=debian|Debian:apt
 NAME=MissingID|Unsupported:

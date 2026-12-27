@@ -46,6 +46,9 @@ main() {
     pacman)
       log_info "Skipping the Ubuntu Git PPA on Arch; Git comes from the pacman package list."
       ;;
+    tdnf)
+      log_info "Skipping the Ubuntu Git PPA on Azure Linux; Git comes from the tdnf package list."
+      ;;
     *)
       if [[ "$OS" == macOS ]]; then
         log_info "update script to install latest git for mac"

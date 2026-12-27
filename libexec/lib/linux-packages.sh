@@ -5,8 +5,13 @@ linux_package_manager() {
   case "${OS:-}" in
     Ubuntu | Debian | WSL) printf '%s\n' apt ;;
     Arch) printf '%s\n' pacman ;;
+    AzureLinux) printf '%s\n' tdnf ;;
     *) return 1 ;;
   esac
+}
+
+install_tdnf_packages() {
+  sudo tdnf install -y "$@"
 }
 
 install_pacman_packages() {

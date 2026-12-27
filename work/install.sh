@@ -68,7 +68,7 @@ install_krew() {
   fi
 
   case "$OS" in
-    Ubuntu | Debian | WSL | Arch) ;;
+    Ubuntu | Debian | WSL | Arch | AzureLinux) ;;
     *)
       log_warning "No automated Krew install for $OS; install Krew before installing ctx and ns."
       return 1
@@ -137,6 +137,7 @@ work_main() {
         sudo usermod -aG docker "$USER"
       fi
       ;;
+    AzureLinux) log_info "Skipping automatic Docker group membership on Azure Linux; see Docker's Linux post-installation steps if needed." ;;
     *) ;;
   esac
 

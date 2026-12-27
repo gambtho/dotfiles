@@ -468,6 +468,10 @@ linux_prep() {
       # curl pulls in a zlib provider; don't replace CachyOS's zlib-ng-compat.
       install_pacman_packages base-devel ca-certificates curl gnupg openssl readline libyaml zsh || return
       ;;
+    tdnf)
+      log_info "Skipping APT locale and keyring setup and WSL provisioning on Azure Linux."
+      install_tdnf_packages ca-certificates curl gawk gzip tar zsh || return
+      ;;
     *) return 1 ;;
   esac
 
@@ -534,7 +538,7 @@ main() {
     macOS)
       mac_prep
       ;;
-    Ubuntu | Debian | WSL | Arch)
+    Ubuntu | Debian | WSL | Arch | AzureLinux)
       linux_prep
       ;;
     *)
