@@ -16,9 +16,9 @@ install_pacman_packages() {
 
 install_arch_aur_package() {
   local package="$1" helper
-  pacman -Q -- "$package" >/dev/null 2>&1 && return 0
   if pacman -Si -- "$package" >/dev/null 2>&1; then
     # install_pacman_packages already refreshed and upgraded the system.
+    pacman -Q -- "$package" >/dev/null 2>&1 && return 0
     sudo pacman -S --needed --noconfirm -- "$package"
     return
   fi
@@ -30,5 +30,6 @@ install_arch_aur_package() {
       fi
     done
   fi
+  pacman -Q -- "$package" >/dev/null 2>&1 && return 0
   log_warning "Skipping $package (AUR): as a non-root user, run paru -S $package or yay -S $package with an installed helper."
 }
