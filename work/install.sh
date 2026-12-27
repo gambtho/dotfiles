@@ -132,7 +132,7 @@ work_main() {
   detect_os
 
   case "$OS" in
-    Ubuntu | Debian | WSL)
+    Ubuntu | Debian | WSL | Arch)
       if command_exists docker; then
         sudo usermod -aG docker "$USER"
       fi
