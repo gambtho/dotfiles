@@ -14,8 +14,7 @@ set_default_shell_to_zsh() {
   detect_os
 
   local zsh_path
-  zsh_path=$(which zsh)
-  if [ -z "$zsh_path" ]; then
+  if ! zsh_path=$(command -v zsh); then
     log_error "Zsh is not installed. Please install it and try again."
     exit 1
   fi
@@ -35,7 +34,7 @@ set_default_shell_to_zsh() {
         chsh -s "$zsh_path"
       fi
       ;;
-    Ubuntu | WSL)
+    Ubuntu | Debian | WSL | Arch)
       if [[ "$(basename "${SHELL:-}")" != zsh ]]; then
         log_info "Setting login shell to zsh..."
         sudo chsh -s "$zsh_path" "$USER"

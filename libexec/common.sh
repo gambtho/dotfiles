@@ -17,6 +17,7 @@
 source "$(dirname "${BASH_SOURCE[0]}")/log-helper"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/system.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/apt.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/linux-packages.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/phases.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/links.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/artifacts.sh"

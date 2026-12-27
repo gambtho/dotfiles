@@ -22,7 +22,9 @@ setup_microsoft_repositories() {
 
 setup_work_apt_repositories() {
   sudo install -m 0755 -d /etc/apt/keyrings /etc/apt/preferences.d || return
-  setup_docker_repository || return
+  local docker_distro=ubuntu
+  [[ "$OS" != Debian ]] || docker_distro=debian
+  setup_docker_repository "$docker_distro" || return
   setup_kubernetes_repository || return
   setup_microsoft_repositories || return
   sudo install -m 0644 "$(dirname "${BASH_SOURCE[0]}")/apt-preferences/asciinema" \
@@ -66,7 +68,7 @@ install_krew() {
   fi
 
   case "$OS" in
-    Ubuntu | WSL) ;;
+    Ubuntu | Debian | WSL | Arch) ;;
     *)
       log_warning "No automated Krew install for $OS; install Krew before installing ctx and ns."
       return 1
@@ -130,7 +132,7 @@ work_main() {
   detect_os
 
   case "$OS" in
-    Ubuntu | WSL)
+    Ubuntu | Debian | WSL | Arch)
       if command_exists docker; then
         sudo usermod -aG docker "$USER"
       fi

@@ -13,11 +13,12 @@ make bootstrap
 If Make is not installed yet, run `bash libexec/bootstrap` from the repository
 root instead. Advanced flags also use the private entrypoint directly, for
 example `bash libexec/bootstrap --non-interactive --profile server` (requires
-an existing Git identity). It also accepts `--profile personal|work|server|worker` and
+an existing Git identity; set it in `~/.config/git/config` on a fresh machine
+so `~/.gitconfig` is free for the managed link). It also accepts `--profile personal|work|server|worker` and
 `--allow-remote-installers`; there is no Make argument-forwarding interface.
 
 `make bootstrap` will:
-1. Install OS prerequisites (Homebrew on macOS / apt + zsh + mise on Linux)
+1. Install OS prerequisites (Homebrew on macOS; APT on Ubuntu, Debian, and WSL; pacman on Arch and CachyOS), plus Zsh and mise
 2. Set up `.gitconfig.local` from template (prompts for name and email)
 3. Offer to set up secondary GitHub identities and a machine-local owner map
    (skipped with `--non-interactive`; see [Multiple GitHub Accounts](#multiple-github-accounts))
@@ -41,6 +42,13 @@ Apple silicon the Homebrew installer writes `/etc/paths.d/homebrew`, and
 `/usr/local/bin` is already in `/etc/paths`. An older Apple silicon install may
 lack that file; then run `eval "$(/opt/homebrew/bin/brew shellenv)"` in the new
 terminal first.
+
+On Arch and CachyOS, package installation uses `pacman -Syu` to avoid partial
+upgrades. It uses the configured repositories for `github-cli` and `azure-cli`
+(the latter in the `work` profile), not vendor APT repositories. The `work`
+profile installs Microsoft's VS Code build (`visual-studio-code-bin`) only
+if it's in a configured repository or an existing `paru` or `yay` can build
+it as your regular user. Otherwise the installer names the skipped package.
 
 After bootstrap, open a new terminal so it picks up Homebrew's PATH, then run
 `~/.dotfiles/bin/dot-install` (or `~/.dotfiles/bin/dot-update`) to install
@@ -115,14 +123,14 @@ a machine-local `work/*.local.zsh` (gitignored — copy
 `work/aliases.local.zsh.example` to get started). All `work/*.zsh` files
 self-guard with `[[ -z "$WORK_PROFILE" ]] && return` to prevent accidental loading.
 
-The Linux `work` package list includes ffmpeg, asciinema, and rustup. Package
-provisioning installs `/etc/apt/preferences.d/dotfiles-asciinema` to keep asciinema
+The Linux `work` package list includes ffmpeg, asciinema, and rustup. Arch uses
+its repository release of asciinema. APT package provisioning installs `/etc/apt/preferences.d/dotfiles-asciinema` to keep asciinema
 on upstream **2.4.0**, allowing newer distro revisions of that release. It fails
 before installing or upgrading packages if no compatible APT candidate is
 available, including when a newer asciinema is already installed; it never
 silently downgrades. Other packages continue to receive normal distro upgrades.
 
-On every Linux profile, package provisioning adds GitHub's own `gh` repository
+On every APT-based profile, package provisioning adds GitHub's own `gh` repository
 (`/etc/apt/sources.list.d/github-cli.list`, keyring
 `/etc/apt/keyrings/githubcli-archive-keyring.gpg`) and prefers it for `gh` with
 `/etc/apt/preferences.d/gh-from-github` (priority 600). Ubuntu's `gh` is far
