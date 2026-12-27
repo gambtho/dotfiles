@@ -54,6 +54,8 @@ SCRIPT
   fi
   SANDBOX_TOOL_NAMES="${SANDBOX_TOOL_NAMES# }"
 
+  # The host may have an interrupted package install; tests must not see it.
+  export DPKG_UPDATES_DIR="$TEST_ROOT/dpkg-updates"
   export HOME="$TEST_ROOT/home"
   export XDG_CONFIG_HOME="$HOME/.config"
   export XDG_DATA_HOME="$HOME/.local/share"

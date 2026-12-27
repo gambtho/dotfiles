@@ -361,6 +361,9 @@ main() {
   # A plain `ssh host dot-install` has no login PATH; find the tools anyway.
   prepend_managed_tool_path
   detect_os
+  if [[ "$OS" == Ubuntu || "$OS" == WSL ]]; then
+    require_dpkg_not_interrupted || return 1
+  fi
 
   run_phase required packages install_platform_packages
   run_phase required tools install_managed_tools

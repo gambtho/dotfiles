@@ -714,8 +714,49 @@ $generator en_US.UTF-8" ]
     rm -f "$TEST_ROOT/core/git/git_updated"
     run env REPO_HELP="--yes ${flag}" bash "$TEST_ROOT/core/git/install.sh"
     [ "$status" -eq 0 ]
-    [ "$(head -1 "$TEST_ROOT/events")" = "apt-add-repository ${flag}ppa:git-core/ppa" ]
+    [ "$(head -1 "$TEST_ROOT/events")" = "apt-add-repository --yes ${flag}ppa:git-core/ppa" ]
     grep -q '^apt-get update ' "$TEST_ROOT/events"
     grep -q '^apt-get install .* -y git$' "$TEST_ROOT/events"
   done
+}
+
+@test "dpkg interruption check ignores a clean or busy package database" {
+  local updates="$TEST_ROOT/updates"
+  mkdir -p "$updates"
+  check() {
+    run env DPKG_UPDATES_DIR="$updates" DPKG_RUNNING="$1" bash -c '
+      source "$1/libexec/common.sh"
+      pgrep() { [[ "$DPKG_RUNNING" == yes ]]; }
+      require_dpkg_not_interrupted
+    ' _ "$REPO_ROOT"
+  }
+
+  check no
+  [ "$status" -eq 0 ]
+  : >"$updates/tmp.i"
+  check no
+  [ "$status" -eq 0 ]
+  : >"$updates/0001"
+  check yes
+  [ "$status" -eq 0 ]
+  check no
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"sudo dpkg --configure -a"* ]]
+}
+
+@test "dot-install stops before any phase when a package install was interrupted" {
+  mkdir -p "$TEST_ROOT/updates"
+  : >"$TEST_ROOT/updates/0001"
+
+  run env INSTALL_SOURCE_ONLY=1 DPKG_UPDATES_DIR="$TEST_ROOT/updates" bash -c '
+    source "$1/bin/dot-install"
+    detect_os() { OS=WSL; }
+    pgrep() { return 1; }
+    run_phase() { echo "phase: $2"; }
+    main
+  ' _ "$REPO_ROOT"
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"sudo dpkg --configure -a"* ]]
+  [[ "$output" != *"phase:"* ]]
 }

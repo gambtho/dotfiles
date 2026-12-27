@@ -49,3 +49,27 @@ ensure_en_us_locale() {
   fi
   sudo "$LOCALE_GEN" en_US.UTF-8 >/dev/null
 }
+
+# dpkg keeps numbered journal files here while it works and removes them when it
+# exits. Files left with no dpkg running mean it was cut off, for example by a
+# WSL restart, and APT refuses every install until it is repaired.
+DPKG_UPDATES_DIR="${DPKG_UPDATES_DIR:-/var/lib/dpkg/updates}"
+
+dpkg_journal_exists() {
+  local file
+  for file in "$DPKG_UPDATES_DIR"/[0-9]*; do
+    [[ ! -e "$file" ]] || return 0
+  done
+  return 1
+}
+
+require_dpkg_not_interrupted() {
+  dpkg_journal_exists || return 0
+  # A running dpkg is not a fault; sudo_apt waits for its lock.
+  ! pgrep -x dpkg >/dev/null || return 0
+  # It may have finished between the two checks.
+  dpkg_journal_exists || return 0
+  log_warning "An earlier package install was interrupted; APT cannot install anything until it is repaired."
+  printf 'Run this, then rerun:\n  sudo dpkg --configure -a\nIf it says a package needs to be reinstalled, run this as root:\n  apt-get install --reinstall PACKAGE\n' >&2
+  return 1
+}

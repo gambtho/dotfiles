@@ -12,9 +12,9 @@ git_ppa() {
   local help
   help=$(apt-add-repository --help)
   if [[ "$help" == *--no-update* ]]; then
-    sudo apt-add-repository --no-update ppa:git-core/ppa
+    sudo apt-add-repository --yes --no-update ppa:git-core/ppa
   else
-    sudo apt-add-repository ppa:git-core/ppa
+    sudo apt-add-repository --yes ppa:git-core/ppa
   fi
   sudo_apt apt-get update
   sudo_apt apt-get install -y git
