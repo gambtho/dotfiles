@@ -465,7 +465,8 @@ linux_prep() {
     apt) apt_bootstrap || return ;;
     pacman)
       log_info "Skipping APT locale and keyring setup and WSL provisioning on Arch."
-      install_pacman_packages base-devel ca-certificates curl gnupg openssl readline zlib libyaml zsh || return
+      # curl pulls in a zlib provider; don't replace CachyOS's zlib-ng-compat.
+      install_pacman_packages base-devel ca-certificates curl gnupg openssl readline libyaml zsh || return
       ;;
     *) return 1 ;;
   esac

@@ -13,7 +13,8 @@ make bootstrap
 If Make is not installed yet, run `bash libexec/bootstrap` from the repository
 root instead. Advanced flags also use the private entrypoint directly, for
 example `bash libexec/bootstrap --non-interactive --profile server` (requires
-an existing Git identity). It also accepts `--profile personal|work|server|worker` and
+an existing Git identity; set it in `~/.config/git/config` on a fresh machine
+so `~/.gitconfig` is free for the managed link). It also accepts `--profile personal|work|server|worker` and
 `--allow-remote-installers`; there is no Make argument-forwarding interface.
 
 `make bootstrap` will:
