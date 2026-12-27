@@ -63,13 +63,15 @@ dpkg_journal_exists() {
   return 1
 }
 
-require_dpkg_not_interrupted() {
-  dpkg_journal_exists || return 0
+dpkg_interrupted() {
+  dpkg_journal_exists || return 1
   # A running dpkg is not a fault; sudo_apt waits for its lock.
-  ! pgrep -x dpkg >/dev/null || return 0
+  ! pgrep -x dpkg >/dev/null || return 1
   # It may have finished between the two checks.
-  dpkg_journal_exists || return 0
-  log_warning "An earlier package install was interrupted; APT cannot install anything until it is repaired."
-  printf 'Run this, then rerun:\n  sudo dpkg --configure -a\nIf it says a package needs to be reinstalled, run this as root:\n  apt-get install --reinstall PACKAGE\n' >&2
-  return 1
+  dpkg_journal_exists
+}
+
+# On WSL, print this only after ensure_wsl_ssh_closed has passed.
+print_dpkg_repair() {
+  printf 'An earlier package install was interrupted. Run this, then rerun dot-install:\n  sudo dpkg --configure -a\nIf it says a package needs to be reinstalled, run this as root:\n  apt-get install --reinstall PACKAGE\n' >&2
 }
