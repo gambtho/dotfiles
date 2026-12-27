@@ -36,7 +36,7 @@ compose_apt_packages() {
   local platform_file profile_file
 
   case "$OS" in
-    Ubuntu) platform_file="$DOTFILES_ROOT/platforms/linux/packages/ubuntu_apt" ;;
+    Ubuntu | Debian) platform_file="$DOTFILES_ROOT/platforms/linux/packages/ubuntu_apt" ;;
     WSL) platform_file="$DOTFILES_ROOT/platforms/linux/packages/wsl_apt" ;;
     *) return 2 ;;
   esac
@@ -93,6 +93,28 @@ install_apt_packages() {
   sudo_apt apt autoclean -y >/dev/null
 }
 
+install_arch_packages() {
+  local package_list
+  local -a manifests=("$DOTFILES_ROOT/platforms/linux/packages/base_pacman") packages=()
+  case "$PROFILE" in
+    personal | work) manifests+=("$DOTFILES_ROOT/profiles/packages/${PROFILE}_pacman") ;;
+    server | worker) ;;
+    *)
+      log_warning "Unsupported Arch profile: $PROFILE"
+      return 2
+      ;;
+  esac
+
+  log_info "Skipping APT repositories, preferences, package audit, and WSL provisioning on Arch."
+  package_list=$(sort -u "${manifests[@]}") || return
+  [[ -n "$package_list" ]] || return 1
+  mapfile -t packages <<<"$package_list"
+  install_pacman_packages "${packages[@]}" || return
+  if [[ "$PROFILE" == work ]]; then
+    install_arch_aur_package visual-studio-code-bin || return
+  fi
+}
+
 APT_ETC=/etc/apt
 
 # Ubuntu's own gh trails upstream by years, and Ubuntu Pro's esm-apps pin can
@@ -146,16 +168,13 @@ setup_package_repositories() {
 }
 
 install_platform_packages() {
-  case "$OS" in
-    macOS)
-      update_homebrew
-      ;;
-    Ubuntu)
-      install_apt_packages
-      ;;
-    WSL)
-      install_apt_packages
-      ;;
+  if [[ "$OS" == macOS ]]; then
+    update_homebrew
+    return
+  fi
+  case "$(linux_package_manager)" in
+    apt) install_apt_packages ;;
+    pacman) install_arch_packages ;;
     *)
       log_warning "Unsupported OS: $OS"
       return 1
@@ -181,7 +200,7 @@ check_unsaved_apt_packages() {
 
 install_managed_tools() {
   case "$OS" in
-    Ubuntu | WSL)
+    Ubuntu | Debian | WSL | Arch)
       install_pinned_yq "$HOME/.local/bin/yq"
       ;;
     macOS)
@@ -372,7 +391,7 @@ main() {
   fi
 
   case "$OS" in
-    Ubuntu)
+    Ubuntu | Debian)
       run_phase optional package-audit check_unsaved_apt_packages
       if [[ "$PROFILE" != "server" ]]; then
         run_phase optional flatpak setup_flatpak
@@ -380,6 +399,11 @@ main() {
       ;;
     WSL)
       run_phase optional package-audit check_unsaved_apt_packages
+      ;;
+    Arch)
+      if [[ "$PROFILE" == personal || "$PROFILE" == work ]]; then
+        run_phase optional flatpak setup_flatpak
+      fi
       ;;
   esac
 

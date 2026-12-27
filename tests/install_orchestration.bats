@@ -848,6 +848,7 @@ CASES
 
   run env BOOTSTRAP_SOURCE_ONLY=1 HOME="$HOME" PATH_RESULT="$path_result" bash -c '
     source "$1/libexec/bootstrap"
+    OS=Ubuntu
     sudo() { :; }
     command_exists() { [[ "$1" == zsh ]]; }
     install_pinned_mise() { return 42; }
@@ -1084,7 +1085,7 @@ CASES
       login_shell=$2
       detect_os() { OS=macOS; }
       dscl() { printf "UserShell: %s\n" "$login_shell"; }
-      which() { printf "/bin/zsh\n"; }
+      command() { [[ "$*" == '-v zsh' ]] && printf "/bin/zsh\n"; }
       chsh() { printf "chsh %s\n" "$*"; }
       sudo() { cat >/dev/null; }
       set_default_shell_to_zsh

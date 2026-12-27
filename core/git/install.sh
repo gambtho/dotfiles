@@ -29,18 +29,24 @@ main() {
 
   detect_os
 
-  case "$OS" in
-    Ubuntu | WSL)
-      git_ppa
-      log_success "git updated to latest version"
+  case "$(linux_package_manager)" in
+    apt)
+      if [[ "$OS" == Debian ]]; then
+        log_info "Skipping the Ubuntu Git PPA on Debian; Git comes from the APT package list."
+      else
+        git_ppa
+        log_success "git updated to latest version"
+      fi
       ;;
-    "macOS")
-      touch "$MARKER_FILE"
-      log_info "update script to install latest git for mac"
+    pacman)
+      log_info "Skipping the Ubuntu Git PPA on Arch; Git comes from the pacman package list."
       ;;
     *)
-      touch "$MARKER_FILE"
-      log_warning "Unsupported operating system."
+      if [[ "$OS" == macOS ]]; then
+        log_info "update script to install latest git for mac"
+      else
+        log_warning "Unsupported operating system."
+      fi
       ;;
   esac
 

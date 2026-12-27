@@ -440,24 +440,35 @@ install_dotfiles() {
   log_success "Symlinks installed"
 }
 
-linux_prep() {
-  log_info "Preparing Linux environment"
+apt_bootstrap() {
   ensure_wsl_ssh_closed || return
 
   ensure_en_us_locale || log_warning "Could not generate the en_US.UTF-8 locale; apt may warn about it."
-  sudo_apt apt update
+  sudo_apt apt update || return
   sudo_apt apt-get install -y ca-certificates curl gnupg build-essential \
-    libssl-dev libreadline-dev zlib1g-dev libyaml-dev
+    libssl-dev libreadline-dev zlib1g-dev libyaml-dev || return
 
-  sudo install -m 0755 -d /etc/apt/keyrings
+  sudo install -m 0755 -d /etc/apt/keyrings || return
 
   if ! command_exists zsh; then
     log_info "Installing zsh"
-    sudo_apt apt install -y zsh
+    sudo_apt apt install -y zsh || return
     log_success "zsh installed"
   else
     log_info "zsh already installed"
   fi
+}
+
+linux_prep() {
+  log_info "Preparing Linux environment"
+  case "$(linux_package_manager)" in
+    apt) apt_bootstrap || return ;;
+    pacman)
+      log_info "Skipping APT locale and keyring setup and WSL provisioning on Arch."
+      install_pacman_packages base-devel ca-certificates curl gnupg openssl readline zlib libyaml zsh || return
+      ;;
+    *) return 1 ;;
+  esac
 
   if ! command_exists mise; then
     install_pinned_mise "$HOME/.local/bin/mise" || return
@@ -522,7 +533,7 @@ main() {
     macOS)
       mac_prep
       ;;
-    Ubuntu | WSL)
+    Ubuntu | Debian | WSL | Arch)
       linux_prep
       ;;
     *)

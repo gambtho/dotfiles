@@ -9,7 +9,7 @@ command_exists() {
 
 # Function to detect the operating system
 detect_os() {
-  local ID="" UBUNTU_CODENAME=""
+  local ID="" ID_LIKE="" UBUNTU_CODENAME=""
   case "$(uname)" in
     Darwin)
       OS="macOS"
@@ -22,12 +22,24 @@ detect_os() {
         . "${OS_RELEASE_FILE:-/etc/os-release}"
         # ID is optional in os-release(5), and callers run under set -u — an
         # absent field must mean "Unsupported", not an unbound-variable abort.
-        # Mint's Debian edition has no Ubuntu base.
-        if [[ "$ID" == ubuntu || ("$ID" == linuxmint && -n "$UBUNTU_CODENAME") ]]; then
-          OS="Ubuntu"
-        else
-          OS="Unsupported"
-        fi
+        # Match whole family names; an explicitly supported ID takes priority.
+        case "$ID" in
+          ubuntu) OS="Ubuntu" ;;
+          debian) OS="Debian" ;;
+          arch | cachyos) OS="Arch" ;;
+          linuxmint)
+            # Preserve the Ubuntu-based Mint check (not Mint's Debian edition).
+            if [[ -n "$UBUNTU_CODENAME" ]]; then OS="Ubuntu"; else OS="Unsupported"; fi
+            ;;
+          *)
+            case " $ID_LIKE " in
+              *' arch '*) OS="Arch" ;;
+              *' ubuntu '*) OS="Ubuntu" ;;
+              *' debian '*) OS="Debian" ;;
+              *) OS="Unsupported" ;;
+            esac
+            ;;
+        esac
       else
         OS="Unsupported"
         #OS="Linux"
