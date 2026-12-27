@@ -5,6 +5,7 @@ ca-certificates
 curl
 git
 github-cli
+gnome-keyring
 gnupg
 grep
 gzip
@@ -13,6 +14,7 @@ libffi
 libyaml
 openssl
 pass
+python-gobject
 python-jsonschema
 readline
 ripgrep
