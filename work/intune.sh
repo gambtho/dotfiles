@@ -66,6 +66,14 @@ check_intune() {
     log_warning "intune-agent.timer is not active"
     status=1
   fi
+  # The timer stays active when the check-ins it starts fail. One that was skipped
+  # because the device isn't enrolled yet doesn't count as failed.
+  if systemctl --user is-failed --quiet intune-agent.service; then
+    log_warning "The last background Intune check-in failed; see: journalctl --user -u intune-agent.service. To try again: systemctl --user start intune-agent.service"
+    status=1
+  else
+    log_success "intune-agent.service hasn't failed"
+  fi
   # A static, D-Bus activated service: idle is normal until something signs in.
   if systemctl is-active --quiet microsoft-identity-device-broker.service; then
     log_success "microsoft-identity-device-broker.service is active"

@@ -74,7 +74,7 @@ fish (`core/fish/`) is the interactive shell and zsh (`core/shell/`) a plugin-fr
 
 ## Corporate Intune setup
 
-`tools/microsoft-corporate/` (`make microsoft-corporate[-check]`) is the opt-in part of Intune on Arch `work` machines: broker 3.0.4, a Portal launcher, PAM password rules, KWallet's `login` alias and Defender. `dot-install` must never run it; `work/intune.sh` stays the automatic part. It must check every PAM and pwquality file before writing any, refuse content it doesn't recognize, and never automate sign-in, wallet creation or Defender onboarding, or change `/etc/os-release`. Never commit onboarding packages or registration data. Delete the vendored `PKGBUILD` once the AUR has 3.0.4. `tests/microsoft_corporate.bats` covers it.
+`tools/microsoft-corporate/` (`make microsoft-corporate[-check]`) is the opt-in part of Intune on Arch `work` machines: broker 3.0.4, a Portal launcher, an `os-release` drop-in for the Intune agent, PAM password rules, KWallet's `login` alias and Defender. `dot-install` must never run it; `work/intune.sh` stays the automatic part. It must check every PAM and pwquality file before writing any, refuse content it doesn't recognize, and never automate sign-in, wallet creation or Defender onboarding, or change `/etc/os-release`. Never commit onboarding packages or registration data. Delete the vendored `PKGBUILD` once the AUR has 3.0.4. `tests/microsoft_corporate.bats` covers it.
 
 ## Lanes worker box
 

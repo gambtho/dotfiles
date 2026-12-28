@@ -838,8 +838,11 @@ already installed stay.
 Arch. The community `intune-portal-bin` package makes the Intune services read a
 bundled `os-release` file, so they identify the machine as Ubuntu 24.04. That
 applies only to those services: `/etc/os-release` and the rest of the system are
-unchanged. The normal install adds no override of its own; the
-[opt-in setup below](#stricter-intune-policies) does the same for the Portal.
+unchanged. On CachyOS the package's override misses `/etc/os-release`, so
+background check-ins fail with an HTTP 400 error. The normal install adds no
+override of its own; the [opt-in setup below](#stricter-intune-policies) covers
+those check-ins and the Portal. Ask that the approval covers this, because Intune
+then lists the machine as Ubuntu 24.04.
 
 Signing in is never automated. After installing:
 
@@ -848,7 +851,8 @@ Signing in is never automated. After installing:
 3. Confirm the device shows as compliant and that work resources open.
 
 `make intune-check` reports whether the services and a Secret Service provider
-are running. On KDE that provider is KWallet (`ksecretd`); the installer
+are running, and whether the last background check-in failed. On KDE that
+provider is KWallet (`ksecretd`); the installer
 [keeps GNOME Keyring from replacing it](#linux-credential-keyring). Intune stores its registration in
 `~/.config/intune/registration.toml`, linked from `~/.local/state/intune/`; the
 link points at a missing file until you enroll.
@@ -880,6 +884,9 @@ It changes these things, and is safe to run again:
   keys. Any newer version you have is kept.
 - **Intune launcher:** starts the Portal with the same bundled `os-release` file
   the services use. Without it, enrollment on CachyOS fails with an HTTP 400 error.
+- **Background check-ins:** a systemd drop-in,
+  `~/.config/systemd/user/intune-agent.service.d/os-release.conf`, gives the
+  hourly check-in that file too. If you have your own drop-in there, it's kept.
 - **Password rules:** new passwords need 12 characters with a digit, a lowercase
   letter, an uppercase letter and a symbol. Your current password isn't changed,
   and accounts managed by `systemd-homed` keep their own rules.
@@ -904,6 +911,19 @@ These steps stay yours:
 `make microsoft-corporate-check` then reports every part without changing
 anything. KWallet may unlock only the default wallet when you log in; if the
 check says the login wallet is locked, unlock it so Intune can check in.
+
+If a background check-in failed, start one now instead of waiting for the next:
+
+```bash
+systemctl --user start intune-agent.service
+```
+
+To undo the background check-in change, delete the drop-in and reload:
+
+```bash
+rm ~/.config/systemd/user/intune-agent.service.d/os-release.conf
+systemctl --user daemon-reload
+```
 
 To undo the password rules, keep a root shell open until changing a password works
 again. First list the backups. The installer makes one of each file before changing

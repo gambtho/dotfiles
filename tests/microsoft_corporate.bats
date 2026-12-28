@@ -262,6 +262,36 @@ PASSWORD required pam_ldap.so"
   [[ "$output" == *"Leaving your own"* ]]
 }
 
+@test "the agent's drop-in is installed once, reloaded, and a different one is kept" {
+  local override="$HOME/.config/systemd/user/intune-agent.service.d/os-release.conf"
+  local step='systemctl() { printf "systemctl %s\n" "$*" >>"$CALLS"; }; install_agent_override'
+  for _ in 1 2; do
+    : >"$CALLS"
+    corporate "$step"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    [ "$(cat "$CALLS")" = 'systemctl --user daemon-reload' ]
+    [ "$(cat "$override")" = '[Service]
+BindReadOnlyPaths=/opt/microsoft/intune/share/os-release:/etc/os-release' ]
+  done
+  printf 'mine\n' >"$override"
+  corporate "$step"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$override")" = mine ]
+  [[ "$output" == *"Leaving your own"* ]]
+}
+
+@test "only an override of /etc/os-release counts for background check-ins" {
+  local check='systemctl() { [[ "$*" == "--user show "*intune-agent.service ]] && printf "%s\n" "$PATHS"; }; agent_override_active'
+  local packaged=/opt/microsoft/intune/share/os-release:/usr/lib/os-release:rbind
+  PATHS="$packaged" corporate "$check"
+  [ "$status" -ne 0 ]
+  PATHS="" corporate "$check"
+  [ "$status" -ne 0 ]
+  PATHS="$packaged /opt/microsoft/intune/share/os-release:/etc/os-release:rbind" corporate "$check"
+  [ "$status" -eq 0 ]
+}
+
 @test "the broker is built only when the installed one is older" {
   local setup='
     vercmp() { [[ "$1" == "$2"* ]] && echo 0 && return; [[ "$(printf "%s\n%s\n" "$1" "$2" | sort -V | head -n 1)" == "$1" ]] && echo -1 || echo 1; }
@@ -311,11 +341,13 @@ PASSWORD required pam_ldap.so"
 }
 
 @test "one failed step doesn't stop the others and is reported" {
-  corporate 'for step in install_packages install_broker setup_intune install_launcher configure_wallet install_defender; do eval "$step() { echo $step >>\"\$CALLS\"; }"; done
+  corporate 'for step in install_packages install_broker install_agent_override setup_intune install_launcher configure_wallet install_defender; do eval "$step() { echo $step >>\"\$CALLS\"; }"; done
     configure_passwords() { return 1; }; apply_corporate; exit $?'
   [ "$status" -ne 0 ]
   [[ "$output" == *"configure_passwords did not finish"* ]]
   [ "$(tail -n 1 "$CALLS")" = install_defender ]
   # The AUR's older broker must not be installed first.
   [ "$(grep -n install_broker "$CALLS" | cut -d: -f1)" -lt "$(grep -n setup_intune "$CALLS" | cut -d: -f1)" ]
+  # Setup starts the agent's timer, so the override must be there already.
+  [ "$(grep -n install_agent_override "$CALLS" | cut -d: -f1)" -lt "$(grep -n setup_intune "$CALLS" | cut -d: -f1)" ]
 }

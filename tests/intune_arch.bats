@@ -27,7 +27,7 @@ run_work() {
     sudo() { "$@"; }
     systemctl() {
       printf "systemctl %s\n" "$*" >>"$CALLS"
-      if [[ "$1" == show ]]; then printf "%s\n" "$LOAD_STATE"; elif [[ "$1" == is-failed ]]; then [[ "$DOWN" == device-broker ]]; else [[ "$*" != *$DOWN* ]]; fi
+      if [[ "$1" == show ]]; then printf "%s\n" "$LOAD_STATE"; elif [[ "$*" == "--user is-failed"* ]]; then [[ "$DOWN" == check-in ]]; elif [[ "$1" == is-failed ]]; then [[ "$DOWN" == device-broker ]]; else [[ "$*" != *$DOWN* ]]; fi
     }
     busctl() { [[ "$*" == *--acquired* ]] && printf "%s\n" "$BUS_NAMES"; }
     work_main
@@ -118,6 +118,19 @@ kubectl plugins" ]
   [ "$status" -eq 0 ]
   [[ "$output" == *"Could not start intune-agent.timer"* ]]
   [[ "$output" == *"make intune-check"* ]]
+}
+
+@test "a failed background check-in is reported although its timer is active" {
+  DOWN=check-in
+  run_work Arch
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"intune-agent.timer is active"* ]]
+  [[ "$output" == *"The last background Intune check-in failed"* ]]
+  [[ "$output" == *"a check failed"* ]]
+  DOWN=none
+  run_work Arch
+  [[ "$output" == *"intune-agent.service hasn't failed"* ]]
+  [[ "$output" != *"a check failed"* ]]
 }
 
 @test "a failed identity broker is reported" {
