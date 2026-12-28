@@ -168,7 +168,7 @@ run_rex_update_phase() {
   mkdir -p "$FIXTURE/bin"
   cp "$REPO_ROOT/bin/dot-install" "$FIXTURE/bin/"
   : >"$FIXTURE/libexec/common.sh" # No other provisioning phases run in this fixture.
-  cp "$REPO_ROOT/libexec/lib/"{wsl-packages,tool-path}.sh "$FIXTURE/libexec/lib/"
+  cp "$REPO_ROOT/libexec/lib/"{wsl-packages,tool-path,app-groups}.sh "$FIXTURE/libexec/lib/"
   for role in worker-vm coordinator-vm; do
     mkdir -p "$FIXTURE/tools/$role"
     cp "$REPO_ROOT/tools/$role/rex.service.conf" "$FIXTURE/tools/$role/"
