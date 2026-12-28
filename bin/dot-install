@@ -358,6 +358,29 @@ setup_work() {
 
 # ── Phase 8: Platform-specific extras ────────────────────────────────────────
 
+# Arch turns on a user socket with the gnome-keyring package. At the next login
+# its service takes the password service from KWallet, and everything saved in
+# KWallet looks missing. Mask it on Plasma, but only while KWallet has the
+# service: if GNOME Keyring already does, it may hold passwords someone needs.
+keep_kwallet() {
+  local desktop="${XDG_CURRENT_DESKTOP:-}" names owner
+  local -a units=(gnome-keyring-daemon.socket gnome-keyring-daemon.service)
+  # Over SSH the variable is unset here, but the user manager has the desktop's.
+  [[ -n "$desktop" ]] ||
+    desktop=$(systemctl --user show-environment 2>/dev/null | sed -n 's/^XDG_CURRENT_DESKTOP=//p') || true
+  [[ ":$desktop:" == *:KDE:* ]] || return 0
+  [[ "$(systemctl --user is-enabled "${units[0]}" 2>/dev/null)" != masked ]] || return 0
+  names=$(busctl --user --acquired list 2>/dev/null) || return
+  owner=$(awk '$1 == "org.freedesktop.secrets" { print $3 }' <<<"$names")
+  case "$owner" in
+    ksecretd | kwalletd*) systemctl --user mask "${units[@]}" ;;
+    gnome-keyring*)
+      log_warning "GNOME Keyring is handling saved passwords instead of KWallet, so sign-ins saved in KWallet look missing."
+      log_warning "If you didn't choose that, run this, then log out and back in: systemctl --user mask --now ${units[*]}"
+      ;;
+  esac
+}
+
 setup_flatpak() {
   flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 }
@@ -455,6 +478,7 @@ main() {
       ;;
     Arch)
       if [[ "$PROFILE" == personal || "$PROFILE" == work ]]; then
+        run_phase optional kwallet keep_kwallet
         run_phase optional flatpak setup_flatpak
         run_phase optional desktop-terminal setup_desktop_terminal
       fi
