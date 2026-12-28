@@ -29,7 +29,7 @@ if [[ "$missing" == true ]]; then
   sudo_apt apt-get update
   sudo_apt apt-get install -y "${packages[@]}"
 fi
-if ! id -nG "$USER_NAME" | grep -qw docker; then
+if ! grep -qw docker <<<"$(id -nG "$USER_NAME")"; then
   sudo usermod -aG docker "$USER_NAME"
 fi
 

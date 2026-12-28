@@ -21,9 +21,6 @@ alias ksn0='k scale --replicas=0 -n infra deployment/underlay-nanny'
 alias ksn3='k scale --replicas=3 -n infra deployment/underlay-nanny'
 alias keml='aks ssh -c $c -i 0 --exec "sudo etcdctl member list"'
 alias aa='aks-prod-tools kubectl -c $c && kubectl cluster-info'
-alias ss='knl edit deploy linkerd-proxy-injector'
-alias dd='knl edit deploy linkerd-destination'
-alias ff='kubectl -n linkerd get po'
 alias fixit="rm -rf ~/.azure/* && az login -o none"
 
 function icm {
