@@ -7,9 +7,9 @@
 #     Intune package ships;
 #   gives Intune's background check-ins that same file;
 #   enforces the password rules in PAM, in the file Intune reads;
-#   gives KWallet's "login" wallet the name the broker looks for;
+#   gives KWallet's default wallet the name the broker looks for, "login";
 #   installs Microsoft Defender for Endpoint.
-# Signing in, enrolling, creating the wallet and onboarding Defender stay manual.
+# Signing in, enrolling, creating a wallet and onboarding Defender stay manual.
 #
 # --check reads only and never prints account or device details. --apply uses
 # sudo for packages, services and /etc, and backs up each /etc file it changes.
@@ -275,26 +275,36 @@ wallet_alias() {
   busctl --user call "${SECRETS[@]}" ReadAlias s "$1" 2>/dev/null | sed -n 's/^o "\(.*\)"$/\1/p' || true
 }
 
-login_wallet_exists() {
-  [[ "$(busctl --user get-property "${SECRETS[@]}" Collections 2>/dev/null)" == *"\"$LOGIN_WALLET\""* ]]
-}
-
-# The broker saves its sign-in in the wallet called "login", which KWallet
-# doesn't have by default. The default wallet stays the default.
+# The broker saves its sign-in in whichever wallet is named "login", a name
+# KWallet doesn't have by default. Give it to the default wallet: that one opens
+# at sign-in, while a separate wallet asks for its passphrase every time. One that
+# already exists is kept, because it may hold a sign-in.
 configure_wallet() {
+  local wallet=$LOGIN_WALLET wallets login default
   if [[ "$(busctl --user --acquired list 2>/dev/null | awk '$1 == "org.freedesktop.secrets" { print $3 }')" != ksecretd ]]; then
-    log_warning "KWallet isn't handling saved passwords in this session, so the login wallet was not set up."
+    log_warning "KWallet isn't handling saved passwords in this session, so the broker's wallet was not set up."
     return 0
   fi
-  if [[ "$(wallet_alias login)" == /org/* ]]; then
+  login=$(wallet_alias login)
+  if [[ "$login" == /org/* ]]; then
     return 0
   fi
-  if ! login_wallet_exists; then
-    log_warning "Create a wallet named exactly 'login' in KWalletManager, then run make microsoft-corporate again."
-    log_info "gh uses that wallet once it exists. With it unlocked, run 'gh auth login' again, then check that 'gh auth status' says (keyring)."
-    return 0
+  # A lookup that failed must not pass for a missing wallet: the name could then
+  # move away from the wallet that holds the sign-in. An unset name reads as "/".
+  wallets=$(busctl --user get-property "${SECRETS[@]}" Collections 2>/dev/null) || wallets=""
+  default=$(wallet_alias default)
+  if [[ "$wallets" != "ao "* || "$login" != / || "$default" != /* ]]; then
+    log_warning "KWallet didn't answer, so the broker's wallet was not changed. Run make microsoft-corporate again."
+    return 1
   fi
-  busctl --user call "${SECRETS[@]}" SetAlias so login "$LOGIN_WALLET" >/dev/null
+  if [[ "$wallets" != *"\"$wallet\""* ]]; then
+    wallet=$default
+    if [[ "$wallets" != *"\"$wallet\""* ]]; then
+      log_warning "KWallet has no default wallet yet. Create one named 'kdewallet' in KWalletManager with your sign-in password, then run make microsoft-corporate again."
+      return 0
+    fi
+  fi
+  busctl --user call "${SECRETS[@]}" SetAlias so login "$wallet" >/dev/null
 }
 
 # ── Defender ─────────────────────────────────────────────────────────────────
@@ -371,11 +381,11 @@ check_corporate() {
   default=$(wallet_alias default)
   login=$(wallet_alias login)
   ok=0 && { [[ "$login" == /org/* ]] || ok=1; }
-  report "$ok" "The broker's login wallet is set up (default wallet: ${default##*/})" "KWallet has no login wallet for the broker"
+  report "$ok" "The broker saves its sign-in in KWallet's ${login##*/} wallet (default wallet: ${default##*/})" "KWallet has no wallet set up for the broker"
   if [[ "$ok" == 0 ]]; then
     ok=0
     [[ "$(busctl --user get-property "${SECRETS[0]}" "$login" org.freedesktop.Secret.Collection Locked 2>/dev/null)" == "b false" ]] || ok=1
-    report "$ok" "The login wallet is unlocked" "The login wallet is locked; Intune can't check in until you unlock it"
+    report "$ok" "The broker's wallet is unlocked" "The broker's wallet is locked; Intune can't check in until you unlock it"
   fi
 
   registration=$(timeout 20 dsreg --status 2>/dev/null) || registration=""

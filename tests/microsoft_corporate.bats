@@ -19,7 +19,7 @@ setup() {
   : >"$MICROSOFT_CORPORATE_PAM_MODULES/pam_pwquality.so"
   printf '# minlen = 8\n' >"$ETC/security/pwquality.conf"
   write_system_auth "$STOCK_PASSWORDS"
-  export OWNER=ksecretd LOGIN_ALIAS=/ WALLETS='"/org/freedesktop/secrets/collection/kdewallet"'
+  export OWNER=ksecretd LOGIN_ALIAS=/ DEFAULT_ALIAS=/org/freedesktop/secrets/collection/kdewallet WALLETS='"/org/freedesktop/secrets/collection/kdewallet"'
 }
 
 write_system_auth() {
@@ -35,8 +35,9 @@ corporate() {
     busctl() {
       case "$*" in
         *--acquired*) printf "org.freedesktop.secrets 1 %s\n" "$OWNER" ;;
+        *"ReadAlias s default") printf "o \"%s\"\n" "$DEFAULT_ALIAS" ;;
         *ReadAlias*) printf "o \"%s\"\n" "$LOGIN_ALIAS" ;;
-        *Collections*) printf "ao 1 %s\n" "$WALLETS" ;;
+        *Collections*) [[ "$WALLETS" != fails ]] && printf "ao 1 %s\n" "$WALLETS" ;;
         *) printf "busctl %s\n" "$*" >>"$CALLS" ;;
       esac
     }
@@ -197,7 +198,7 @@ PASSWORD required pam_ldap.so"
     check_corporate
   '
   [ "$status" -ne 0 ]
-  [[ "$output" == *"KWallet has no login wallet"* ]]
+  [[ "$output" == *"KWallet has no wallet set up"* ]]
   [[ "$output" == *"This device isn"* ]]
   [[ "$output" == *"Unknown: Intune hasn"* ]]
   [[ "$output" == *"Defender is running, healthy and licensed"* ]]
@@ -228,15 +229,38 @@ PASSWORD required pam_ldap.so"
   [ -L "$ETC/pam.d/system-auth" ]
 }
 
-@test "the login wallet gets its name only once it exists" {
+@test "the broker's name goes to the default wallet, and an existing login wallet is kept" {
+  local call='busctl --user call org.freedesktop.secrets /org/freedesktop/secrets org.freedesktop.Secret.Service SetAlias so login /org/freedesktop/secrets/collection'
   corporate configure_wallet
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CALLS")" = "$call/kdewallet" ]
+  : >"$CALLS"
+  WALLETS='"/org/freedesktop/secrets/collection/kdewallet" "/org/freedesktop/secrets/collection/login"' corporate configure_wallet
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CALLS")" = "$call/login" ]
+}
+
+@test "a KWallet lookup that fails changes nothing and is reported" {
+  local lookup
+  for lookup in WALLETS=fails LOGIN_ALIAS= DEFAULT_ALIAS=; do
+    (export "${lookup?}" && corporate configure_wallet &&
+      [ "$status" -ne 0 ] && [ ! -s "$CALLS" ] && [[ "$output" == *"KWallet didn't answer"* ]])
+  done
+  # A machine that is already set up needs none of the other answers.
+  LOGIN_ALIAS=/org/freedesktop/secrets/collection/kdewallet WALLETS=fails DEFAULT_ALIAS='' corporate configure_wallet
   [ "$status" -eq 0 ]
   [ ! -s "$CALLS" ]
-  [[ "$output" == *"Create a wallet named exactly 'login'"* ]]
-  export WALLETS='"/org/freedesktop/secrets/collection/kdewallet" "/org/freedesktop/secrets/collection/login"'
-  corporate configure_wallet
-  [ "$status" -eq 0 ]
-  [ "$(cat "$CALLS")" = 'busctl --user call org.freedesktop.secrets /org/freedesktop/secrets org.freedesktop.Secret.Service SetAlias so login /org/freedesktop/secrets/collection/login' ]
+  [ -z "$output" ]
+}
+
+@test "without a default wallet nothing is named and the next step is given" {
+  # KWallet can name a default wallet that hasn't been created.
+  for default in / /org/freedesktop/secrets/collection/kdewallet; do
+    DEFAULT_ALIAS=$default WALLETS='' corporate configure_wallet
+    [ "$status" -eq 0 ]
+    [ ! -s "$CALLS" ]
+    [[ "$output" == *"no default wallet yet"* ]]
+  done
 }
 
 @test "an existing login name and other password services are left alone" {
