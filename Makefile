@@ -22,12 +22,12 @@ retired-herdr-cleanup: ## Remove recognized legacy Herdr artifacts after stoppin
 relink: ## Remove dead symlinks and re-create from current layout
 	bash libexec/relink
 
+macos-defaults: ## Apply reviewed macOS desktop defaults explicitly
+	bash platforms/macos/set-defaults.sh
+
 .PHONY: intune-check
 intune-check: ## Report the Intune services and Secret Service on an Arch work machine
 	@bash work/intune.sh --check
-
-macos-defaults: ## Apply reviewed macOS desktop defaults explicitly
-	bash platforms/macos/set-defaults.sh
 
 # ── Opt-in host cache maintenance ─────────────────────────────────────────────
 
