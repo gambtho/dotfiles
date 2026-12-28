@@ -88,14 +88,15 @@ password required pam_unix.so try_first_pass nullok shadow
 password optional pam_permit.so'
 
 # The files libpwquality reads, in its order: drop-ins by name, where one in /etc
-# hides the same name in /usr/lib, then the main file.
+# hides the same name in /usr/lib, even as a broken link, then the main file.
 pwquality_files() {
-  local name dir
+  local name dir file
   printf '%s\n' "$ETC/security/pwquality.conf.d"/*.conf "$PAM_MODULES/pwquality.conf.d"/*.conf |
     sed 's|.*/||' | LC_ALL=C sort -u | while IFS= read -r name; do
       for dir in "$ETC/security" "$PAM_MODULES"; do
-        if [[ -f "$dir/pwquality.conf.d/$name" ]]; then
-          printf '%s\n' "$dir/pwquality.conf.d/$name"
+        file="$dir/pwquality.conf.d/$name"
+        if [[ -e "$file" || -L "$file" ]]; then
+          [[ ! -e "$file" ]] || printf '%s\n' "$file"
           break
         fi
       done

@@ -118,6 +118,26 @@ password required pam_unix.so"
   [ "$status" -eq 0 ]
 }
 
+@test "a link in /etc hides the packaged drop-in, even when it is broken" {
+  local etc_d="$ETC/security/pwquality.conf.d" lib_d="$MICROSOFT_CORPORATE_PAM_MODULES/pwquality.conf.d" target
+  mkdir -p "$etc_d" "$lib_d"
+  corporate configure_passwords
+  [ "$status" -eq 0 ]
+  printf 'enforcing = 0\n' >"$lib_d/50-site.conf"
+  corporate passwords_configured
+  [ "$status" -ne 0 ]
+  for target in /dev/null "$TEST_ROOT/missing"; do
+    ln -sfn "$target" "$etc_d/50-site.conf"
+    corporate passwords_configured
+    [ "$status" -eq 0 ]
+  done
+  # A rule that only the hidden file sets doesn't count either.
+  printf 'minlen = 12\n' >"$lib_d/50-site.conf"
+  sed -i '/^minlen/d' "$ETC/security/pwquality.conf"
+  corporate passwords_configured
+  [ "$status" -ne 0 ]
+}
+
 @test "a different rule in a drop-in file is not silently overridden" {
   mkdir -p "$ETC/security/pwquality.conf.d"
   printf 'minlen = 20\n' >"$ETC/security/pwquality.conf.d/50-site.conf"
