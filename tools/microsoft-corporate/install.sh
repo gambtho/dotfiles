@@ -87,19 +87,42 @@ STOCK_PASSWORD_RULES='-password [success=1 default=ignore] pam_systemd_home.so
 password required pam_unix.so try_first_pass nullok shadow
 password optional pam_permit.so'
 
-# The value a setting has in pwquality.conf; the last one wins.
-pwquality_value() {
-  awk -F= -v key="$1" '{ name = $1; gsub(/[[:space:]]/, "", name) }
-    name == key { value = $2; sub(/#.*/, "", value); gsub(/[[:space:]]/, "", value) }
-    END { print value }' "$ETC/security/pwquality.conf"
+# The files libpwquality reads, in its order: drop-ins by name, where one in /etc
+# hides the same name in /usr/lib, then the main file.
+pwquality_files() {
+  local name dir
+  printf '%s\n' "$ETC/security/pwquality.conf.d"/*.conf "$PAM_MODULES/pwquality.conf.d"/*.conf |
+    sed 's|.*/||' | LC_ALL=C sort -u | while IFS= read -r name; do
+      for dir in "$ETC/security" "$PAM_MODULES"; do
+        if [[ -f "$dir/pwquality.conf.d/$name" ]]; then
+          printf '%s\n' "$dir/pwquality.conf.d/$name"
+          break
+        fi
+      done
+    done
+  printf '%s\n' "$ETC/security/pwquality.conf"
 }
 
-# Replace a system file in one step, so PAM never sees half of it. The first
-# line of defense is the caller, which has checked what the file contained.
+# The value a setting really has; the last one read wins.
+pwquality_value() {
+  local file files=()
+  while IFS= read -r file; do files+=("$file"); done < <(pwquality_files)
+  awk -v key="$1" '{ sub(/#.*/, ""); sub(/=/, " ") } tolower($1) == key { value = $2 } END { print value }' "${files[@]}"
+}
+
+# With enforcing set to zero, PAM only warns about a weak password.
+passwords_enforced() {
+  local value
+  value=$(pwquality_value enforcing) || return
+  [[ ! "$value" =~ ^[+-]?0+$ ]]
+}
+
+# Replace a system file in one step, so PAM never sees half of it. The caller has
+# already checked what the file contains. Backups from one run share a time.
 replace_system_file() {
-  local new="$1" file="$2"
+  local new="$1" file="$2" time="$3"
   if [[ -e "$file" ]]; then
-    sudo cp -p --backup=numbered -- "$file" "$file.dotfiles-backup" || return
+    sudo cp -p -- "$file" "$file.dotfiles-backup-$time" || return
   fi
   sudo install -m 644 -- "$new" "$file.dotfiles-new" && sudo mv -f -- "$file.dotfiles-new" "$file"
 }
@@ -109,7 +132,7 @@ replace_system_file() {
 # anything is written: a wrong guess here could stop password changes.
 configure_passwords() {
   local common="$ETC/pam.d/common-password" auth="$ETC/pam.d/system-auth" quality="$ETC/security/pwquality.conf"
-  local file rule current work add_common=true edit_auth=true missing=()
+  local file rule current work time add_common=true edit_auth=true missing=()
 
   for file in "$auth" "$quality" "$PAM_MODULES/pam_pwquality.so"; do
     if [[ ! -f "$file" ]]; then
@@ -138,29 +161,34 @@ configure_passwords() {
       return 1
       ;;
   esac
+  if ! passwords_enforced; then
+    log_warning "libpwquality is set to warn about weak passwords, not refuse them (enforcing = 0); password settings were not changed."
+    return 1
+  fi
   for rule in "${PASSWORD_RULES[@]}"; do
-    current=$(pwquality_value "${rule% *}")
+    current=$(pwquality_value "${rule% *}") || return
     if [[ -z "$current" ]]; then
       missing+=("${rule% *} = ${rule#* }")
     elif [[ "$current" != "${rule#* }" ]]; then
-      log_warning "$quality sets ${rule% *} to $current; password settings were not changed."
+      log_warning "libpwquality's settings have ${rule% *} at $current, not ${rule#* }; password settings were not changed."
       return 1
     fi
   done
 
   work=$(mktemp -d) || return
+  time=$(date +%Y%m%d-%H%M%S)
   if ((${#missing[@]})); then
     { cat "$quality" && printf '\n# Added by dotfiles: tools/microsoft-corporate\n' && printf '%s\n' "${missing[@]}"; } >"$work/quality" || return
-    replace_system_file "$work/quality" "$quality" || return
+    replace_system_file "$work/quality" "$quality" "$time" || return
   fi
   if [[ "$add_common" == true ]]; then
-    replace_system_file "$CORPORATE_DIR/common-password.pam" "$common" || return
+    replace_system_file "$CORPORATE_DIR/common-password.pam" "$common" "$time" || return
   fi
   if [[ "$edit_auth" == true ]]; then
     # Only the password rules change; every other line stays as it was.
     awk '/^-?password[[:space:]]/ { if (!done++) print "password   include                     common-password"; next } { print }' \
       "$auth" >"$work/auth" || return
-    replace_system_file "$work/auth" "$auth" || return
+    replace_system_file "$work/auth" "$auth" "$time" || return
   fi
 }
 
@@ -169,6 +197,7 @@ passwords_configured() {
   [[ -r "$ETC/pam.d/common-password" && -r "$ETC/pam.d/system-auth" && -r "$ETC/security/pwquality.conf" ]] || return 1
   [[ "$(pam_rules "$ETC/pam.d/common-password")" == "$(pam_rules "$CORPORATE_DIR/common-password.pam")" ]] || return 1
   [[ "$(password_rules "$ETC/pam.d/system-auth")" == "password include common-password" ]] || return 1
+  passwords_enforced || return 1
   for rule in "${PASSWORD_RULES[@]}"; do
     [[ "$(pwquality_value "${rule% *}")" == "${rule#* }" ]] || return 1
   done
@@ -176,8 +205,9 @@ passwords_configured() {
 
 # ── KWallet ──────────────────────────────────────────────────────────────────
 
+# Prints nothing when there is no password service, so the check can carry on.
 wallet_alias() {
-  busctl --user call "${SECRETS[@]}" ReadAlias s "$1" 2>/dev/null | sed -n 's/^o "\(.*\)"$/\1/p'
+  busctl --user call "${SECRETS[@]}" ReadAlias s "$1" 2>/dev/null | sed -n 's/^o "\(.*\)"$/\1/p' || true
 }
 
 login_wallet_exists() {
@@ -226,16 +256,39 @@ report() {
   fi
 }
 
-# The password rules in Intune's last check-in, each with its first state, the
-# device's own result.
+# The password rules in the last check-in that Intune's own programs logged, each
+# with its first state, the device's own result.
 reported_passwords() {
-  journalctl --user -b --no-pager 2>/dev/null | grep 'Reporting status to Intune' | tail -n 1 |
+  journalctl --user -b --no-pager _COMM=intune-agent _COMM=intune-portal 2>/dev/null | grep 'Reporting status to Intune' | tail -n 1 |
     grep -oE '"linux_[^"]*"|compliance_state: [A-Za-z]+' |
     awk '/^"/ { rule = ($0 ~ /passwordpolicy/) ? $0 : ""; next } rule { gsub(/"/, "", rule); print rule, $2; rule = "" }' || true
 }
 
+# This is what the device reported, not the organization's decision about it.
+check_reported_passwords() {
+  local reported rule failing absent=""
+  reported=$(reported_passwords)
+  if [[ -z "$reported" ]]; then
+    log_info "Unknown: Intune hasn't reported its password rules since this restart"
+    return 0
+  fi
+  if failing=$(grep -v ' Compliant$' <<<"$reported"); then
+    log_warning "Intune last reported a password rule as not compliant: ${failing//$'\n'/, }"
+    FAILED=1
+    return 0
+  fi
+  for rule in length digits lowercase uppercase symbols; do
+    grep -q "passwordpolicy_minimum$rule " <<<"$reported" || absent+=" $rule"
+  done
+  if [[ -n "$absent" ]]; then
+    log_info "Unknown: Intune's last report left out some password rules:$absent"
+  else
+    log_success "Intune last reported all five password rules as compliant; the Portal shows the final decision"
+  fi
+}
+
 check_corporate() {
-  local ok registration default login real_time reported
+  local ok registration default login real_time
 
   ok=0 && { broker_is_current || ok=1; }
   report "$ok" "The identity broker supports security keys" "The identity broker is missing or older than $(broker_wanted)"
@@ -262,13 +315,7 @@ check_corporate() {
   ok=0 && { grep -Eq 'Device Registration Status *: *Registered' <<<"$registration" && grep -Eq 'PRT Present *: *YES' <<<"$registration" || ok=1; }
   report "$ok" "This device is registered and signed in" "This device isn't registered, or its sign-in is missing; open Microsoft Intune"
 
-  reported=$(reported_passwords)
-  if [[ -z "$reported" ]]; then
-    log_info "Intune hasn't reported its password rules since this restart"
-  else
-    ok=0 && { ! grep -qv ' Compliant$' <<<"$reported" || ok=1; }
-    report "$ok" "Intune last reported every password rule as compliant" "Intune last reported a password rule as not compliant: $(grep -v ' Compliant$' <<<"$reported" | tr '\n' ' ')"
-  fi
+  check_reported_passwords
 
   ok=0 && { systemctl is-active --quiet mdatp.service && [[ "$(defender healthy)" == true && "$(defender licensed)" == true ]] || ok=1; }
   report "$ok" "Defender is running, healthy and licensed" "Defender isn't running, healthy and licensed; it needs your organization's onboarding package"

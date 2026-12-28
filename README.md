@@ -871,7 +871,7 @@ It changes these things, and is safe to run again:
   letter, an uppercase letter and a symbol. Your current password isn't changed.
   The rules go in `/etc/pam.d/common-password`, which Intune reads, and
   `system-auth` includes it. If any of these files isn't what it expects, it changes none
-  of them. Each file it changes is first copied to `<file>.dotfiles-backup`.
+  of them. Each file it changes is first copied to `<file>.dotfiles-backup-<time>`.
 - **KWallet:** the broker saves its sign-in in a wallet named `login`. Create that
   wallet in KWalletManager when asked, then run the command again. Your default
   wallet stays the same, but `gh` prefers a `login` wallet, so you'll need to run

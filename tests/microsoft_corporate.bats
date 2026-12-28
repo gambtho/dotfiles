@@ -52,9 +52,11 @@ etc_state() { (cd "$ETC" && find . -type f | sort | xargs sha256sum); }
   cmp "$ETC/pam.d/common-password" "$REPO_ROOT/tools/microsoft-corporate/common-password.pam"
   [ "$(grep -cE '^-?password' "$ETC/pam.d/system-auth")" -eq 1 ]
   grep -Eq '^password +include +common-password$' "$ETC/pam.d/system-auth"
-  [ "$(grep -vE '^-?password' "$ETC/pam.d/system-auth")" = "$(grep -vE '^-?password' "$ETC/pam.d/system-auth.dotfiles-backup")" ]
-  grep -qF 'nullok' "$ETC/pam.d/system-auth.dotfiles-backup"
-  [ "$(cat "$ETC/security/pwquality.conf.dotfiles-backup")" = '# minlen = 8' ]
+  [ "$(grep -vE '^-?password' "$ETC/pam.d/system-auth")" = "$(grep -vE '^-?password' "$ETC"/pam.d/system-auth.dotfiles-backup-*)" ]
+  grep -qF 'nullok' "$ETC"/pam.d/system-auth.dotfiles-backup-*
+  [ "$(cat "$ETC"/security/pwquality.conf.dotfiles-backup-*)" = '# minlen = 8' ]
+  # Backups from one run carry the same time.
+  [ "$(cd "$ETC" && ls pam.d/*backup* security/*backup* | sed 's/.*backup-//' | sort -u | wc -l)" -eq 1 ]
   grep -qx 'minlen = 12' "$ETC/security/pwquality.conf"
   # A second run changes nothing, even when only the spacing differs.
   sed -i 's/  */ /g' "$ETC/pam.d/common-password" "$ETC/pam.d/system-auth"
@@ -92,6 +94,71 @@ password required pam_unix.so"
   refuses
   rm "$ETC/pam.d/common-password" "$MICROSOFT_CORPORATE_PAM_MODULES/pam_pwquality.so"
   refuses
+}
+
+@test "password rules that only warn are refused and never reported as enforced" {
+  local main="$ETC/security/pwquality.conf" etc_d="$ETC/security/pwquality.conf.d" lib_d="$MICROSOFT_CORPORATE_PAM_MODULES/pwquality.conf.d"
+  mkdir -p "$etc_d" "$lib_d"
+  printf 'enforcing = 0\n' >"$main"
+  refuses
+  printf '# main\n' >"$main"
+  printf 'Enforcing 0 # warn\n' >"$etc_d/50-site.conf"
+  refuses
+  mv "$etc_d/50-site.conf" "$lib_d/"
+  refuses
+  # A file in /etc hides the same name in /usr/lib, and the main file wins.
+  : >"$etc_d/50-site.conf"
+  corporate 'configure_passwords && passwords_configured'
+  [ "$status" -eq 0 ]
+  printf 'enforcing=0\n' >"$etc_d/60-late.conf"
+  corporate passwords_configured
+  [ "$status" -ne 0 ]
+  printf 'enforcing = 1\n' >>"$main"
+  corporate passwords_configured
+  [ "$status" -eq 0 ]
+}
+
+@test "a different rule in a drop-in file is not silently overridden" {
+  mkdir -p "$ETC/security/pwquality.conf.d"
+  printf 'minlen = 20\n' >"$ETC/security/pwquality.conf.d/50-site.conf"
+  refuses
+}
+
+@test "without a password service the check still reaches Defender" {
+  # The script runs dsreg through timeout, which needs a real command.
+  stub_command dsreg 'exit 1'
+  run bash -c '
+    source "$SCRIPT"
+    busctl() { return 1; }
+    pacman() { return 1; }
+    systemctl() { [[ "$*" == *mdatp* ]]; }
+    mdatp() { echo true; }
+    journalctl() { return 1; }
+    check_corporate
+  '
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"KWallet has no login wallet"* ]]
+  [[ "$output" == *"This device isn"* ]]
+  [[ "$output" == *"Unknown: Intune hasn"* ]]
+  [[ "$output" == *"Defender is running, healthy and licensed"* ]]
+}
+
+@test "only a complete Intune report counts as compliant" {
+  report_line() {
+    printf 'Reporting status to Intune'
+    for rule in "$@"; do printf ' id: "linux_passwordpolicy_minimum%s", compliance_state: %s, x { compliance_state: Unknown }' "${rule%=*}" "${rule#*=}"; done
+    printf ' id: "linux_customcompliance_discoveryscript", compliance_state: Unknown'
+  }
+  local check='journalctl() { [[ "$*" == *_COMM=intune-agent* ]] && printf "%s\n" "$LINE"; }; FAILED=0; check_reported_passwords; exit $FAILED'
+  LINE=$(report_line length=Compliant digits=Compliant lowercase=Compliant uppercase=Compliant symbols=Compliant) corporate "$check"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"all five password rules as compliant"* ]]
+  LINE=$(report_line length=Compliant digits=Compliant) corporate "$check"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"left out some password rules: lowercase uppercase symbols"* ]]
+  LINE=$(report_line length=NonCompliant digits=Compliant) corporate "$check"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"linux_passwordpolicy_minimumlength NonCompliant"* ]]
 }
 
 @test "a linked system-auth is never replaced" {
