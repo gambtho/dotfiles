@@ -404,6 +404,19 @@ configuration is left alone. GNOME Keyring still requires some GTK libraries;
 a graphical display, Seahorse, and a desktop session are not required by these
 commands. macOS continues to use its native Keychain.
 
+On Arch, the `gnome-keyring` package also turns on a user socket that would take
+over from KWallet at the next login, so sign-ins saved in KWallet look missing. On
+Plasma, `dot-install` masks it while KWallet is handling passwords. If GNOME
+Keyring already is, the installer changes nothing and prints this command, since
+GNOME Keyring may hold passwords you need. Log out and back in after running it:
+
+```bash
+systemctl --user mask --now gnome-keyring-daemon.socket gnome-keyring-daemon.service
+```
+
+To use GNOME Keyring on Plasma on purpose, keep it running: the installer only
+masks it while KWallet is in charge.
+
 From the dotfiles checkout, explicitly unlock an **existing Login keyring**:
 
 ```bash
@@ -835,8 +848,8 @@ Signing in is never automated. After installing:
 3. Confirm the device shows as compliant and that work resources open.
 
 `make intune-check` reports whether the services and a Secret Service provider
-are running. On KDE that provider is KWallet (`ksecretd`); the installer doesn't
-start GNOME Keyring alongside it. Intune stores its registration in
+are running. On KDE that provider is KWallet (`ksecretd`); the installer
+[keeps GNOME Keyring from replacing it](#linux-credential-keyring). Intune stores its registration in
 `~/.config/intune/registration.toml`, linked from `~/.local/state/intune/`; the
 link points at a missing file until you enroll.
 
