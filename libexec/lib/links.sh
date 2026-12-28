@@ -50,12 +50,22 @@ managed_link_pairs() {
 
   if [[ -d "$dotfiles_root/config" ]]; then
     for src in "$dotfiles_root/config"/*/; do
-      [[ -d "$src" ]] || continue
+      [[ -d "$src" && ! -e "$src/.git" ]] || continue
       src="${src%/}"
       dst="$home_root/.config/$(basename "$src")"
       printf '%s\0%s\0' "$src" "$dst"
     done
   fi
+}
+
+# Whether a path under $root belongs to another checkout nested inside it.
+in_nested_checkout() {
+  local root=$1 path=$2
+  while [[ "$path" == "$root"/* ]]; do
+    [[ ! -e "$path/.git" ]] || return 0
+    path=${path%/*}
+  done
+  return 1
 }
 
 link_policy_for_action() {

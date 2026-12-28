@@ -226,10 +226,17 @@ CASES
   printf 'gitdir: elsewhere\n' >"$fixture/.claude/worktrees/one/.git"
   mkdir "$fixture/other place/two/.git"
   ln -s "$fixture/.claude/worktrees/one/core/zshrc.symlink" "$HOME/.zshrc"
+  # Only the worktree has this one, so there is nothing to repair it with.
+  ln -s "$fixture/.claude/worktrees/one/core/retired.symlink" "$HOME/.retired"
+  ln -s "$TEST_ROOT/elsewhere" "$HOME/.unrelated"
+  mkdir -p "$fixture/config/app" "$fixture/config/clone/.git"
 
   run env HOME="$HOME" bash "$fixture/libexec/relink"
   assert_symlink_target "$HOME/.zshrc" "$fixture/core/zshrc.symlink"
   [ ! -L "$HOME/.retired" ]
+  [ -L "$HOME/.unrelated" ]
+  assert_symlink_target "$HOME/.config/app" "$fixture/config/app"
+  [ ! -L "$HOME/.config/clone" ]
 
   # The checkout itself may be a worktree, and may sit inside another one.
   run env HOME="$HOME" bash -c 'source "$1/libexec/common.sh"; managed_link_pairs "$2" "$HOME" | tr "\\0" "\\n"' \
