@@ -73,7 +73,7 @@
     "npm:@gotgenes/pi-permission-system@58.0.0",
     "npm:@gotgenes/pi-subagents",
     "npm:@narumitw/pi-worktree",
-    "npm:@narumitw/pi-file-context",
+    "npm:@narumitw/pi-files",
     {
       "source": "git:github.com/obra/superpowers"
     },

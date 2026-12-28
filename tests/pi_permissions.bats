@@ -841,7 +841,7 @@ setup() {
         "npm:pi-web-access",
         "npm:@narumitw/pi-lsp",
         "npm:@narumitw/pi-worktree",
-        "npm:@narumitw/pi-file-context"
+        "npm:@narumitw/pi-files"
       ]
     and all($excluded[]; . as $source | $sources | index($source) != null)
     and ($excluded | map(select(startswith("npm:@gotgenes/pi-permission-system"))) | length == 0)

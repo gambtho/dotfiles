@@ -288,7 +288,7 @@ reconcile_child_exclusions() {
           # Retirement is package-specific; do not infer ownership of opaque
           # paths, URLs, custom prefixes or malformed source spellings.
           | if $id == "git:github.com/gambtho/pi-file-editor"
-              or ($source | test("^npm:(shitty-extensions|@narumitw/pi-caffeinate)(@[^@[:space:]]+)?$")) then .
+              or ($source | test("^npm:(shitty-extensions|@narumitw/pi-(caffeinate|file-context))(@[^@[:space:]]+)?$")) then .
             elif $owned | has($id) then
               if .seen[$id] then . else .result += [$owned[$id]] | .seen[$id] = true end
             else .result += [$source] end)) as $normalized
