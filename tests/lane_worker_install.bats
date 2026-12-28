@@ -120,7 +120,11 @@ UV
       ln -sfn "$FIXTURE_EXTERNAL_AGY" "$HOME/.local/bin/agy"
     fi
     case "$url" in
-      */kubectl) cp "$PAYLOADS/kubectl/${url#*/kubectl-bin/}" "$out" ;;
+      */kubectl)
+        if [[ -n "${FIXTURE_KUBECTL_RACE:-}" ]]; then
+          printf "%s\n" custom >"$HOME/.local/bin/kubectl"
+        fi
+        cp "$PAYLOADS/kubectl/${url#*/kubectl-bin/}" "$out" ;;
       *) cp "$PAYLOADS/${url##*/}" "$out" ;;
     esac
   '
@@ -1190,6 +1194,16 @@ stub_darwin() {
   [ "$status" -eq 0 ]
   [ "$output" = 'kubectl darwin arm64' ]
   [[ "$("$SYSTEM_BIN/kubectl" version --client)" == "Client Version: $other_version"* ]]
+}
+
+@test "kubectl installation preserves a user-bin entry created during download" {
+  printf '#!/bin/sh\necho "Client Version: v0.0.1"\n' >"$SYSTEM_BIN/kubectl"
+  chmod +x "$SYSTEM_BIN/kubectl"
+  FIXTURE_KUBECTL_RACE=1 run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'appeared before it could be linked; leaving it.'* ]]
+  [ ! -L "$HOME/.local/bin/kubectl" ]
+  [ "$(cat "$HOME/.local/bin/kubectl")" = custom ]
 }
 
 @test "Linux leaves a kubectl from the held minor on the lane PATH" {

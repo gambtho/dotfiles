@@ -21,11 +21,17 @@ path=("${(@)path:#"$HOME/bin"}")
 if [[ "$managed_path" == true ]]; then
   if [[ -d "$HOME/.local/bin" ]]; then
     if [[ "$OSTYPE" == darwin* ]]; then
-      # Keep the user bin ahead of /usr/local/bin in non-login lane shells,
-      # without moving the inherited Pi and gh entries.
-      local_bin_index=$(( ${path[(ie)/usr/local/bin]} - 1 ))
-      path=("${path[@]:0:$local_bin_index}" "$HOME/.local/bin" "${path[@]:$local_bin_index}")
-      unset local_bin_index
+      # Prefer the user bin over system and Homebrew tools, but keep inherited
+      # managed Pi and gh entries ahead of it and in their original order.
+      managed_bins=() other_bins=()
+      for d in "${path[@]}"; do
+        case "$d" in
+          "$HOME/.pi/agent/bin" | "${DOTFILES:-$HOME/.dotfiles}/bin" | "${ZSH:-$HOME/.dotfiles}/bin") managed_bins+=("$d") ;;
+          *) other_bins+=("$d") ;;
+        esac
+      done
+      path=("${managed_bins[@]}" "$HOME/.local/bin" "${other_bins[@]}")
+      unset managed_bins other_bins
     else
       path+=("$HOME/.local/bin")
     fi
