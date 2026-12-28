@@ -48,8 +48,8 @@ upgrades. It uses the configured repositories for `github-cli` and `azure-cli`
 (the latter in the `work` profile), not vendor APT repositories. The `work`
 profile installs Microsoft's VS Code build (`visual-studio-code-bin`) only
 if it's in a configured repository or `paru` or `yay` can build it as your regular
-user. If you have neither, the installer first adds `paru` when a configured
-repository has it, as CachyOS's do. Arch's own don't, so install one yourself
+user. If you have neither, the installer first adds `paru`, with a full upgrade,
+when a configured repository has it, as CachyOS's do. Arch's own don't, so install one yourself
 there; until then the installer names each package it skips.
 The `personal` and `work` profiles install 1Password, Claude Desktop, ChatGPT and
 Discord the same way; if one fails to install, the installer warns and carries on.

@@ -39,11 +39,12 @@ install_arch_aur_package() {
     return
   fi
   if ((EUID != 0)); then
-    # CachyOS has paru in its repositories; Arch itself doesn't.
+    # CachyOS has paru in its repositories; Arch itself doesn't. Upgrade with it:
+    # work setup can get here after a failed upgrade, or without one.
     if ! arch_aur_helper >/dev/null && ! pacman -Q -- "$package" >/dev/null 2>&1 &&
       pacman -Si -- paru >/dev/null 2>&1; then
-      log_info "Installing paru to build AUR packages."
-      sudo pacman -S --needed --noconfirm -- paru || log_warning "Could not install paru."
+      log_info "Upgrading the system and installing paru to build AUR packages."
+      install_pacman_packages paru || log_warning "Could not install paru."
     fi
     if helper=$(arch_aur_helper); then
       "$helper" -S --needed --noconfirm -- "$package"

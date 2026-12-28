@@ -214,7 +214,7 @@ missing_helper() {
   missing_helper yes yes
   [ "$status" -eq 0 ]
   [ "$(grep -c '^sudo' <<<"$output")" -eq 1 ]
-  [[ "$output" == *"sudo pacman -S --needed --noconfirm -- paru"*"helper: -S --needed --noconfirm -- 1password"*"helper: -S --needed --noconfirm -- claude-desktop"* ]]
+  [[ "$output" == *"sudo pacman -Syu --needed --noconfirm -- paru"*"helper: -S --needed --noconfirm -- 1password"*"helper: -S --needed --noconfirm -- claude-desktop"* ]]
 }
 
 @test "without paru in a repository, or when installing it fails, packages are skipped by name" {
