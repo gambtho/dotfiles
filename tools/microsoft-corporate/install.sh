@@ -285,17 +285,17 @@ configure_wallet() {
     log_warning "KWallet isn't handling saved passwords in this session, so the broker's wallet was not set up."
     return 0
   fi
+  login=$(wallet_alias login)
+  if [[ "$login" == /org/* ]]; then
+    return 0
+  fi
   # A lookup that failed must not pass for a missing wallet: the name could then
   # move away from the wallet that holds the sign-in. An unset name reads as "/".
   wallets=$(busctl --user get-property "${SECRETS[@]}" Collections 2>/dev/null) || wallets=""
-  login=$(wallet_alias login)
   default=$(wallet_alias default)
-  if [[ "$wallets" != "ao "* || "$login" != /* || "$default" != /* ]]; then
+  if [[ "$wallets" != "ao "* || "$login" != / || "$default" != /* ]]; then
     log_warning "KWallet didn't answer, so the broker's wallet was not changed. Run make microsoft-corporate again."
     return 1
-  fi
-  if [[ "$login" != / ]]; then
-    return 0
   fi
   if [[ "$wallets" != *"\"$wallet\""* ]]; then
     wallet=$default

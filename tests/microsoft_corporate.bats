@@ -246,6 +246,11 @@ PASSWORD required pam_ldap.so"
     (export "${lookup?}" && corporate configure_wallet &&
       [ "$status" -ne 0 ] && [ ! -s "$CALLS" ] && [[ "$output" == *"KWallet didn't answer"* ]])
   done
+  # A machine that is already set up needs none of the other answers.
+  LOGIN_ALIAS=/org/freedesktop/secrets/collection/kdewallet WALLETS=fails DEFAULT_ALIAS='' corporate configure_wallet
+  [ "$status" -eq 0 ]
+  [ ! -s "$CALLS" ]
+  [ -z "$output" ]
 }
 
 @test "without a default wallet nothing is named and the next step is given" {
