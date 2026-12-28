@@ -231,6 +231,43 @@ run_gclean() {
   [ "$output" = local ]
 }
 
+@test "macOS zsh startup keeps local kubectl ahead of the system client" {
+  local system_bin="$TEST_ROOT/usr/local/bin"
+  mkdir -p "$system_bin" "$HOME/.local/bin" "$HOME/.pi/agent/bin" "$HOME/.dotfiles/bin"
+  touch "$system_bin/kubectl" "$HOME/.local/bin/kubectl" "$HOME/.local/bin/pi" "$HOME/.pi/agent/bin/pi"
+  chmod +x "$system_bin/kubectl" "$HOME/.local/bin/kubectl" "$HOME/.local/bin/pi" "$HOME/.pi/agent/bin/pi"
+  run zsh -dfc '
+    OSTYPE=darwin
+    # Model Homebrew and /usr/local/bin preceding inherited managed dirs.
+    path=("$2" /usr/local/bin "$HOME/.pi/agent/bin" "$HOME/.dotfiles/bin" /usr/bin /bin "$HOME/.local/bin")
+    source "$1/core/shell/zshenv.symlink"
+    [[ "$(command -v kubectl)" == "$HOME/.local/bin/kubectl" ]] || exit 1
+    [[ "$(command -v pi)" == "$HOME/.pi/agent/bin/pi" ]] || exit 1
+    [[ "$path[2]" == "$HOME/.dotfiles/bin" ]] || exit 1
+    # Model /etc/zprofile (path_helper) moving the system path ahead again.
+    path=(/usr/local/bin "$2" /usr/bin /bin "$HOME/.local/bin")
+    source "$1/core/shell/zprofile.symlink"
+    [[ "$(command -v kubectl)" == "$HOME/.local/bin/kubectl" ]] || exit 1
+    [[ "$path[1]" == "$HOME/.pi/agent/bin" && "$path[2]" == "$HOME/.dotfiles/bin" ]]
+  ' _ "$REPO_ROOT" "$system_bin"
+  [ "$status" -eq 0 ]
+}
+
+@test "macOS bash login PATH keeps local kubectl ahead of the system client" {
+  local system_bin="$TEST_ROOT/usr/local/bin"
+  mkdir -p "$system_bin" "$HOME/.local/bin"
+  touch "$system_bin/kubectl" "$HOME/.local/bin/kubectl"
+  chmod +x "$system_bin/kubectl" "$HOME/.local/bin/kubectl"
+  run bash --noprofile --norc -c '
+    OSTYPE=darwin
+    export PATH="/usr/local/bin:$2:/usr/bin:/bin:$HOME/.local/bin"
+    source "$1/core/shell/bash_profile.symlink"
+    command -v kubectl
+  ' _ "$REPO_ROOT" "$system_bin"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$HOME/.local/bin/kubectl" ]
+}
+
 @test "shell installer links zshenv for existing installations" {
   run env HOME="$HOME" SHELL_INSTALL_SOURCE_ONLY=1 bash -c '
     source "$1/core/shell/install.sh"

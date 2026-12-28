@@ -160,10 +160,18 @@ agy_binary_current() {
   [[ "$(sha256_file "$dir/antigravity")" == "$expected" ]]
 }
 
+# Probe the executable the lane would run; this trusts the configured lane
+# PATH. A genuine client needs no cluster or kubeconfig for the version query.
+kubectl_on_channel() {
+  local output pattern='^Client Version: (v[0-9]+\.[0-9]+)\.[0-9]+([-+][^[:space:]]+)?([[:space:]]|$)'
+  output=$(PATH="$LANE_PATH" "$1" version --client 2>/dev/null) || return 1
+  [[ "$output" =~ $pattern && "${BASH_REMATCH[1]}" == "$KUBERNETES_CHANNEL" ]]
+}
+
 # What to do with one tool. Prints a state and, for some states, a version or path:
 #   current       ~/.local/bin/<name> links to this version's folder
 #   repair        this script installed the pinned path, but its contents drifted
-#   install       no ~/.local/bin/<name>, and lanes find no <name> elsewhere
+#   install       no ~/.local/bin/<name>, and no suitable tool on the lane PATH
 #   replace       ~/.local/bin/<name> links to another version this script installed
 #   newer         newer managed agy has an executable wrapper and matching fingerprint
 #   broken-newer  newer managed agy failed verification; do not downgrade it
@@ -172,7 +180,13 @@ agy_binary_current() {
 tool_state() {
   local name="$1" version="$2" link="$BIN_DIR/$1" target found
   if [[ ! -e "$link" && ! -L "$link" ]]; then
-    if found=$(PATH="$LANE_PATH" command -v "$name" 2>/dev/null); then
+    if [[ "$name" == kubectl ]]; then
+      if found=$(PATH="$LANE_PATH" type -P kubectl) && kubectl_on_channel "$found"; then
+        echo "external $found"
+      else
+        echo install
+      fi
+    elif found=$(PATH="$LANE_PATH" command -v "$name" 2>/dev/null); then
       echo "external $found"
     else
       echo install
@@ -291,6 +305,7 @@ install_tool() {
   local name="$1" version="$2" dir="$SHARE_DIR/$1-$2" tool needed=(curl)
   case "$name/$GIT_LFS_ASSET" in
     agy/*) needed+=(tar python3) ;;
+    kubectl/*) [[ "$3" != install ]] || needed+=(python3) ;;
     codex/* | git-lfs/*.tar.gz) needed+=(tar) ;;
     coderabbit/* | git-lfs/*.zip) needed+=(python3) ;;
   esac
@@ -327,8 +342,12 @@ install_tool() {
   if [[ ! -d "$dir" ]]; then
     publish_staged_file "$STAGE/$name" "$dir"
   fi
-  ln -s -- "$dir/$(entry "$name")" "$STAGE/link"
-  publish_staged_file "$STAGE/link" "$BIN_DIR/$name"
+  if [[ "$name" == kubectl && "$3" == install ]]; then
+    link_if_absent "$BIN_DIR/$name" "$dir/$(entry "$name")"
+  else
+    ln -s -- "$dir/$(entry "$name")" "$STAGE/link"
+    publish_staged_file "$STAGE/link" "$BIN_DIR/$name"
+  fi
   rm -rf -- "$STAGE"
   STAGE=""
 }
@@ -359,9 +378,11 @@ converge_tool() {
         [[ $(tool_state "$name" "$version") == "$state" ]] || die "agy destination changed during planning; rerun to reconcile."
         install_tool "$name" "$version" "$snapshot"
       else
-        install_tool "$name" "$version"
+        install_tool "$name" "$version" "$state"
       fi
-      say "Installed $name $version: $BIN_DIR/$name -> $SHARE_DIR/$name-$version/$(entry "$name")"
+      if [[ "$name" != kubectl || "$state" != install ]]; then
+        say "Installed $name $version: $BIN_DIR/$name -> $SHARE_DIR/$name-$version/$(entry "$name")"
+      fi
       ;;
   esac
 }

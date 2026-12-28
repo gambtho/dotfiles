@@ -19,7 +19,23 @@ done
 path=("${(@)path:#"$HOME/.local/bin"}")
 path=("${(@)path:#"$HOME/bin"}")
 if [[ "$managed_path" == true ]]; then
-  [[ -d "$HOME/.local/bin" ]] && path+=("$HOME/.local/bin")
+  if [[ -d "$HOME/.local/bin" ]]; then
+    if [[ "$OSTYPE" == darwin* ]]; then
+      # Prefer the user bin over system and Homebrew tools, but keep inherited
+      # managed Pi and gh entries ahead of it and in their original order.
+      managed_bins=() other_bins=()
+      for d in "${path[@]}"; do
+        case "$d" in
+          "$HOME/.pi/agent/bin" | "${DOTFILES:-$HOME/.dotfiles}/bin" | "${ZSH:-$HOME/.dotfiles}/bin") managed_bins+=("$d") ;;
+          *) other_bins+=("$d") ;;
+        esac
+      done
+      path=("${managed_bins[@]}" "$HOME/.local/bin" "${other_bins[@]}")
+      unset managed_bins other_bins
+    else
+      path+=("$HOME/.local/bin")
+    fi
+  fi
   [[ -d "$HOME/bin" ]] && path+=("$HOME/bin")
 else
   [[ -d "$HOME/bin" ]] && path=("$HOME/bin" $path)

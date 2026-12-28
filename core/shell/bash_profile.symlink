@@ -22,6 +22,16 @@ elif [ -x "$HOME/.local/bin/mise" ]; then
   eval "$("$HOME/.local/bin/mise" activate bash --shims)"
 fi
 
+# On macOS, put the user bin ahead of system tools even when path_helper
+# has already added it later on PATH.
+if [[ "$OSTYPE" == darwin* && -d "$HOME/.local/bin" ]]; then
+  PATH=":$PATH:"
+  PATH="${PATH//":$HOME/.local/bin:"/:}"
+  PATH="${PATH#:}"
+  PATH="${PATH%:}"
+  PATH="$HOME/.local/bin${PATH:+:$PATH}"
+fi
+
 # Move the dotfiles bin to the front even when ~/.profile already added it, so
 # the gh identity shim also wins over a mise shim.
 PATH=":$PATH:"
