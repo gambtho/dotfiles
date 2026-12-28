@@ -173,10 +173,10 @@ function gclean() {
   fi
   while read -r tip ref; do
     [[ -n $tip && $ref != "refs/heads/$main" ]] || continue
-    # Delete only if the branch still points at the commit just checked.
-    git update-ref -d "$ref" "$tip" || continue
-    git config --local --remove-section "branch.${ref#refs/heads/}" 2>/dev/null
-    echo "Deleted branch ${ref#refs/heads/} (was ${tip[1,9]})."
+    # Skip a branch that moved since the check. Deleting with `git branch` keeps
+    # Git's own refusal to drop one that a worktree is rebasing or bisecting.
+    [[ $(git rev-parse -q --verify "$ref") == "$tip" ]] || continue
+    git branch -D -- "${ref#refs/heads/}"
   done < <(git for-each-ref --merged="$base" \
     --format='%(if)%(worktreepath)%(then)%(else)%(objectname) %(refname)%(end)' refs/heads)
   git gc --quiet
