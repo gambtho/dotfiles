@@ -152,7 +152,7 @@ Generic runtime behavior comes from floating npm and Git declarations, reconcile
 | Rex activity state | `ai/pi/extensions/rex-agent-state.ts` | Emits working, blocked/question, blocked/permission, and done through OSC 7501 only in a Rex TTY |
 | Lane Pi frame and bash environment | `ai/pi/extensions/lane-native-editor.ts` | Restores the native lane editor and removes Pi agent/session-directory variables from lane bash children without changing ordinary sessions |
 | Worktree create/switch/remove UI | `@narumitw/pi-worktree` | Parent-only; uses normal Git worktrees and preserves the active conversation on switch |
-| File selection and quotes | `@narumitw/pi-file-context` | Parent-only; F8 opens the file-context picker without taking native copy shortcuts |
+| File selection, quotes and edit scope | `@narumitw/pi-files` | Parent-only; F8 or `/files` opens the picker without taking native copy shortcuts. Replaces the deprecated `pi-file-context` and still reads `pi-file-context.json`. An edit scope is off until you apply one; while active it also blocks shell, codemode and delegation, and `/files off` ends it |
 | Personal prompts and skills | `gambtho/gambtho-skills` at its pinned tag | Unfiltered; the same tag is installed for Claude Code as a plugin |
 | Native tool orchestration | Pi Codemode | Additive `+codemode`, mode `on`; ordinary tools remain available |
 | Primary-checkout write enforcement | `ai/pi/extensions/worktree-guard.ts` | Covers built-in writes and mutating `lsp_fix` with rooted path resolution |
