@@ -143,7 +143,7 @@ work_main() {
     *) ;;
   esac
 
-  if [[ "$OS" == Arch ]]; then
+  if intune_applies; then
     setup_intune || log_warning "Intune setup did not finish; the rest of the work setup continues."
   fi
 

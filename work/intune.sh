@@ -12,6 +12,17 @@ source "$(dirname "${BASH_SOURCE[0]}")/../libexec/common.sh"
 # gnome-keyring is only a library and fallback here; nothing below starts it.
 INTUNE_PACKAGES=(gnome-keyring libsecret microsoft-edge-stable-bin microsoft-identity-broker-bin intune-portal-bin)
 
+# Only a real Arch desktop with the work profile. dot-install already picks the
+# profile, but work/install.sh can be run directly, and OS says WSL only when
+# the kernel's name does, which a custom WSL kernel may not.
+intune_applies() {
+  local profile=""
+  [[ "$OS" == Arch ]] || return 1
+  [[ -z "${WSL_DISTRO_NAME:-}" && ! -e "${WSL_RUN_DIR:-/run/WSL}" ]] || return 1
+  [[ ! -f "$HOME/.dotfiles-profile" ]] || profile=$(tr -d '[:space:]' <"$HOME/.dotfiles-profile")
+  [[ "$profile" == work ]]
+}
+
 # Intune looks for its registration under ~/.local/state but keeps it under
 # ~/.config. The target appears only after enrollment, so a dangling link to it
 # is correct, and anything else already at the link path is left alone.

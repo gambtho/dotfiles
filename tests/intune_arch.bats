@@ -7,6 +7,9 @@ setup() {
   export CALLS="$TEST_ROOT/calls" LINK="$HOME/.local/state/intune/registration.toml"
   export TARGET="$HOME/.config/intune/registration.toml"
   : >"$CALLS"
+  printf 'work\n' >"$HOME/.dotfiles-profile"
+  unset WSL_DISTRO_NAME
+  export WSL_RUN_DIR="$TEST_ROOT/no-wsl"
   # INSTALLED: packages pacman -Q reports. DOWN: a pattern of failing calls.
   export INSTALLED="gnome-keyring libsecret microsoft-edge-stable-bin microsoft-identity-broker-bin intune-portal-bin" DOWN=none LOAD_STATE=loaded
   export BUS_NAMES='org.freedesktop.secrets 1739 ksecretd'
@@ -58,6 +61,45 @@ kubectl plugins" ]
     [ "$(cat "$CALLS")" = "kubectl plugins" ]
     [ ! -L "$LINK" ]
   done
+}
+
+@test "only the work profile gets Intune, even when work setup is run directly" {
+  local profile
+  for profile in personal server worker ""; do
+    : >"$CALLS"
+    printf '%s\n' "$profile" >"$HOME/.dotfiles-profile"
+    run_work Arch
+    [ "$status" -eq 0 ]
+    [ "$(cat "$CALLS")" = "kubectl plugins" ]
+  done
+  rm "$HOME/.dotfiles-profile"
+  : >"$CALLS"
+  run_work Arch
+  [ "$(cat "$CALLS")" = "kubectl plugins" ]
+}
+
+@test "Arch inside WSL never gets Intune" {
+  # The real detection, on an Arch os-release with a WSL kernel.
+  printf 'ID=arch\n' >"$TEST_ROOT/os-release"
+  run env OS_RELEASE_FILE="$TEST_ROOT/os-release" bash -c '
+    source "$1/libexec/common.sh"
+    uname() { echo Linux; }
+    grep() { command grep "${@:1:$#-1}" <<<"Linux version 6.6.87.2-microsoft-standard-WSL2"; }
+    detect_os; echo "$OS"' _ "$REPO_ROOT"
+  [ "$output" = WSL ]
+  run_work "$output"
+  [ "$(cat "$CALLS")" = "kubectl plugins" ]
+
+  # A custom kernel that hides it: WSL still sets a variable and a directory.
+  : >"$CALLS"
+  export WSL_DISTRO_NAME=Arch
+  run_work Arch
+  [ "$(cat "$CALLS")" = "kubectl plugins" ]
+  unset WSL_DISTRO_NAME
+  : >"$CALLS"
+  mkdir "$WSL_RUN_DIR"
+  run_work Arch
+  [ "$(cat "$CALLS")" = "kubectl plugins" ]
 }
 
 @test "a missing Intune package skips the services and the rest of work setup continues" {
