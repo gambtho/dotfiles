@@ -141,6 +141,7 @@ const BASELINE_PIPELINE_CASES: PipelineCase[] = [
     "printf 'x:\\n\\t-rm -rf /etc'", "printf 'x:\n\t-rm -rf /etc'", "printf 'x:\\n\\t@rm -rf /etc'", "printf 'x:\\n\\t+rm -rf /etc'",
     "python3 -c \"import os; os.system('rm -rf /etc')\"", "perl -e 'exec(q{rm -rf /etc})'", "perl -e 'exec(q[rm -rf /etc])'",
     "perl -e 'exec(q<rm -rf /etc>)'", "vim -c '!rm -rf /etc'", "tar '--to-command=rm -rf /etc' -xf a.tar", "socat - 'SYSTEM:rm -rf /etc'",
+    "ssh host 'rm=/bin/rm; $rm -rf /etc'", "ipython -c '%rm -rf /etc'",
   ].map((command): PipelineCase => ({ label: `recursive removal near the root is denied: ${command}`, command, cwd: "/srv/x", expected: "deny" })),
   { label: "quoted amend text does not become git amend", command: "rg -n 'git commit --amend' tests", expected: "allow" },
   // The slash-qualified glob also sees directory operands, not just executables.
