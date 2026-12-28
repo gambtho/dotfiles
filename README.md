@@ -47,11 +47,14 @@ On Arch and CachyOS, package installation uses `pacman -Syu` to avoid partial
 upgrades. It uses the configured repositories for `github-cli` and `azure-cli`
 (the latter in the `work` profile), not vendor APT repositories. The `work`
 profile installs Microsoft's VS Code build (`visual-studio-code-bin`) only
-if it's in a configured repository or an existing `paru` or `yay` can build
-it as your regular user. Otherwise the installer names the skipped package.
-The `personal` and `work` profiles install 1Password and Claude Desktop the same
-way; if either fails to build, the installer warns and carries on.
-They also install Tailscale and start its service, without joining a tailnet: run
+if it's in a configured repository or `paru` or `yay` can build it as your regular
+user. If you have neither, the installer first adds `paru` when a configured
+repository has it, as CachyOS's do. Arch's own don't, so install one yourself
+there; until then the installer names each package it skips.
+The `personal` and `work` profiles install 1Password, Claude Desktop and ChatGPT
+the same way; if one fails to build, the installer warns and carries on.
+They also install Discord from Arch's repositories, and Tailscale, whose service
+they start without joining a tailnet: run
 `sudo tailscale up` to sign in. To keep it off, run
 `sudo systemctl mask --now tailscaled`; a service that's only stopped or disabled
 is turned back on by the next `dot-install`.
@@ -842,9 +845,10 @@ compatible minor in `config/versions.env` by hand.
 On Arch and CachyOS, the `work` profile installs the Intune Portal, the Microsoft
 identity broker and Edge from the AUR, and starts the Intune socket and timer. No
 other platform or profile is affected, and Arch inside WSL is skipped. Other
-Arch-based systems count as Arch, as they do throughout these dotfiles. Without `paru` or `yay`, it names the
-package it skipped and leaves out the rest of the Intune setup; packages it had
-already installed stay.
+Arch-based systems count as Arch, as they do throughout these dotfiles. Without
+`paru` or `yay`, and no repository to get `paru` from, it names the package it
+skipped and leaves out the rest of the Intune setup; packages it had already
+installed stay.
 
 **Get your organization's approval first.** Microsoft doesn't support Intune on
 Arch. The community `intune-portal-bin` package makes the Intune services read a
