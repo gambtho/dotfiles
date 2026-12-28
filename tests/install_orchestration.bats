@@ -167,7 +167,7 @@ write_fixture_installer() {
   [ "$status" -ne 0 ]
   [[ "$output" == *'Move your local lines from ~/.zprofile to ~/.zprofile.local'* ]]
   [[ "$output" == *'would be overwritten'* ]]
-  [[ "$output" != *'new:<marker>'* ]]
+  [[ "$output" != *'old:<marker>'* && "$output" != *'new:<marker>'* ]]
   [ "$(git -C "$CHECKOUT" rev-parse HEAD)" = "$before" ]
   grep -qx '# local edit' "$CHECKOUT/$profile"
 
@@ -176,7 +176,7 @@ write_fixture_installer() {
   [ "$status" -eq 1 ]
   [[ "$output" == *'Move your local lines from ~/.zprofile to ~/.zprofile.local'* ]]
   [[ "$output" == *'uncommitted changes'* ]]
-  [[ "$output" != *'new:<marker>'* ]]
+  [[ "$output" != *'old:<marker>'* && "$output" != *'new:<marker>'* ]]
   [ "$(git -C "$CHECKOUT" rev-parse HEAD)" = "$before" ]
   [ "$(git -C "$CHECKOUT" diff --cached --name-only)" = "$profile" ]
 

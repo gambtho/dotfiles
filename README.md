@@ -643,8 +643,8 @@ make check        # run syntax, lint, tests, and AI config validation
 `bin/dot-update` fast-forwards the checkout first. It stops if the checkout isn't
 on `main` or has tracked changes other than unstaged edits to the two login
 profiles. It then runs the pulled `bin/dot-install`, which runs
-`nvim --headless "+Lazy! restore" +qa` to restore plugins to the tracked
-`config/nvim/lazy-lock.json`. It never advances the lockfile itself.
+`nvim --headless "+Lazy! restore" +qa` to restore plugins from `config/nvim/lazy-lock.json`.
+It never advances the lockfile itself.
 
 Put machine-specific login settings in `~/.zprofile.local` for zsh or
 `~/.bash_profile.local` for Bash. The managed profiles source these files if
