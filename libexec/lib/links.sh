@@ -212,6 +212,36 @@ converge_github_credentials() {
   fi
 }
 
+# Link the managed fish config. Only the file is linked, because fish keeps its
+# own state in ~/.config/fish. An existing config.fish becomes local.fish, which
+# the managed config loads last; a distro's untouched default is only backed up,
+# since loading it would override the managed settings.
+link_fish_config() {
+  local root=$1 home=$2
+  local source="$root/core/fish/config.fish" directory="$home/.config/fish"
+  local destination="$directory/config.fish" moved_to=""
+
+  [[ -f "$source" ]] || return 0
+  mkdir -p "$directory" || return
+  if [[ -e "$destination" && ! -L "$destination" ]]; then
+    if cmp -s "$destination" "${FISH_SKEL_CONFIG:-/etc/skel/.config/fish/config.fish}"; then
+      moved_to=$(next_backup_path "$destination") || return
+    elif [[ ! -e "$directory/local.fish" && ! -L "$directory/local.fish" ]]; then
+      moved_to="$directory/local.fish"
+    else
+      log_warning "$destination and local.fish both exist; merge them into local.fish, then re-run make relink."
+      SKIPPED_DESTINATIONS+=("$destination")
+      return 0
+    fi
+    mv -- "$destination" "$moved_to" || return
+    log_info "Moved the existing fish config to $moved_to"
+  fi
+  if ! reconcile_link "$source" "$destination" 'fish config' replace apply; then
+    [[ -z "$moved_to" ]] || mv -- "$moved_to" "$destination"
+    return 1
+  fi
+}
+
 # Walk every managed pair for $root into $home under one conflict mode. This is
 # the single link loop bootstrap and relink share; a change to the link
 # contract (a new exclusion, a new destination shape) lands here once instead
@@ -225,6 +255,7 @@ link_managed_pairs() {
   fi
 
   converge_github_credentials "$root" "$home" || return
+  link_fish_config "$root" "$home" || return
   while IFS= read -r -d '' src && IFS= read -r -d '' dst; do
     link_managed_file "$src" "$dst" "$mode"
   done < <(managed_link_pairs "$root" "$home")

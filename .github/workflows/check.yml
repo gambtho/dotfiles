@@ -34,7 +34,7 @@ jobs:
         with:
           node-version: "26.14.0"
       - name: Install shell tooling
-        run: sudo apt-get update && sudo apt-get install -y bats parallel python3-jsonschema ripgrep shellcheck shfmt zsh
+        run: sudo apt-get update && sudo apt-get install -y bats fish parallel python3-jsonschema ripgrep shellcheck shfmt zsh
       - name: Install pinned yq
         shell: bash
         run: |

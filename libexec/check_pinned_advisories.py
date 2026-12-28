@@ -31,7 +31,6 @@ SOURCE_BY_KIND = {
     "artifact": "config/versions.env",
     "pypi": "config/versions.env",
     "git": "ai/pi/settings.json",
-    "commit": "config/versions.env",
     "github-actions": ".github/workflows/",
 }
 # Keyed by pin file and name, so an exemption cannot hide a different pin.
@@ -277,11 +276,12 @@ def discover_manifest(
     unchecked: list[UncheckedPin],
 ) -> None:
     source = SOURCE_BY_KIND["artifact"]
-    commits = {"PREZTO_REF": "prezto", "ZSH_DEFER_REF": "zsh-defer"}
     packages = {
         "MISE_VERSION": ("GIT", "github.com/jdx/mise"),
         "KREW_VERSION": ("Go", "sigs.k8s.io/krew"),
         "YQ_VERSION": ("GIT", "github.com/mikefarah/yq"),
+        "FISH_VERSION": ("GIT", "github.com/fish-shell/fish-shell"),
+        "STARSHIP_VERSION": ("GIT", "github.com/starship/starship"),
         "WIN32YANK_VERSION": ("GIT", "github.com/equalsraf/win32yank"),
         "UV_VERSION": ("PyPI", "uv"),
         "NVIM_VERSION": ("GIT", "github.com/neovim/neovim"),
@@ -300,9 +300,7 @@ def discover_manifest(
         "NERD_FONTS_VERSION": ("GIT", "github.com/ryanoasis/nerd-fonts"),
     }
     for key, value in values.items():
-        if key in commits:
-            _add(pins, Pin("commit", commits[key], value, "GIT", commits[key]))
-        elif key in packages:
+        if key in packages:
             ecosystem, package = packages[key]
             kind = "pypi" if ecosystem == "PyPI" else "artifact"
             name = "go" if key == "GO_VERSION" else package.rsplit("/", 1)[-1]
@@ -486,14 +484,10 @@ def scan_pins(pins: Iterable[Pin]) -> tuple[list[Finding], list[AdvisoryExceptio
     exceptions: dict[tuple[str, str, str], AdvisoryException] = {}
     python_exception_expired = None
     for pin in pins:
-        query: dict[str, Any]
-        if pin.kind == "commit":
-            query = {"commit": pin.version}
-        else:
-            query = {
-                "package": {"ecosystem": pin.ecosystem, "name": pin.package},
-                "version": pin.version,
-            }
+        query: dict[str, Any] = {
+            "package": {"ecosystem": pin.ecosystem, "name": pin.package},
+            "version": pin.version,
+        }
         response = post_json(OSV_QUERY, query)
         for advisory in response.get("vulns", []):
             advisory_id = _advisory_id(advisory)

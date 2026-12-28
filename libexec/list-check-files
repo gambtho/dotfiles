@@ -3,12 +3,12 @@
 set -euo pipefail
 
 usage() {
-  printf 'Usage: libexec/list-check-files {bash|zsh|shellcheck|shfmt}\n' >&2
+  printf 'Usage: libexec/list-check-files {bash|zsh|fish|shellcheck|shfmt}\n' >&2
 }
 
 class=${1:-}
 case "$class" in
-  bash | zsh | shellcheck | shfmt) ;;
+  bash | zsh | fish | shellcheck | shfmt) ;;
   *)
     usage
     exit 2
@@ -151,6 +151,9 @@ is_repository_zsh() {
       ;;
     zsh)
       if is_repository_zsh "$path"; then printf '%s\0' "$path"; fi
+      ;;
+    fish)
+      if [[ "$path" == *.fish ]]; then printf '%s\0' "$path"; fi
       ;;
     shellcheck)
       if is_command_shell "$path" || is_repository_sh "$path" || is_tool_shell "$path"; then printf '%s\0' "$path"; fi

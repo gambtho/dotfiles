@@ -239,7 +239,12 @@ check_unsaved_apt_packages() {
 install_managed_tools() {
   case "$OS" in
     Ubuntu | Debian | WSL | Arch | AzureLinux)
-      install_pinned_yq "$HOME/.local/bin/yq"
+      install_pinned_yq "$HOME/.local/bin/yq" || return
+      # Arch gets current fish and Starship from pacman.
+      if [[ "$OS" != Arch ]]; then
+        install_pinned_fish "$HOME/.local/bin/fish" || return
+        install_pinned_starship "$HOME/.local/bin/starship"
+      fi
       ;;
     macOS)
       return 0

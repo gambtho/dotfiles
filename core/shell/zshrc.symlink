@@ -1,8 +1,12 @@
-# Password input must happen before instant prompt redirects terminal input.
+# zsh stays a small, dependency-free setup for servers and workers; fish
+# (core/fish) is the interactive shell elsewhere.
+
+# Offer to unlock a locked GNOME Login keyring before anything else runs.
 # Agent-created terminals opt out before their shell starts, not after launch.
 if [[ $OSTYPE == linux* && -o interactive && -z ${ZSH_EXECUTION_STRING:-} &&
       -t 0 && -t 2 && ${DOTFILES_KEYRING_PROMPT:-1} != 0 &&
-      -z ${CI:-} && -z ${GH_PROMPT_DISABLED:-} ]]; then
+      -z ${CI:-} && -z ${GH_PROMPT_DISABLED:-} &&
+      ${XDG_CURRENT_DESKTOP:-} != *KDE* ]]; then
   function _dotfiles_keyring_startup() {
     setopt localtraps
     # Catch rather than ignore INT so the child can cancel normally. Interactive
@@ -18,37 +22,41 @@ if [[ $OSTYPE == linux* && -o interactive && -z ${ZSH_EXECUTION_STRING:-} &&
   unfunction _dotfiles_keyring_startup
 fi
 
-# Enable Powerlevel10k instant prompt. Should stay close to the top of ~/.zshrc.
-# Initialization code that may require console input (password prompts, [y/n]
-# confirmations, etc.) must go above this block; everything else may go below.
-if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
-  source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
-fi
+HISTFILE="${HISTFILE:-${ZDOTDIR:-$HOME}/.zsh_history}"
+HISTSIZE=10000
+SAVEHIST=10000
+setopt extended_history share_history hist_ignore_all_dups hist_ignore_space
+setopt hist_save_no_dups hist_verify interactive_comments
+# Background jobs keep running at full priority after the shell exits.
+setopt no_hup no_bg_nice no_check_jobs
 
-# Source Prezto.
-if [[ -r "${ZDOTDIR:-$HOME}/.zprezto/init.zsh" ]]; then
-  source "${ZDOTDIR:-$HOME}/.zprezto/init.zsh"
-  # Keep utility bodies lazy, but pin their lookup directories so shell
-  # snapshots can replay the stubs without preserving Prezto's fpath.
-  autoload -rUz "$ZPREZTODIR/modules/utility/functions/"{diff,dut,make,prep,psub,wdiff,zsh-help}
-fi
+# Completion comes before the customizations, which register their own.
+autoload -Uz compinit is-at-least up-line-or-beginning-search down-line-or-beginning-search
+[[ -d "${XDG_CACHE_HOME:-$HOME/.cache}/zsh" ]] || mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/zsh"
+compinit -i -d "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/zcompdump"
+zstyle ':completion:*' menu select
+zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}'
 
+# Up and Down search history for what is already typed. Name the keymap, or zsh
+# picks vi keys whenever EDITOR contains "vi".
+bindkey -e
+zle -N up-line-or-beginning-search
+zle -N down-line-or-beginning-search
+bindkey '^[[A' up-line-or-beginning-search '^[OA' up-line-or-beginning-search
+bindkey '^[[B' down-line-or-beginning-search '^[OB' down-line-or-beginning-search
+bindkey '^[[H' beginning-of-line '^[OH' beginning-of-line
+bindkey '^[[F' end-of-line '^[OF' end-of-line
+bindkey '^[[3~' delete-char '^[[1;5C' forward-word '^[[1;5D' backward-word
+
+if [[ $OSTYPE == linux* ]]; then
+  alias ls='ls --color=auto' grep='grep --color=auto'
+fi
 
 # Load my customizations
 function load_custom() {
   source "${DOTFILES:-$HOME/.dotfiles}/core/shell/load-custom.zsh"
 }
-
-if [[ -r "$HOME/.zsh-defer/zsh-defer.plugin.zsh" ]]; then
-  source "$HOME/.zsh-defer/zsh-defer.plugin.zsh"
-  # Defer customizations until the prompt is drawn.
-  zsh-defer load_custom
-else
-  load_custom
-fi
-
-# To customize prompt, run `p10k configure` or edit ~/.p10k.zsh.
-[[ ! -f ~/.p10k.zsh ]] || source ~/.p10k.zsh
+load_custom
 
 # bun completions
 [ -s "$HOME/.bun/_bun" ] && source "$HOME/.bun/_bun"
@@ -61,11 +69,6 @@ fi
 
 # opencode
 [[ -d "$HOME/.opencode/bin" ]] && export PATH="$HOME/.opencode/bin:$PATH"
-
-# Load kubectl completions if kubectl is available
-if command -v kubectl &> /dev/null; then
-  source <(kubectl completion zsh)
-fi
 
 # flyctl
 if [[ -d "$HOME/.fly/bin" ]]; then
@@ -80,3 +83,12 @@ case ":$PATH:" in
   *) export PATH="$PNPM_HOME:$PATH" ;;
 esac
 # pnpm end
+
+if (( $+commands[starship] )) && [[ $TERM != dumb ]]; then
+  if [[ -z ${STARSHIP_CONFIG:-} && ! -e "$HOME/.config/starship.toml" ]]; then
+    export STARSHIP_CONFIG="${DOTFILES:-$HOME/.dotfiles}/config/starship.toml"
+  fi
+  eval "$(starship init zsh)"
+else
+  PROMPT='%B%F{blue}%~%f%b %(?.%F{green}.%F{red})%#%f '
+fi

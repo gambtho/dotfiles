@@ -1,0 +1,8 @@
+# Machine-local work abbreviations and environment for fish: employer-specific
+# names, subscription IDs and internal hosts live here, never in a tracked file.
+#
+# Copy to work/aliases.local.fish (gitignored). core/fish/config.fish sources
+# every work/*.fish when the work profile is active.
+
+# abbr -a -- devsub "az account set -s 00000000-0000-0000-0000-000000000000"
+# set -gxa PATH $GOPATH/src/internal.example/team/repo/bin
