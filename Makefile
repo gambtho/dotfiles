@@ -33,6 +33,13 @@ macos-defaults: ## Apply reviewed macOS desktop defaults explicitly
 intune-check: ## Report the Intune services and Secret Service on an Arch work machine
 	@bash work/intune.sh --check
 
+.PHONY: microsoft-corporate microsoft-corporate-check
+microsoft-corporate: ## Opt-in, Arch work: security key sign-in, password rules and Defender for an approved Intune device
+	bash tools/microsoft-corporate/install.sh --apply
+
+microsoft-corporate-check: ## Report the opt-in Intune, KWallet, password and Defender setup without changing it
+	@bash tools/microsoft-corporate/install.sh --check
+
 # ── Opt-in host cache maintenance ─────────────────────────────────────────────
 
 .PHONY: cache-maintenance cache-maintenance-check

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Encoding=UTF-8
+Name=Microsoft Intune
+Comment=Microsoft Intune
+Exec=/usr/bin/systemd-run --user --collect --property=BindReadOnlyPaths=/opt/microsoft/intune/share/os-release:/etc/os-release /opt/microsoft/intune/bin/intune-portal
+Icon=intune
+Terminal=false
