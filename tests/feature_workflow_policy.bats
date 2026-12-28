@@ -90,7 +90,7 @@ setup() {
   [ "$status" -eq 0 ]
 }
 
-@test "Pi README documents internal bypasses rollout cleanup validation and rollback" {
+@test "Pi README documents internal bypasses, validation and permission recovery" {
   local readme="$REPO_ROOT/ai/README.md"
   run grep -F '/code run' "$readme"
   [ "$status" -eq 0 ]
@@ -100,43 +100,14 @@ setup() {
   [ "$status" -eq 0 ]
   run grep -F 'pi-web-access network calls' "$readme"
   [ "$status" -eq 0 ]
-  run grep -F 'Amp' "$readme"
-  [ "$status" -eq 0 ]
-  run grep -F 'Brave' "$readme"
-  [ "$status" -eq 0 ]
   run grep -F 'libexec/validate-pi-security-runtime' "$readme"
   [ "$status" -eq 0 ]
   run grep -F 'isolated pre-integration smoke' "$readme"
   [ "$status" -eq 0 ]
   run grep -F 'canonical checkout' "$readme"
   [ "$status" -eq 0 ]
-  run grep -F 'permissions.mode: enabled' "$readme"
+  run grep -F '## Permission policy recovery' "$readme"
   [ "$status" -eq 0 ]
-  run grep -F 'must be restored together' "$readme"
-  [ "$status" -eq 0 ]
-}
-
-@test "Pi rollback stages and validates every JSON file before publication" {
-  local readme="$REPO_ROOT/ai/README.md"
-  local first_publish marker marker_line
-
-  run grep -F 'set -euo pipefail' "$readme"
-  [ "$status" -eq 0 ]
-  run grep -F '[[ ! -L "$AMP_SETTINGS" && ( ! -e "$AMP_SETTINGS" || -f "$AMP_SETTINGS" ) ]]' "$readme"
-  [ "$status" -eq 0 ]
-
-  first_publish=$(grep -nF 'mv -f "$amp_stage" "$AMP_SETTINGS"' "$readme" | cut -d: -f1)
-  [ -n "$first_publish" ]
-  for marker in \
-    'settings_stage=$(mktemp' \
-    'amplike_stage=$(mktemp' \
-    'jq -e '\''type == "object"'\'' "$amp_stage"' \
-    'jq -e '\''type == "object"'\'' "$settings_stage"' \
-    'jq -e '\''type == "object"'\'' "$amplike_stage"'; do
-    marker_line=$(grep -nF "$marker" "$readme" | cut -d: -f1)
-    [ -n "$marker_line" ]
-    [ "$marker_line" -lt "$first_publish" ]
-  done
 }
 
 @test "Pi global guidance requests clickable local references only in interactive responses" {

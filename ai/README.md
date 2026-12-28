@@ -459,7 +459,6 @@ ai/
       lane-permissions.ts
       worktree-guard.ts
     install.sh
-    migrate-security-stack.sh
     migrate-runtime-config.sh
   claude/
     install.sh
@@ -541,9 +540,11 @@ multi-file transaction; preserve backups and rerun after resolving contention.
 
 Permission publication uses best-effort compare-before-publish: it checks the runtime file identity before backup and again after backup immediately before the atomic rename. Because the permission-system UI writer shares no lock with the installer, an unavoidable race remains between the final check and rename; the extra check narrows but cannot eliminate it.
 
-The migration converts the old whole-extension link to a real directory, preserves unrelated extension entries, and publishes the six authored links. It removes only exact managed Amp settings links and only the `.permissions` key from valid Amp state. The exact legacy Brave `brave-search` directory is moved intact below `disabled-skills`; sibling skills, mismatches, and collisions are preserved.
+The installer converts the old whole-extension link to a real directory, preserves unrelated extension entries, and publishes the six authored links.
 
-For an older installation, see [removing retired Herdr artifacts](../docs/guides/retired-herdr.md).
+If an older installation still has the retired managed Amp settings link, `amplike.json` permission state, or the old managed Brave search skill, complete the migration on a revision that still contains it before updating. The current installer leaves those paths alone.
+
+For Herdr cleanup, see [removing retired Herdr artifacts](../docs/guides/retired-herdr.md).
 
 ## Unattended operation
 
@@ -646,74 +647,6 @@ Permission and migration publication use compare-before-publish guards and per-f
 1. Stop Pi. Revert the upgrade as a unit: restore the `@gotgenes/pi-permission-system@43.0.0` pin in `ai/pi/settings.json` together with the previous package declarations, tracked permission policy, agent definitions, installer and matching validation code.
 2. Run `make ai` from the canonical checkout with those changes applied. A repository revert alone does not reconcile installed packages and configuration.
 3. Verify the installed evaluator is 43.0.0 and run `make pi-security-gate` against the restored policy and agents before restarting Pi. If reconciliation or validation fails, keep Pi stopped.
-
-## Historical security-stack rollback
-
-This older procedure is for reverting the original Amp-to-gotgenes rollout, not recovering a current floating-extension update or rolling back the permission guard upgrade.
-
-The broader original security-stack rollback is coupled and non-YOLO. Choose the last commit before that rollout as `PRE_ROLLOUT`, revert the rollout commits, and **do not run the reverted old installer**, because it would recreate the whole-directory extension link.
-
-1. Extract the reverted `ai/pi/permissions.json` and copy it to `${XDG_CONFIG_HOME:-$HOME/.config}/amp/settings.json` as a regular file.
-2. Merge `.packages` from the reverted `ai/pi/settings.json` into the current regular `~/.pi/agent/settings.json`, preserving all other settings.
-3. Update `~/.pi/agent/amplike.json` so the resulting state is explicitly `permissions.mode: enabled`, never YOLO.
-4. Run `pi update --extensions` with the intended agent directory.
-5. Preserve the real extensions directory, unrelated extensions, machine-local configuration, grants, and logs.
-
-A concrete staging sequence, after reverting the implementation commits, is:
-
-```bash
-set -euo pipefail
-
-PRE_ROLLOUT=<last-commit-before-this-rollout>
-AGENT_DIR="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
-AMP_SETTINGS="${XDG_CONFIG_HOME:-$HOME/.config}/amp/settings.json"
-mkdir -p "$(dirname "$AMP_SETTINGS")"
-[[ ! -L "$AMP_SETTINGS" && ( ! -e "$AMP_SETTINGS" || -f "$AMP_SETTINGS" ) ]] || {
-  echo "refusing non-file Amp settings destination" >&2
-  exit 1
-}
-[[ -f "$AGENT_DIR/settings.json" && ! -L "$AGENT_DIR/settings.json" ]] || exit 1
-[[ ! -e "$AGENT_DIR/amplike.json" || ( -f "$AGENT_DIR/amplike.json" && ! -L "$AGENT_DIR/amplike.json" ) ]] || exit 1
-
-amp_stage=$(mktemp "$(dirname "$AMP_SETTINGS")/.amp-settings.XXXXXX")
-settings_baseline=$(mktemp "$AGENT_DIR/.settings-baseline.XXXXXX")
-settings_stage=$(mktemp "$AGENT_DIR/.settings.XXXXXX")
-amplike_stage=$(mktemp "$AGENT_DIR/.amplike.XXXXXX")
-cleanup_rollback_stages() {
-  rm -f -- "$amp_stage" "$settings_baseline" "$settings_stage" "$amplike_stage"
-}
-trap cleanup_rollback_stages EXIT
-
-git show "$PRE_ROLLOUT:ai/pi/permissions.json" >"$amp_stage"
-jq -e 'type == "object"' "$amp_stage" >/dev/null
-
-git show "$PRE_ROLLOUT:ai/pi/settings.json" >"$settings_baseline"
-jq -e 'type == "object"' "$settings_baseline" >/dev/null
-jq -s '.[0] as $runtime | .[1] as $old | $runtime + {packages: $old.packages}' \
-  "$AGENT_DIR/settings.json" "$settings_baseline" >"$settings_stage"
-jq -e 'type == "object"' "$settings_stage" >/dev/null
-
-if [[ -f "$AGENT_DIR/amplike.json" ]]; then
-  jq '.permissions = ((.permissions // {}) + {mode: "enabled"})' \
-    "$AGENT_DIR/amplike.json" >"$amplike_stage"
-else
-  printf '{}\n' | jq '.permissions.mode = "enabled"' >"$amplike_stage"
-fi
-jq -e 'type == "object"' "$amplike_stage" >/dev/null
-jq -e '.permissions.mode == "enabled"' "$amplike_stage" >/dev/null
-
-chmod 0644 "$amp_stage" "$settings_stage"
-chmod 0600 "$amplike_stage"
-mv -f "$amp_stage" "$AMP_SETTINGS"
-mv -f "$settings_stage" "$AGENT_DIR/settings.json"
-mv -f "$amplike_stage" "$AGENT_DIR/amplike.json"
-rm -f "$settings_baseline"
-trap - EXIT
-
-PI_CODING_AGENT_DIR="$AGENT_DIR" pi update --extensions
-```
-
-Every restored JSON file is staged and validated before the first destination changes, and each destination is replaced through a same-directory atomic rename. No portable filesystem operation can commit all three destinations as one transaction, so keep Pi stopped and rerun the complete sequence if any publication fails. Amp subagents, the reverted Amp package inventory, the Amp policy file, and enabled permission state **must be restored together** before launching Pi. Restoring Amp subagents with a missing policy file or YOLO state is forbidden.
 
 ## Skills package
 

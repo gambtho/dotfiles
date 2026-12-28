@@ -9,8 +9,6 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
 source "$ROOT/libexec/lib/artifacts.sh"
 # shellcheck source=ai/pi/cleanup-legacy.sh
 source "$ROOT/ai/pi/cleanup-legacy.sh"
-# shellcheck source=ai/pi/migrate-security-stack.sh
-source "$ROOT/ai/pi/migrate-security-stack.sh"
 # shellcheck source=libexec/lib/pi-runtime.sh
 source "$ROOT/libexec/lib/pi-runtime.sh"
 # shellcheck source=ai/pi/migrate-runtime-config.sh
@@ -33,7 +31,6 @@ PI_AI_APPLY_EFFICIENCY_PREFERENCES="${PI_AI_APPLY_EFFICIENCY_PREFERENCES:-0}"
 PI_AGENT_DIR=""
 PI_BINARY=""
 WEB_CONFIG_PATH=""
-AMP_SETTINGS_PATH=""
 CANONICAL_DOTFILES_ROOT=""
 MANAGED_SOURCE_ROOTS=()
 managed_extensions=(pi-agent-state.ts pi-prompt-state.ts rex-agent-state.ts lane-native-editor.ts lane-permissions.ts worktree-guard.ts)
@@ -95,8 +92,6 @@ resolve_pi_paths() {
   else
     WEB_CONFIG_PATH="$HOME/.pi/web-search.json"
   fi
-  AMP_SETTINGS_PATH="${XDG_CONFIG_HOME:-$HOME/.config}/amp/settings.json"
-  export AMP_SETTINGS_PATH
   CANONICAL_DOTFILES_ROOT="${DOTFILES:-$HOME/.dotfiles}"
 
   MANAGED_SOURCE_ROOTS=("$ROOT")
@@ -964,12 +959,11 @@ install_pinned_npm_packages() {
 preflight_destinations() {
   # Dynamic scope makes existing reconcilers inspect their destinations without writes.
   local MODE=check
-  [[ "$PI_AGENT_DIR" == /* && "$WEB_CONFIG_PATH" == /* && "$AMP_SETTINGS_PATH" == /* ]] || {
+  [[ "$PI_AGENT_DIR" == /* && "$WEB_CONFIG_PATH" == /* ]] || {
     log_warning "Pi configuration roots must be absolute."
     return 1
   }
-  node "$ROOT/libexec/pi-managed-paths.mjs" "$PI_AGENT_DIR" \
-    "$(dirname "$WEB_CONFIG_PATH")" "$(dirname "$AMP_SETTINGS_PATH")"
+  node "$ROOT/libexec/pi-managed-paths.mjs" "$PI_AGENT_DIR" "$(dirname "$WEB_CONFIG_PATH")"
   reconcile_authored_extensions "$PI_AGENT_DIR/extensions"
   reconcile_ui_drive
   reconcile_authored_directory "$PI_AGENT_DIR/agents" "Pi agents directory"
@@ -1038,7 +1032,6 @@ main() {
   else
     cleanup_legacy_ai
   fi
-  migrate_pi_security_stack "$MODE" "$PI_AGENT_DIR" "$AMP_SETTINGS_PATH" "${MANAGED_SOURCE_ROOTS[@]}"
 
   # Legacy sandbox retirement resets before its declaration is removed. Normal
   # policy and authored resource publication wait for installed compatibility.

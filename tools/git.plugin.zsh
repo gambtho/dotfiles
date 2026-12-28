@@ -52,11 +52,7 @@ function grename() {
 
 
 function ggpnp() {
-  if [[ "$#" == 0 ]]; then
-    ggl && ggp
-  else
-    ggl "${*}" && ggp "${*}"
-  fi
+  ggl "$@" && ggp "$@"
 }
 compdef _git ggpnp=git-checkout
 
@@ -93,19 +89,17 @@ alias gfg='git ls-files | grep'
 alias gl='git pull'
 alias gpr='git pull --rebase'
 
+# Like the fish helpers, default to the current branch only with no arguments.
+# Otherwise preserve each Git argument, including options and refspecs.
 function ggu() {
-  [[ "$#" != 1 ]] && local b="$(git_current_branch)"
-  git pull --rebase origin "${b:=$1}"
+  (( $# )) || set -- "$(git_current_branch)"
+  git pull --rebase origin "$@"
 }
 compdef _git ggu=git-checkout
 
 function ggl() {
-  if [[ "$#" != 0 ]] && [[ "$#" != 1 ]]; then
-    git pull origin "${*}"
-  else
-    [[ "$#" == 0 ]] && local b="$(git_current_branch)"
-    git pull origin "${b:=$1}"
-  fi
+  (( $# )) || set -- "$(git_current_branch)"
+  git pull origin "$@"
 }
 compdef _git ggl=git-checkout
 
@@ -114,8 +108,8 @@ alias glum='git pull upstream $(git_main_branch)'
 alias gp='git push'
 
 function ggf() {
-  [[ "$#" != 1 ]] && local b="$(git_current_branch)"
-  git push --force origin "${b:=$1}"
+  (( $# )) || set -- "$(git_current_branch)"
+  git push --force origin "$@"
 }
 compdef _git ggf=git-checkout
 
@@ -125,18 +119,14 @@ is-at-least 2.30 "$git_version" \
   || alias gpf='git push --force-with-lease'
 
 function ggfl() {
-  [[ "$#" != 1 ]] && local b="$(git_current_branch)"
-  git push --force-with-lease origin "${b:=$1}"
+  (( $# )) || set -- "$(git_current_branch)"
+  git push --force-with-lease origin "$@"
 }
 compdef _git ggfl=git-checkout
 
 function ggp() {
-  if [[ "$#" != 0 ]] && [[ "$#" != 1 ]]; then
-    git push origin "${*}"
-  else
-    [[ "$#" == 0 ]] && local b="$(git_current_branch)"
-    git push origin "${b:=$1}"
-  fi
+  (( $# )) || set -- "$(git_current_branch)"
+  git push origin "$@"
 }
 compdef _git ggp=git-checkout
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fast-forward this checkout from its upstream, then run the pulled dot-install.
-# It stops before pulling when the checkout is not on main or has uncommitted
-# changes to tracked files, or when an AI harness set up on this machine is
+# It stops before pulling when off main or when tracked changes aren't limited
+# to unstaged login-profile edits, or when an AI harness set up on this machine is
 # missing a tool it needs: the pull can remove what old skill links point at,
 # and only the AI installers replace them.
 
@@ -10,14 +10,31 @@ set -euo pipefail
 # Everything runs from one function: bash parses it whole before the pull can
 # rewrite this file.
 main() {
-  local here branch
+  local here branch status entry profile blocked=false
   here=$(dirname "$0")
   branch=$(git -C "$here" symbolic-ref --quiet --short HEAD) || branch=""
   if [[ "$branch" != main ]]; then
     echo "dot-update: the dotfiles checkout is on ${branch:-a detached HEAD}, not main; nothing changed." >&2
     return 1
   fi
-  if [[ -n "$(git -C "$here" status --porcelain --untracked-files=no)" ]]; then
+  status=$(git -C "$here" status --porcelain=v1 --untracked-files=no)
+  while IFS= read -r entry; do
+    [[ -n "$entry" ]] || continue
+    case "${entry:3}" in
+      core/shell/zprofile.symlink) profile=zprofile ;;
+      core/shell/bash_profile.symlink) profile=bash_profile ;;
+      *)
+        blocked=true
+        continue
+        ;;
+    esac
+    printf 'dot-update: %s has local changes. Move your local lines from ~/.%s to ~/.%s.local, then restore the tracked profile once you have reviewed the diff.\n' \
+      "${entry:3}" "$profile" "$profile" >&2
+    # Let Git preserve unstaged profile edits on a non-overlapping pull. Never
+    # bypass the normal guard for staged changes, deletions or type changes.
+    [[ "${entry:0:2}" == ' M' ]] || blocked=true
+  done <<<"$status"
+  if $blocked; then
     echo "dot-update: the dotfiles checkout has uncommitted changes; commit or stash them first. Nothing changed." >&2
     return 1
   fi
@@ -28,7 +45,8 @@ main() {
     echo "dot-update: fix the missing tools above, then rerun. Nothing changed." >&2
     return 1
   fi
-  git -C "$here" pull --ff-only
+  # Don't stash and reapply profile edits even if the user configured autostash.
+  git -C "$here" pull --ff-only --no-autostash
   exec "$(dirname "$0")/dot-install" "$@"
 }
 

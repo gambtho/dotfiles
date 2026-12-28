@@ -50,7 +50,7 @@ Personal prompts and skills live in [gambtho/gambtho-skills](https://github.com/
 
 The package's prompts dispatch the named agents in `ai/pi/agents/`. Renaming or removing an agent breaks them; `tests/pi_modes.bats` checks the names against the pinned release.
 
-`dot-update` fast-forwards `~/.dotfiles` on `main` (it stops on a dirty tree or another branch) and then runs the pulled `dot-install`, which runs every AI installer. `make skills-update` is a shorter path: `git pull --ff-only`, then `make ai`.
+`dot-update` fast-forwards `~/.dotfiles` on `main` and then runs the pulled `dot-install`, which runs every AI installer. It stops on another branch or tracked changes other than unstaged login-profile edits that Git can preserve. `make skills-update` is a shorter path: `git pull --ff-only`, then `make ai`.
 
 ## Conventions
 

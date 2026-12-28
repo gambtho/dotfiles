@@ -682,9 +682,11 @@ converge_node() {
 # Link go and gofmt to mise's Go when it has one (the README names a pinned
 # alternative). A link into another mise Go version is ours to move.
 converge_go() {
-  local root name link target found
-  if ! command -v mise >/dev/null 2>&1 ||
-    ! root=$(cd "$HOME" && mise where go 2>/dev/null </dev/null) || [[ ! -x "$root/bin/go" ]]; then
+  local root mise name link target found
+  mise=$(find_mise 2>/dev/null) || mise=""
+  [[ -z "$mise" || "$mise" == /* ]] || mise="$PWD/$mise"
+  if [[ -z "$mise" ]] ||
+    ! root=$(cd "$HOME" && "$mise" where go 2>/dev/null </dev/null) || [[ "$root" != /* || ! -x "$root/bin/go" ]]; then
     if found=$(PATH="$LANE_PATH" command -v go 2>/dev/null); then
       say "go is already at $found; leaving it."
     else
