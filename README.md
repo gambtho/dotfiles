@@ -754,7 +754,7 @@ compatible minor in `config/versions.env` by hand.
 On Arch and CachyOS, the `work` profile installs the Intune Portal, the Microsoft
 identity broker and Edge from the AUR, and starts the Intune socket and timer. No
 other platform or profile is affected. Without `paru` or `yay`, it names the
-package it skipped and changes nothing else.
+package it skipped and leaves out the rest of the Intune setup.
 
 **Get your organization's approval first.** Microsoft doesn't support Intune on
 Arch. The community `intune-portal-bin` package makes the Intune services read a

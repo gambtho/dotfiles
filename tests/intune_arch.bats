@@ -22,8 +22,11 @@ run_work() {
     install_arch_aur_package() { printf "package %s\n" "$1" >>"$CALLS"; }
     pacman() { [[ "$1" == -Q && " $INSTALLED " == *" ${!#} "* ]]; }
     sudo() { "$@"; }
-    systemctl() { printf "systemctl %s\n" "$*" >>"$CALLS"; [[ "$*" != *$DOWN* ]]; }
-    busctl() { printf "%s\n" "$BUS_NAMES"; }
+    systemctl() {
+      printf "systemctl %s\n" "$*" >>"$CALLS"
+      if [[ "$1" == is-failed ]]; then [[ "$DOWN" == device-broker ]]; else [[ "$*" != *$DOWN* ]]; fi
+    }
+    busctl() { [[ "$*" == *--acquired* ]] && printf "%s\n" "$BUS_NAMES"; }
     work_main
   ' _ "$REPO_ROOT" "$1"
 }
@@ -31,7 +34,7 @@ run_work() {
 @test "Arch work setup installs Intune and enables only its socket and timer" {
   run_work Arch
   [ "$status" -eq 0 ]
-  [ "$(grep -v is-active "$CALLS")" = "package gnome-keyring
+  [ "$(grep -v " is-" "$CALLS" | grep -v "user is-")" = "package gnome-keyring
 package libsecret
 package microsoft-edge-stable-bin
 package microsoft-identity-broker-bin
@@ -72,6 +75,14 @@ kubectl plugins" ]
   run_work Arch
   [ "$status" -eq 0 ]
   [[ "$output" == *"Could not start intune-agent.timer"* ]]
+  [[ "$output" == *"make intune-check"* ]]
+}
+
+@test "a failed identity broker is reported" {
+  DOWN=device-broker
+  run_work Arch
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"microsoft-identity-device-broker.service failed"* ]]
   [[ "$output" == *"make intune-check"* ]]
 }
 
