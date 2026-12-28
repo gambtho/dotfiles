@@ -920,7 +920,8 @@ systemctl --user start intune-agent.service
 
 To undo the background check-in change, delete the drop-in and reload. The first
 command keeps the file if it differs from the one the installer adds. An identical
-one you made yourself is deleted too, and `make microsoft-corporate` puts it back:
+one you made yourself is deleted too, and `make microsoft-corporate` puts it back.
+If you set `XDG_CONFIG_HOME`, use that folder in place of `~/.config`:
 
 ```bash
 cmp ~/.dotfiles/tools/microsoft-corporate/intune-agent-os-release.conf ~/.config/systemd/user/intune-agent.service.d/os-release.conf && rm ~/.config/systemd/user/intune-agent.service.d/os-release.conf
