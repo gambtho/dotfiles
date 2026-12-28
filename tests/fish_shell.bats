@@ -85,10 +85,12 @@ run_fish() {
   "${git[@]}" switch -q -c unmerged
   "${git[@]}" commit -q --allow-empty -m second
   "${git[@]}" switch -q -c current main
+  # A tag of the same name must not stand in for the branch.
+  "${git[@]}" tag main unmerged
 
   run_fish -i -c "cd '$repo'; and gclean"
   [ "$status" -eq 0 ]
-  [ "$(git -C "$repo" for-each-ref --format='%(refname:short)' refs/heads)" = \
+  [ "$(git -C "$repo" for-each-ref --format='%(refname:lstrip=2)' refs/heads)" = \
     $'current\nlinked\nmain\nunmerged' ]
 }
 
