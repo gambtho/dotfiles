@@ -367,13 +367,14 @@ setup_flatpak() {
 setup_tailscale() {
   local state
   state=$(systemctl is-enabled tailscaled.service 2>/dev/null) || true
-  case "$state" in
-    enabled) return 0 ;;
-    masked)
-      log_info "Leaving Tailscale off: tailscaled is masked."
-      return 0
-      ;;
-  esac
+  if [[ "$state" == masked ]]; then
+    log_info "Leaving Tailscale off: tailscaled is masked."
+    return 0
+  fi
+  # Enabled isn't enough: a failed first start leaves it enabled but not running.
+  if [[ "$state" == enabled ]] && systemctl is-active --quiet tailscaled.service; then
+    return 0
+  fi
   sudo systemctl enable --now tailscaled.service || return
   log_info "Tailscale is running. To join your tailnet: sudo tailscale up"
 }

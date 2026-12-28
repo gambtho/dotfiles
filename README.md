@@ -53,8 +53,8 @@ The `personal` and `work` profiles install 1Password and Claude Desktop the same
 way; if either fails to build, the installer warns and carries on.
 They also install Tailscale and start its service, without joining a tailnet: run
 `sudo tailscale up` to sign in. To keep it off, run
-`sudo systemctl mask --now tailscaled`; a service that's only disabled is turned
-back on by the next `dot-install`.
+`sudo systemctl mask --now tailscaled`; a service that's only stopped or disabled
+is turned back on by the next `dot-install`.
 If `tailscale status` says systemd-resolved and NetworkManager are wired together
 incorrectly, link `/etc/resolv.conf` to `/run/systemd/resolve/stub-resolv.conf`
 as [Tailscale describes](https://tailscale.com/s/resolved-nm); the installer

@@ -100,20 +100,26 @@ EOF
   [ "$status" -ne 0 ]
   sed -n '/^    Arch)/,/;;/p' "$REPO_ROOT/bin/dot-install" | grep -q 'run_phase optional tailscale setup_tailscale'
 
-  for state in disabled "" enabled masked; do
-    run env INSTALL_SOURCE_ONLY=1 STATE="$state" bash -c '
+  # The last case is what a failed first start leaves behind.
+  local commands="$TEST_ROOT/commands"
+  for state in "disabled inactive" " inactive" "enabled active" "masked inactive" "enabled failed"; do
+    : >"$commands"
+    run env INSTALL_SOURCE_ONLY=1 COMMANDS="$commands" ENABLED="${state% *}" ACTIVE="${state#* }" bash -c '
       source "$1/bin/dot-install"
-      systemctl() { echo "$STATE"; [[ "$STATE" == enabled ]]; }
-      sudo() { printf "sudo %s\n" "$*"; }
-      tailscale() { echo "tailscale was run"; }
+      systemctl() {
+        if [[ "$1" == is-active ]]; then [[ "$ACTIVE" == active ]]; else echo "$ENABLED"; [[ "$ENABLED" == enabled ]]; fi
+      }
+      sudo() { printf "%s\n" "$*" >>"$COMMANDS"; }
+      tailscale() { printf "tailscale %s\n" "$*" >>"$COMMANDS"; }
       setup_tailscale
     ' _ "$REPO_ROOT"
     [ "$status" -eq 0 ]
-    [[ "$output" != *"tailscale was run"* ]]
-    if [[ "$state" == enabled || "$state" == masked ]]; then
-      [[ "$output" != *"sudo systemctl"* ]]
+    if [[ "$state" == "enabled active" || "$state" == masked* ]]; then
+      [ ! -s "$commands" ]
     else
-      [[ "$output" == *"sudo systemctl enable --now tailscaled.service"*"sudo tailscale up"* ]]
+      # Exactly this command: signing in is only ever suggested.
+      [ "$(cat "$commands")" = "systemctl enable --now tailscaled.service" ]
+      [[ "$output" == *"sudo tailscale up"* ]]
     fi
   done
 
