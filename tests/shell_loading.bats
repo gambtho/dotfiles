@@ -124,7 +124,7 @@ run_gclean() {
   local real_git
   real_git=$(command -v git)
   stub_command git "
-    if [[ \"\$1 \$3\" == 'update-ref refs/heads/master-notes' ]]; then
+    if [[ \"\$1 \$4\" == 'rev-parse refs/heads/master-notes' ]]; then
       '$real_git' update-ref refs/heads/master-notes refs/heads/unmerged
     fi
     exec '$real_git' \"\$@\"
@@ -135,6 +135,19 @@ run_gclean() {
     $'current\nlinked\nmain\nmaster-notes\nunmerged' ]
   run "$real_git" -C "$GCLEAN_REPO" config branch.merged.remote
   [ "$status" -ne 0 ]
+}
+
+@test "gclean keeps a branch being bisected in a worktree and main behind an alias" {
+  setup_gclean_repo
+  local first
+  first=$(git -C "$GCLEAN_REPO" rev-parse main)
+  git -C "$GCLEAN_REPO" worktree add -q "$TEST_ROOT/bisecting" -b bisecting
+  git -C "$TEST_ROOT/bisecting" bisect start -q
+  git -C "$TEST_ROOT/bisecting" checkout -q --detach
+  git -C "$GCLEAN_REPO" symbolic-ref refs/heads/alias refs/heads/main
+  run_gclean
+  [ "$(git -C "$GCLEAN_REPO" rev-parse main)" = "$first" ]
+  git -C "$GCLEAN_REPO" show-ref -q --verify refs/heads/bisecting
 }
 
 @test "gclean measures against upstream when only upstream has main" {
