@@ -49,6 +49,8 @@ upgrades. It uses the configured repositories for `github-cli` and `azure-cli`
 profile installs Microsoft's VS Code build (`visual-studio-code-bin`) only
 if it's in a configured repository or an existing `paru` or `yay` can build
 it as your regular user. Otherwise the installer names the skipped package.
+The `personal` and `work` profiles install 1Password and Claude Desktop the same
+way; if either fails to build, the installer warns and carries on.
 
 On Azure Linux 3, `tdnf` installs packages from the configured Azure Linux
 repositories without adding repositories or running a system-wide upgrade.
@@ -99,7 +101,7 @@ custom units. The installer never performs that migration for you.
 
 ```
 ~/.dotfiles/
-  bin/            # Exactly seven public commands, exported on PATH
+  bin/            # Exactly six public commands, exported on PATH
   libexec/        # Private maintenance entrypoints and sourced libraries; never on PATH
   core/           # Always loaded: shell (zsh/prezto/p10k), git, path, env
   languages/      # Runtime tooling: go, ruby, python, rust, mise
@@ -820,7 +822,7 @@ With `--use-device-code`, Azure CLI handles sign-in directly without a tunnel.
 
 `bin/` is exported ahead of system directories, including for child processes.
 Its exact public inventory is `az-remote-login`, `dot-install`, `dot-update`,
-`gh`, `git-identity`, `git-worktree-gc`, and `tmux-copy-url`.
+`gh`, `git-identity`, and `git-worktree-gc`.
 `tests/repository_hygiene.bats` rejects extra files, directories, and dangling
 symlinks. Public additions require an explicit inventory change and
 justification; routine maintenance tooling and sourced libraries belong in

@@ -61,6 +61,7 @@ run_guard() {
 }
 
 @test "remembered but not installed OpenSSH is fresh when units config and listeners are absent" {
+  [[ -x /usr/bin/dpkg-query ]] || skip "needs the real dpkg-query"
   export DPKG_FIXTURE="$TEST_ROOT/dpkg"
   mkdir -p "$DPKG_FIXTURE"
   stub_command dpkg-query 'exec /usr/bin/dpkg-query --admindir="$DPKG_FIXTURE" "$@"'
@@ -80,6 +81,7 @@ run_guard() {
 }
 
 @test "dpkg residual config installed and repair required states still refuse before masking" {
+  [[ -x /usr/bin/dpkg-query ]] || skip "needs the real dpkg-query"
   export DPKG_FIXTURE="$TEST_ROOT/dpkg"
   mkdir -p "$DPKG_FIXTURE"
   stub_command dpkg-query 'exec /usr/bin/dpkg-query --admindir="$DPKG_FIXTURE" "$@"'

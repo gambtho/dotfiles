@@ -108,6 +108,8 @@ setup() {
   local url='https://example.com/?q=a&literal=$(not-a-command)&quoted="value"&encoded=%20'
   run zsh -dfc '
     unset BROWSER DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP DESKTOP_SESSION DE
+    # xdg-open also detects a desktop from these, and would open a real browser.
+    unset KDE_FULL_SESSION KDE_SESSION_VERSION GNOME_DESKTOP_SESSION_ID MATE_DESKTOP_SESSION_ID LXQT_SESSION_CONFIG
     source "$1/env.zsh"
     xdg-open "$2"
   ' _ "$TEST_ROOT" "$url"

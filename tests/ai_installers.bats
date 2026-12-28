@@ -12,6 +12,7 @@ setup() {
   resolve_pi_runtime "$real_pi" "${PI_TEST_HOST_ROOT:-}"
   export HOST_ROOT=$PI_RUNTIME_PACKAGE_ROOT REAL_NPM=$real_npm REAL_NODE=$real_node
   setup_dotfiles_test
+  hide_host_tool claude
   export DOTFILES="$REPO_ROOT"
   source "$REPO_ROOT/config/versions.env"
   export PI_VERSION COPILOT_CLI_VERSION

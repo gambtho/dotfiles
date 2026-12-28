@@ -1,7 +1,6 @@
 alias ll='ls -lah'
 alias kgpa='kubectl get pods -A'
 alias kgpaw='kubectl get pods -A -o wide'
-alias knl='kubectl -n linkerd'
 alias kgpt='kubectl get pods -A -o wide | grep -v Running'
 alias kci='kubectl cluster-info'
 alias kgpn='kubectl get pods -A -o wide | grep $n'

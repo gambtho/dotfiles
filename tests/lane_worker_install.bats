@@ -8,6 +8,7 @@ load test_helper
 # the system directories on a lane's PATH.
 setup() {
   setup_dotfiles_test
+  hide_host_tool claude
   unset CLAUDE_CONFIG_DIR
   export ARTIFACT_ARCH=x86_64
   REAL_JQ=$(command -v jq)
