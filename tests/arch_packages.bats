@@ -91,6 +91,43 @@ EOF
   done
 }
 
+@test "Arch desktop profiles start Tailscale but never sign in or undo a mask" {
+  local profile state
+  for profile in personal work; do
+    grep -Fxq tailscale "$REPO_ROOT/profiles/packages/${profile}_pacman"
+  done
+  run grep -Fx tailscale "$REPO_ROOT/platforms/linux/packages/base_pacman"
+  [ "$status" -ne 0 ]
+  sed -n '/^    Arch)/,/;;/p' "$REPO_ROOT/bin/dot-install" | grep -q 'run_phase optional tailscale setup_tailscale'
+
+  for state in disabled "" enabled masked; do
+    run env INSTALL_SOURCE_ONLY=1 STATE="$state" bash -c '
+      source "$1/bin/dot-install"
+      systemctl() { echo "$STATE"; [[ "$STATE" == enabled ]]; }
+      sudo() { printf "sudo %s\n" "$*"; }
+      tailscale() { echo "tailscale was run"; }
+      setup_tailscale
+    ' _ "$REPO_ROOT"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"tailscale was run"* ]]
+    if [[ "$state" == enabled || "$state" == masked ]]; then
+      [[ "$output" != *"sudo systemctl"* ]]
+    else
+      [[ "$output" == *"sudo systemctl enable --now tailscaled.service"*"sudo tailscale up"* ]]
+    fi
+  done
+
+  # A service that will not start is reported as a failed step.
+  run env INSTALL_SOURCE_ONLY=1 bash -c '
+    source "$1/bin/dot-install"
+    systemctl() { return 1; }
+    sudo() { return 1; }
+    setup_tailscale
+  ' _ "$REPO_ROOT"
+  [ "$status" -ne 0 ]
+  [[ "$output" != *"Tailscale is running"* ]]
+}
+
 @test "Arch work setup adds the user to the Docker group" {
   run env WORK_INSTALL_SOURCE_ONLY=1 bash -c '
     source "$1/work/install.sh"
