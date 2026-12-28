@@ -8,7 +8,7 @@ setup() {
   export TARGET="$HOME/.config/intune/registration.toml"
   : >"$CALLS"
   # INSTALLED: packages pacman -Q reports. DOWN: a pattern of failing calls.
-  export INSTALLED="gnome-keyring libsecret microsoft-edge-stable-bin microsoft-identity-broker-bin intune-portal-bin" DOWN=none
+  export INSTALLED="gnome-keyring libsecret microsoft-edge-stable-bin microsoft-identity-broker-bin intune-portal-bin" DOWN=none LOAD_STATE=loaded
   export BUS_NAMES='org.freedesktop.secrets 1739 ksecretd'
 }
 
@@ -24,7 +24,7 @@ run_work() {
     sudo() { "$@"; }
     systemctl() {
       printf "systemctl %s\n" "$*" >>"$CALLS"
-      if [[ "$1" == is-failed ]]; then [[ "$DOWN" == device-broker ]]; else [[ "$*" != *$DOWN* ]]; fi
+      if [[ "$1" == show ]]; then printf "%s\n" "$LOAD_STATE"; elif [[ "$1" == is-failed ]]; then [[ "$DOWN" == device-broker ]]; else [[ "$*" != *$DOWN* ]]; fi
     }
     busctl() { [[ "$*" == *--acquired* ]] && printf "%s\n" "$BUS_NAMES"; }
     work_main
@@ -84,6 +84,20 @@ kubectl plugins" ]
   [ "$status" -eq 0 ]
   [[ "$output" == *"microsoft-identity-device-broker.service failed"* ]]
   [[ "$output" == *"make intune-check"* ]]
+}
+
+@test "a missing identity broker is reported, and an idle one is normal" {
+  # Neither is active nor failed; only the load state tells them apart.
+  DOWN=broker.service
+  run_work Arch
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"broker.service is idle"* ]]
+  [[ "$output" != *"a check failed"* ]]
+  LOAD_STATE=not-found
+  run_work Arch
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"broker.service is missing"* ]]
+  [[ "$output" == *"a check failed"* ]]
 }
 
 @test "a missing Secret Service is reported and no provider is started" {

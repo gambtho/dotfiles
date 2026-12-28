@@ -32,8 +32,8 @@ link_intune_registration() {
 }
 
 # Only a running provider counts, not one D-Bus could start. This never starts
-# one: on KDE, ksecretd already offers this, and a second
-# one such as GNOME Keyring would compete with it.
+# one: on KDE, ksecretd already offers this, and a second one such as GNOME
+# Keyring would compete with it.
 secret_service_available() {
   local names
   names=$(busctl --user --acquired list 2>/dev/null) || return 1
@@ -59,6 +59,9 @@ check_intune() {
     log_success "microsoft-identity-device-broker.service is active"
   elif systemctl is-failed --quiet microsoft-identity-device-broker.service; then
     log_warning "microsoft-identity-device-broker.service failed; see: journalctl -u microsoft-identity-device-broker.service"
+    status=1
+  elif [[ "$(systemctl show --property=LoadState --value microsoft-identity-device-broker.service)" != loaded ]]; then
+    log_warning "microsoft-identity-device-broker.service is missing; reinstall microsoft-identity-broker-bin"
     status=1
   else
     log_info "microsoft-identity-device-broker.service is idle; it starts when Intune Portal needs it"
