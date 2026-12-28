@@ -48,7 +48,8 @@ link_intune_registration() {
 secret_service_available() {
   local names
   names=$(busctl --user --acquired list 2>/dev/null) || return 1
-  [[ "$names" == *org.freedesktop.secrets* ]]
+  # The name is the first column; a longer name must not count.
+  [[ $'\n'"$names" == *$'\n'"org.freedesktop.secrets "* ]]
 }
 
 check_intune() {

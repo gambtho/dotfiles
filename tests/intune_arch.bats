@@ -143,7 +143,7 @@ kubectl plugins" ]
 }
 
 @test "a missing Secret Service is reported and no provider is started" {
-  BUS_NAMES='org.kde.KWin 1 kwin'
+  BUS_NAMES=$'org.kde.KWin 1 kwin\norg.freedesktop.secrets.helper 2 other'
   run_work Arch
   [ "$status" -eq 0 ]
   [[ "$output" == *"No Secret Service provider"* ]]
