@@ -20,6 +20,8 @@ type PipelineCase = {
   chainDenial?: boolean;
   protectedAsk?: boolean;
   askingUnit?: string;
+  // Defaults to the checkout; set it when the outcome must not depend on that path.
+  cwd?: string;
 };
 
 export type PipelineCheckOptions = {
@@ -126,6 +128,20 @@ const BASELINE_PIPELINE_CASES: PipelineCase[] = [
   { label: "zip extraction still asks", command: "pwd && unzip archive.zip", expected: "ask", surface: "bash", pattern: "unzip *" },
   { label: "zip listing on a protected path is denied", command: "pwd && unzip -l ~/.ssh/archive.zip", expected: "deny", surface: "path", pattern: "~/.ssh/*" },
   { label: "platform text does not become recursive removal", command: "docker build --platform linux/amd64 .", expected: "allow" },
+  // Operands are also matched as absolute paths, so the folder can supply the "-" and "r" of a recursive flag.
+  ...["docker build --platform linux/amd64 .", "docker run --rm -e FOO=bar image /entry", "terraform -chdir=/x-r plan /etc"].map((command): PipelineCase => ({
+    label: `a word ending in rm is not rm: ${command}`, command, cwd: "/home/me/work-tree/repo", expected: "allow",
+  })),
+  ...[
+    "rm -rf /", "rm / -rf", "rm /etc -R", "rm --recursive /etc", "/bin/rm -rf /etc", "\\rm -rf /etc", "env rm -rf /etc",
+    "grm -rf /etc", "gnurm -rf /etc", "srm -rf /etc", "true;rm -rf /etc", "(rm -rf /etc)", "echo `rm -rf /etc`",
+    "bash -c 'rm -rf /etc'", 'ssh host "rm -rf /etc"', 'ssh host "cd x;rm -rf /etc"', 'ssh host "cd x&&rm -rf /etc"',
+    'ssh host "true|rm -rf /etc"', 'ssh host "(rm -rf /etc)"', "ssh host '`rm -rf /etc`'", 'ssh host "case x in x)rm -rf /etc;;esac"',
+    'ssh host "\nrm -rf /etc"', 'ssh host "\trm -rf /etc"', "printf '#!/bin/sh\\nrm -rf /etc'", "printf 'x:\\n\\trm -rf /etc'",
+    "printf 'x:\\n\\t-rm -rf /etc'", "printf 'x:\n\t-rm -rf /etc'", "printf 'x:\\n\\t@rm -rf /etc'", "printf 'x:\\n\\t+rm -rf /etc'",
+    "python3 -c \"import os; os.system('rm -rf /etc')\"", "perl -e 'exec(q{rm -rf /etc})'", "perl -e 'exec(q[rm -rf /etc])'",
+    "perl -e 'exec(q<rm -rf /etc>)'", "vim -c '!rm -rf /etc'", "tar '--to-command=rm -rf /etc' -xf a.tar", "socat - 'SYSTEM:rm -rf /etc'",
+  ].map((command): PipelineCase => ({ label: `recursive removal near the root is denied: ${command}`, command, cwd: "/srv/x", expected: "deny" })),
   { label: "quoted amend text does not become git amend", command: "rg -n 'git commit --amend' tests", expected: "allow" },
   // The slash-qualified glob also sees directory operands, not just executables.
   { label: "metadata directory collision still asks", command: "cd /tmp/printenv-fixture && pwd", expected: "ask", surface: "bash", pattern: "*/printenv*" },
@@ -1429,7 +1445,8 @@ export async function runPermissionPipelineChecks({
     }
     const sessionRules = new SessionRules();
     const resolver = new PermissionResolver(manager, sessionRules);
-    const normalizer = new PathNormalizer(posixPathFlavor, repoRoot);
+    const cwd = testCase.cwd ?? repoRoot;
+    const normalizer = new PathNormalizer(posixPathFlavor, cwd);
     const prompts: Array<Record<string, unknown>> = [];
     const decisions: Array<Record<string, unknown>> = [];
     const logs: Array<{ event: string; details: Record<string, unknown> }> = [];
@@ -1486,7 +1503,7 @@ export async function runPermissionPipelineChecks({
         agentName: testCase.agentName ?? null,
         input: testCase.input ?? { command: testCase.command },
         toolCallId: toolCallIdFor(testCase),
-        cwd: repoRoot,
+        cwd,
       },
       runner,
     );

@@ -705,11 +705,17 @@ setup() {
     and (($keys | index("*gh *api *delete*")) > ($keys | index("*/gh codespace ssh*")))
     and $bash["*sudo *"] == "deny"
     and $bash["*doas *"] == "deny"
-    and $bash["*rm *-*r* /"] == "deny"
-    and $bash["*rm *-*r* /*"] == "deny"
-    and $bash["*rm / *-*r*"] == "deny"
-    and $bash["*rm /* *-*r*"] == "deny"
-    and $bash["*rm *-*r* /* *"] == "deny"
+    and ([$keys[] | select(startswith("*rm "))] == [])
+    # Patterns have no word boundary, so each one before a command is spelled out:
+    # shell syntax, quotes, literal \\n and \\t, the "-" of a make recipe, and GNU rm names.
+    and ([
+      ("", ("* ", "*\t", "*\n", "*/", "*\\", "*\u0027", "*\"", "*`", "*(", "*)", "*{", "*[", "*<", "*;", "*&", "*|",
+        "*!", "*=", "*:", "*@", "*+", "*\\n", "*\\t", "*\t-", "*\\t-", "*g", "*gnu", "*s")) as $before
+      | ("rm *-*r* /*", "rm *-*R* /*", "rm /* *-*r*", "rm /* *-*R*") as $form
+      | ($before + $form)
+      | . as $rule
+      | select($bash[$rule] != "deny" or ($keys | index($rule)) > ($keys | index("rm * /*/*")))
+    ] == [])
     and $bash["rm * /*/*"] == "ask"
     and $bash["rm * /*/* *"] == "ask"
     and $bash["*/rm * /*/*"] == "ask"
