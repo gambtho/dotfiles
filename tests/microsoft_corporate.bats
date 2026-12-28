@@ -305,6 +305,26 @@ BindReadOnlyPaths=/opt/microsoft/intune/share/os-release:/etc/os-release' ]
   [ "$status" -ne 0 ]
 }
 
+@test "the advice for background check-ins fits what setup would do" {
+  local check='agent_override_active() { false; }; FAILED=0; check_agent_override; exit $FAILED'
+  # The file goes where the user's systemd looks for it.
+  export XDG_CONFIG_HOME="$TEST_ROOT/config"
+  local override="$XDG_CONFIG_HOME/systemd/user/intune-agent.service.d/os-release.conf"
+  corporate "$check"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"run make microsoft-corporate"* ]]
+  corporate 'systemctl() { :; }; install_agent_override'
+  [ -f "$override" ]
+  corporate "$check"
+  [[ "$output" == *"run make microsoft-corporate"* ]]
+  # Setup keeps a different file, so running it again wouldn't help.
+  printf '[Service]\nNice=5\n' >"$override"
+  corporate "$check"
+  [ "$status" -ne 0 ]
+  [[ "$output" != *"run make microsoft-corporate"* ]]
+  [[ "$output" == *"to your own $override"* ]]
+}
+
 @test "the broker is built only when the installed one is older" {
   local setup='
     vercmp() { [[ "$1" == "$2"* ]] && echo 0 && return; [[ "$(printf "%s\n%s\n" "$1" "$2" | sort -V | head -n 1)" == "$1" ]] && echo -1 || echo 1; }

@@ -21,7 +21,7 @@ source "$CORPORATE_DIR/../../work/intune.sh"
 
 BROKER=microsoft-identity-broker-bin
 LAUNCHER="$HOME/.local/share/applications/intune-portal.desktop"
-AGENT_OVERRIDE="$HOME/.config/systemd/user/intune-agent.service.d/os-release.conf"
+AGENT_OVERRIDE="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/intune-agent.service.d/os-release.conf"
 # Tests replace these system paths.
 ETC="${MICROSOFT_CORPORATE_ETC:-/etc}"
 PAM_MODULES="${MICROSOFT_CORPORATE_PAM_MODULES:-/usr/lib/security}"
@@ -106,6 +106,20 @@ agent_override_active() {
     ../usr/lib/os-release | /usr/lib/os-release) [[ " $paths " == *" $bind:/usr/lib/os-release"[\ :]* ]] ;;
     *) return 1 ;;
   esac
+}
+
+check_agent_override() {
+  local fix="run make microsoft-corporate"
+  if agent_override_active; then
+    log_success "Background check-ins are set to use the Intune package's os-release file"
+    return 0
+  fi
+  # Setup keeps a different file, so running it again wouldn't help.
+  if [[ -e "$AGENT_OVERRIDE" || -L "$AGENT_OVERRIDE" ]] && ! cmp -s "$CORPORATE_DIR/intune-agent-os-release.conf" "$AGENT_OVERRIDE"; then
+    fix="add the lines in $CORPORATE_DIR/intune-agent-os-release.conf to your own $AGENT_OVERRIDE, then run systemctl --user daemon-reload"
+  fi
+  log_warning "Background check-ins aren't set to use the Intune package's os-release file, so Intune can reject them; $fix"
+  FAILED=1
 }
 
 # ── Password rules ───────────────────────────────────────────────────────────
@@ -349,8 +363,7 @@ check_corporate() {
   ok=0 && { cmp -s "$CORPORATE_DIR/intune-portal.desktop" "$LAUNCHER" || ok=1; }
   report "$ok" "The Intune launcher is installed" "The Intune launcher is missing or different: $LAUNCHER"
 
-  ok=0 && { agent_override_active || ok=1; }
-  report "$ok" "Background check-ins are set to use the Intune package's os-release file" "Background check-ins aren't set to use the Intune package's os-release file, so Intune can reject them; run make microsoft-corporate"
+  check_agent_override
 
   ok=0 && { passwords_configured || ok=1; }
   report "$ok" "The password rules are enforced for regular accounts (systemd-homed accounts have their own)" "The password rules are not fully set up"
