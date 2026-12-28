@@ -3,7 +3,7 @@
 # Every fish reads this file, including `fish -c` from scripts and editors, so
 # only PATH and environment load unconditionally. Machine-local settings belong
 # in ~/.config/fish/local.fish, which loads last.
-# Keep the syntax valid for fish 3.7, the version in Ubuntu 24.04 and CI.
+# CI runs Ubuntu's fish, which is older than the pinned one; keep it working.
 
 set -q DOTFILES[1]; or set -gx DOTFILES $HOME/.dotfiles
 

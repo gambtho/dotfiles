@@ -137,7 +137,7 @@ settings; an untouched distro default is backed up instead. fish doesn't read
 Git and kubectl shortcuts are abbreviations: they expand to the full command as
 you type. They live in `core/fish/abbreviations.fish`, and functions in
 `core/fish/functions/`. Change the zsh aliases too when adding one that servers
-need. Keep the syntax valid for fish 3.7, the version CI runs.
+need. CI tests against Ubuntu's fish, which is older than the pinned version.
 
 ## Profile System
 

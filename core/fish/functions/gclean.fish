@@ -24,11 +24,10 @@ function gclean --description 'Prune stale remote branches and delete local bran
         test -n "$line"; or continue
         set -l parts (string split ' ' -- $line)
         test "$parts[2]" != refs/heads/$main; or continue
-        # Delete only if the branch still points at the commit just checked.
-        git update-ref -d $parts[2] $parts[1]; or continue
-        set -l branch (string replace refs/heads/ '' -- $parts[2])
-        git config --local --remove-section branch.$branch 2>/dev/null
-        echo "Deleted branch $branch (was "(string sub -l 9 -- $parts[1])")."
+        # Skip a branch that moved since the check. Deleting with `git branch` keeps
+        # Git's own refusal to drop one that a worktree is rebasing or bisecting.
+        test "$(git rev-parse -q --verify $parts[2])" = "$parts[1]"; or continue
+        git branch -D -- (string replace refs/heads/ '' -- $parts[2])
     end
     git gc --quiet
 end

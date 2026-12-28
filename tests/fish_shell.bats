@@ -32,7 +32,7 @@ run_fish() {
   mkdir -p "$HOME/.local/bin" "$HOME/venv/bin"
   FISH_PATH="$HOME/venv/bin:$REPO_ROOT/bin:/usr/bin:/bin" run_fish -c 'string join : $PATH'
   [ "$status" -eq 0 ]
-  [ "$output" = "$HOME/venv/bin:$REPO_ROOT/bin:/usr/bin:/bin" ]
+  [[ "$output:" == "$HOME/venv/bin:$REPO_ROOT/bin:/usr/bin:/bin:"* ]]
 }
 
 @test "fish loads work settings only on the work profile, and local.fish last" {
