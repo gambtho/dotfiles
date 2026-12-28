@@ -6,5 +6,6 @@ docker-compose
 ffmpeg
 flatpak
 fuse2
+ghostty
 kubectl
 rustup

@@ -357,6 +357,10 @@ setup_flatpak() {
   flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 }
 
+setup_desktop_terminal() {
+  bash "$DOTFILES_ROOT/platforms/linux/desktop-terminal.sh"
+}
+
 # ── Phase 9: AI tools ────────────────────────────────────────────────────────
 
 setup_agent_knowledge() {
@@ -447,6 +451,7 @@ main() {
     Arch)
       if [[ "$PROFILE" == personal || "$PROFILE" == work ]]; then
         run_phase optional flatpak setup_flatpak
+        run_phase optional desktop-terminal setup_desktop_terminal
       fi
       ;;
   esac

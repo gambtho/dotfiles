@@ -159,8 +159,20 @@ valid_window_state() {
   ' <<<"$1" >/dev/null 2>&1
 }
 
+# A desktop's own service answers only on its local socket. Skip the tailnet
+# check only when that is certain: a personal or work machine (the VMs use the
+# server and worker profiles) whose whole unit, drop-ins from every directory
+# included, can be read and names no tailnet listener.
+serves_only_socket() {
+  local profile="" unit
+  [[ ! -f "$HOME/.dotfiles-profile" ]] || profile=$(tr -d '[:space:]' <"$HOME/.dotfiles-profile")
+  [[ "$profile" == personal || "$profile" == work ]] || return 1
+  unit=$(systemctl --user cat rex.service 2>/dev/null) && [[ -n "$unit" ]] || return 1
+  ! grep -qE '^[^#].*(tailnet|tailscale)' <<<"$unit"
+}
+
 restart_rex() {
-  local sessions session_id label windows count status server_version ready=false
+  local sessions session_id label windows count status server_version ready=false listeners='server and tailnet listener are'
   for tool in jq systemctl; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool is needed to restart Rex."
   done
@@ -186,12 +198,16 @@ restart_rex() {
     }
   fi
 
+  if serves_only_socket; then
+    listeners='server is'
+  fi
   systemctl --user restart rex.service
   for _ in 1 2 3 4 5 6 7 8 9 10; do
     if server_version=$(env -u REX_SERVER "$HOME/.local/bin/rex" api call server.version 2>/dev/null) &&
       jq -e --arg version "$REX_VERSION" '(.rex_version // .version) == $version' <<<"$server_version" >/dev/null 2>&1 &&
       status=$(env -u REX_SERVER "$HOME/.local/bin/rex" server status --json 2>/dev/null) &&
-      jq -e '
+      jq -e --arg listeners "$listeners" '
+        $listeners == "server is" or
         ( [.. | strings | select(test("tailnet[^[:space:]]*:7297($|[/?#])"))] | length > 0 ) or
         (.tailscale.https.state? == "available")
       ' <<<"$status" >/dev/null 2>&1; then
@@ -201,7 +217,7 @@ restart_rex() {
     sleep 1
   done
   [[ "$ready" == true ]] || die "Rex restarted but server version $REX_VERSION or its tailnet listener did not answer."
-  printf 'Rex restarted on %s; server and tailnet listener are ready.\n' "$REX_VERSION"
+  printf 'Rex restarted on %s; %s ready.\n' "$REX_VERSION" "$listeners"
 }
 
 case "${1:-}" in
