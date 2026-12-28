@@ -892,6 +892,17 @@ These steps stay yours:
 anything. KWallet may unlock only the default wallet when you log in; if the
 check says the login wallet is locked, unlock it so Intune can check in.
 
+To undo the password rules, copy the `system-auth` backup back first, since it stops
+using `common-password`. Then delete `/etc/pam.d/common-password`, which Arch doesn't
+have, and copy the `pwquality.conf` backup back. Keep a root shell open until
+changing a password works again:
+
+```bash
+sudo cp -p /etc/pam.d/system-auth.dotfiles-backup-<time> /etc/pam.d/system-auth
+sudo rm /etc/pam.d/common-password
+sudo cp -p /etc/security/pwquality.conf.dotfiles-backup-<time> /etc/security/pwquality.conf
+```
+
 ## Reaping Merged Worktrees
 
 `bin/git-worktree-gc` removes linked worktrees whose branch has already landed.

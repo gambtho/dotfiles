@@ -58,6 +58,17 @@ etc_state() { (cd "$ETC" && find . -type f | sort | xargs sha256sum); }
   # Backups from one run carry the same time.
   [ "$(cd "$ETC" && ls pam.d/*backup* security/*backup* | sed 's/.*backup-//' | sort -u | wc -l)" -eq 1 ]
   grep -qx 'minlen = 12' "$ETC/security/pwquality.conf"
+  # The one file without a backup is named, so it can be removed again.
+  [[ "$output" == *"Creating $ETC/pam.d/common-password"* ]]
+  [ "$(grep -c Creating <<<"$output")" -eq 1 ]
+  # Following the README's undo steps gives back the original files.
+  cp "$ETC"/pam.d/system-auth.dotfiles-backup-* "$TEST_ROOT/system-auth"
+  [ "$(sed -n '/password/p' "$TEST_ROOT/system-auth" | tail -n 3)" = "$STOCK_PASSWORDS" ]
+  # The rules don't count as enforced without the module that applies them.
+  mv "$MICROSOFT_CORPORATE_PAM_MODULES/pam_pwquality.so" "$TEST_ROOT/"
+  corporate passwords_configured
+  [ "$status" -ne 0 ]
+  mv "$TEST_ROOT/pam_pwquality.so" "$MICROSOFT_CORPORATE_PAM_MODULES/"
   # A second run changes nothing, even when only the spacing differs.
   sed -i 's/  */ /g' "$ETC/pam.d/common-password" "$ETC/pam.d/system-auth"
   before=$(etc_state)
@@ -104,7 +115,9 @@ password required pam_unix.so"
   printf '# main\n' >"$main"
   printf 'Enforcing 0 # warn\n' >"$etc_d/50-site.conf"
   refuses
-  mv "$etc_d/50-site.conf" "$lib_d/"
+  mv "$etc_d/50-site.conf" "$etc_d/.site.conf"
+  refuses
+  mv "$etc_d/.site.conf" "$lib_d/50-site.conf"
   refuses
   # A file in /etc hides the same name in /usr/lib, and the main file wins.
   : >"$etc_d/50-site.conf"

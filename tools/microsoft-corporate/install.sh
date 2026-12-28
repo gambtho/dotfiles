@@ -90,10 +90,11 @@ password required pam_unix.so try_first_pass nullok shadow
 password optional pam_permit.so'
 
 # The files libpwquality reads, in its order: drop-ins by name, where one in /etc
-# hides the same name in /usr/lib, even as a broken link, then the main file.
+# hides the same name in /usr/lib, even as a broken link, then the main file. The
+# library doesn't skip names that start with a dot.
 pwquality_files() {
   local name dir file
-  printf '%s\n' "$ETC/security/pwquality.conf.d"/*.conf "$PAM_MODULES/pwquality.conf.d"/*.conf |
+  (shopt -s dotglob && printf '%s\n' "$ETC/security/pwquality.conf.d"/*.conf "$PAM_MODULES/pwquality.conf.d"/*.conf) |
     sed 's|.*/||' | LC_ALL=C sort -u | while IFS= read -r name; do
       for dir in "$ETC/security" "$PAM_MODULES"; do
         file="$dir/pwquality.conf.d/$name"
@@ -130,6 +131,8 @@ replace_system_file() {
   local new="$1" file="$2" time="$3"
   if [[ -e "$file" ]]; then
     sudo cp -p -- "$file" "$file.dotfiles-backup-$time" || return
+  else
+    log_info "Creating $file, which didn't exist before"
   fi
   sudo install -m 644 -- "$new" "$file.dotfiles-new" && sudo mv -f -- "$file.dotfiles-new" "$file"
 }
@@ -211,6 +214,8 @@ passwords_configured() {
   [[ -r "$ETC/pam.d/common-password" && -r "$ETC/pam.d/system-auth" && -r "$ETC/security/pwquality.conf" ]] || return 1
   [[ "$(pam_rules "$ETC/pam.d/common-password")" == "$(pam_rules "$CORPORATE_DIR/common-password.pam")" ]] || return 1
   [[ "$(password_rules "$ETC/pam.d/system-auth")" == "password include common-password" ]] || return 1
+  # Without this module, PAM can't apply the rules at all.
+  [[ -f "$PAM_MODULES/pam_pwquality.so" ]] || return 1
   passwords_enforced || return 1
   for rule in "${PASSWORD_RULES[@]}"; do
     [[ "$(pwquality_value "${rule% *}")" == "${rule#* }" ]] || return 1
