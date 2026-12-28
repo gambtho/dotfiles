@@ -95,10 +95,17 @@ install_agent_override() {
 
 # What systemd has loaded for the next check-in, whichever file sets it: exactly
 # the package's file over /etc/os-release, with or without mount flags after it.
+# Where that is Arch's link, the package's own override already reaches it.
 agent_override_active() {
-  local paths bind=/opt/microsoft/intune/share/os-release:/etc/os-release
+  local paths bind=/opt/microsoft/intune/share/os-release
   paths=$(systemctl --user show --property=BindReadOnlyPaths --value intune-agent.service 2>/dev/null) || return 1
-  [[ " $paths " == *" $bind "* || " $paths " == *" $bind:"* ]]
+  if [[ " $paths " == *" $bind:/etc/os-release"[\ :]* ]]; then
+    return 0
+  fi
+  case "$(readlink "$ETC/os-release")" in
+    ../usr/lib/os-release | /usr/lib/os-release) [[ " $paths " == *" $bind:/usr/lib/os-release"[\ :]* ]] ;;
+    *) return 1 ;;
+  esac
 }
 
 # ── Password rules ───────────────────────────────────────────────────────────

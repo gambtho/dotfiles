@@ -293,6 +293,16 @@ BindReadOnlyPaths=/opt/microsoft/intune/share/os-release:/etc/os-release' ]
     PATHS="$paths" corporate "$check"
     [ "$status" -eq 0 ]
   done
+  # A file of its own, as on CachyOS, isn't reached by the package's override.
+  printf 'ID=cachyos\n' >"$ETC/os-release"
+  PATHS="$packaged" corporate "$check"
+  [ "$status" -ne 0 ]
+  # Arch's link is, but only while the package's override is there.
+  ln -sf ../usr/lib/os-release "$ETC/os-release"
+  PATHS="$packaged" corporate "$check"
+  [ "$status" -eq 0 ]
+  PATHS="/opt/local/os-release:/usr/lib/os-release:rbind" corporate "$check"
+  [ "$status" -ne 0 ]
 }
 
 @test "the broker is built only when the installed one is older" {
