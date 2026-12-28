@@ -66,6 +66,16 @@ log_info "Creating symlinks for *.symlink files..."
 
 link_managed_pairs "$DOTFILES_ROOT" "$HOME" replace-symlinks
 
+# Whatever still points into a nested worktree has no counterpart here, so it
+# was not replaced above, and it would break when that worktree is removed.
+while IFS= read -r -d '' link; do
+  target=$(readlink "$link")
+  if in_nested_checkout "$DOTFILES_ROOT" "$target"; then
+    log_warning "Removing symlink into a nested checkout: $link -> $target"
+    rm "$link"
+  fi
+done < <(find "$HOME" -maxdepth 1 -type l -print0)
+
 if [ ${#SKIPPED_DESTINATIONS[@]} -gt 0 ]; then
   # log_error exits on its own, so the per-path list is emitted as warnings and
   # the single terminating log_error comes last.

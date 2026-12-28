@@ -32,7 +32,9 @@ next_backup_path() {
 # space-separated so paths containing whitespace survive the round trip; read
 # them back with a paired `while IFS= read -r -d '' src && IFS= read -r -d '' dst`.
 # Covers *.symlink files (mapped to ~/.<name>, minus the suffix) and each
-# directory under config/ (mapped to ~/.config/<name>).
+# directory under config/ (mapped to ~/.config/<name>). Another checkout inside
+# this one, such as a worktree in .claude/worktrees, has its own copies of these
+# files and is skipped: links into it would break when it is removed.
 managed_link_pairs() {
   local dotfiles_root="$1"
   local home_root="$2"
@@ -41,19 +43,29 @@ managed_link_pairs() {
   while IFS= read -r -d '' src; do
     dst="$home_root/.$(basename "${src%.*}")"
     printf '%s\0%s\0' "$src" "$dst"
-  done < <(find -H "$dotfiles_root" \
-    -not -path '*/archived/*' \
-    -not -path '*/.git/*' \
-    -name '*.symlink' -print0)
+  done < <(find -H "$dotfiles_root" -mindepth 1 \
+    -name .git -prune -o \
+    -type d -exec test -e '{}/.git' \; -prune -o \
+    -not -path '*/archived/*' -name '*.symlink' -print0)
 
   if [[ -d "$dotfiles_root/config" ]]; then
     for src in "$dotfiles_root/config"/*/; do
-      [[ -d "$src" ]] || continue
+      [[ -d "$src" && ! -e "$src/.git" ]] || continue
       src="${src%/}"
       dst="$home_root/.config/$(basename "$src")"
       printf '%s\0%s\0' "$src" "$dst"
     done
   fi
+}
+
+# Whether a path under $root belongs to another checkout nested inside it.
+in_nested_checkout() {
+  local root=$1 path=$2
+  while [[ "$path" == "$root"/* ]]; do
+    [[ ! -e "$path/.git" ]] || return 0
+    path=${path%/*}
+  done
+  return 1
 }
 
 link_policy_for_action() {
