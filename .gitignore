@@ -31,6 +31,12 @@ __pycache__/
 .claude/
 projects/
 
+# Defender onboarding files identify the organization's tenant.
+mdatp_onboard.json
+MicrosoftDefenderATPOnboardingLinuxServer.py
+WindowsDefenderATPOnboardingPackage*.zip
+onboarding-script-prod*
+
 # Machine-local Ghostty settings, included by config/ghostty/config.
 config/ghostty/local
 

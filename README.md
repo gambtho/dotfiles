@@ -825,7 +825,8 @@ already installed stay.
 Arch. The community `intune-portal-bin` package makes the Intune services read a
 bundled `os-release` file, so they identify the machine as Ubuntu 24.04. That
 applies only to those services: `/etc/os-release` and the rest of the system are
-unchanged, and dotfiles adds no override of its own.
+unchanged. The normal install adds no override of its own; the
+[opt-in setup below](#stricter-intune-policies) does the same for the Portal.
 
 Signing in is never automated. After installing:
 
@@ -848,6 +849,74 @@ sudo systemctl disable --now intune-daemon.socket
 
 `dot-install` turns them back on while the machine has the `work` profile.
 Nothing removes the packages or your registration for you.
+
+### Stricter Intune policies
+
+Some organizations also require a security key, password rules or Microsoft
+Defender. That setup is opt-in, never part of `dot-install`, and runs only on an
+Arch machine with the `work` profile. Use it only on a device your organization
+has approved:
+
+```bash
+make microsoft-corporate
+```
+
+It changes these things, and is safe to run again:
+
+- **Identity broker:** builds 3.0.4, because the AUR's 3.0.2 can't use security
+  keys. Any newer version you have is kept.
+- **Intune launcher:** starts the Portal with the same bundled `os-release` file
+  the services use. Without it, enrollment on CachyOS fails with an HTTP 400 error.
+- **Password rules:** new passwords need 12 characters with a digit, a lowercase
+  letter, an uppercase letter and a symbol. Your current password isn't changed,
+  and accounts managed by `systemd-homed` keep their own rules.
+  The rules go in `/etc/pam.d/common-password`, which Intune reads, and
+  `system-auth` includes it. If any of these files isn't what it expects, it changes none
+  of them. Each file it changes is first copied to `<file>.dotfiles-backup-<time>`.
+- **KWallet:** the broker saves its sign-in in a wallet named `login`. Create that
+  wallet in KWalletManager when asked, then run the command again. Your default
+  wallet stays the same, but `gh` prefers a `login` wallet, so you'll need to run
+  `gh auth login` once more. Unlock the wallet first, because `gh` can save its
+  token in a plain text file when it can't reach a wallet, then check that
+  `gh auth status` says `(keyring)`.
+- **Defender:** installs `mdatp-bin` from the AUR and starts it. Microsoft doesn't
+  support it on Arch.
+
+These steps stay yours:
+
+1. Open Microsoft Intune, sign in with your security key and enroll.
+2. Download your organization's Defender onboarding package and run its script
+   with `sudo python3`. Never commit it.
+
+`make microsoft-corporate-check` then reports every part without changing
+anything. KWallet may unlock only the default wallet when you log in; if the
+check says the login wallet is locked, unlock it so Intune can check in.
+
+To undo the password rules, keep a root shell open until changing a password works
+again. First list the backups. The installer makes one of each file before changing
+it, and all from one run end in the same time:
+
+```bash
+ls /etc/pam.d/system-auth.dotfiles-backup-* /etc/security/pwquality.conf.dotfiles-backup-*
+```
+
+Restore only the files listed for that run. One that isn't listed wasn't changed, so
+skip its command. If you know a backup was deleted, stop there, because these steps
+can't bring that file back:
+
+```bash
+sudo cp -p /etc/security/pwquality.conf.dotfiles-backup-<time> /etc/security/pwquality.conf
+sudo cp -p /etc/pam.d/system-auth.dotfiles-backup-<time> /etc/pam.d/system-auth
+```
+
+Delete `/etc/pam.d/common-password` only if the installer printed
+`Creating /etc/pam.d/common-password`. If you aren't sure, leave it. This command
+keeps the file while `system-auth` still uses it, because deleting it then would
+stop every password change:
+
+```bash
+sudo awk '/common-password/ { used = 1 } END { exit used }' /etc/pam.d/system-auth && sudo rm /etc/pam.d/common-password
+```
 
 ## Reaping Merged Worktrees
 
