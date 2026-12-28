@@ -55,9 +55,9 @@ resolve_pi_runtime() {
       [[ -f "$marker" && ! -L "$marker" ]] &&
         jq -e '.kind == "pi-managed-install" and .schemaVersion == 1 and .layout == "releases-v1"' \
           "$marker" >/dev/null 2>&1 || {
-        printf 'error: missing or invalid Pi managed marker %s\n' "$marker" >&2
-        return 1
-      }
+          printf 'error: missing or invalid Pi managed marker %s\n' "$marker" >&2
+          return 1
+        }
       version_file="${directory%/bin}/install/current-version"
       [[ -f "$version_file" && ! -L "$version_file" ]] || {
         printf 'error: missing or invalid Pi managed version %s\n' "$version_file" >&2
@@ -66,9 +66,9 @@ resolve_pi_runtime() {
       # Read the whole file: reject traversal, extra lines, whitespace and NULs.
       version=$(jq -Rers 'if test("^[0-9][A-Za-z0-9._+-]*\\n?\\z") then rtrimstr("\n") else error("invalid version") end' \
         "$version_file" 2>/dev/null) || {
-        printf 'error: invalid Pi managed version in %s\n' "$version_file" >&2
-        return 1
-      }
+          printf 'error: invalid Pi managed version in %s\n' "$version_file" >&2
+          return 1
+        }
       package_root="${directory%/bin}/install/releases/$version/node_modules/@earendil-works/pi-coding-agent"
     else
       case "$resolved" in

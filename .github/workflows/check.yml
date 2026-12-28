@@ -43,6 +43,24 @@ jobs:
           tools_dir="$RUNNER_TEMP/dotfiles-tools"
           install_pinned_yq "$tools_dir/yq"
           printf '%s\n' "$tools_dir" >>"$GITHUB_PATH"
+      # These win over the older APT copies through GITHUB_PATH.
+      - name: Install pinned linters
+        if: matrix.suite == 'static'
+        shell: bash
+        run: |
+          set -euo pipefail
+          source libexec/lib/artifacts.sh
+          source config/versions.env
+          linters_dir="$RUNNER_TEMP/dotfiles-linters"
+          archive="$RUNNER_TEMP/shellcheck.tar.xz"
+          mkdir -p "$linters_dir"
+          download_verified_artifact "$SHFMT_RELEASE_BASE/shfmt_${SHFMT_VERSION}_linux_amd64" \
+            "$SHFMT_LINUX_AMD64_SHA256" "$linters_dir/shfmt" 0755
+          download_verified_artifact \
+            "$SHELLCHECK_RELEASE_BASE/shellcheck-$SHELLCHECK_VERSION.linux.x86_64.tar.xz" \
+            "$SHELLCHECK_LINUX_X86_64_SHA256" "$archive"
+          tar -xJf "$archive" -C "$linters_dir" --strip-components=1 "shellcheck-$SHELLCHECK_VERSION/shellcheck"
+          printf '%s\n' "$linters_dir" >>"$GITHUB_PATH"
       # Config/native-package tests consume the real SDK, not a private adapter.
       - name: Provision current Pi compatibility candidates
         shell: bash

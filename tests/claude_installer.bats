@@ -6,6 +6,7 @@ load test_helper
 # files, and logs every call that changes them.
 setup() {
   setup_dotfiles_test
+  hide_host_tool claude
   unset CLAUDE_CONFIG_DIR ALLOW_REMOTE_INSTALLERS
   source "$REPO_ROOT/config/versions.env"
   export CLAUDE_CODE_VERSION
@@ -232,9 +233,6 @@ plugin install gambtho-skills@gambtho-skills --scope user" ]
 }
 
 @test "a machine that had Claude Code fails loudly when claude is missing, and keeps the old links" {
-  if [[ -x /usr/bin/claude || -x /bin/claude ]]; then
-    skip "this host has a system claude"
-  fi
   legacy_links
   rm "$STUB_BIN/claude"
 

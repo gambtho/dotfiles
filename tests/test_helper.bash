@@ -92,6 +92,24 @@ EOF
   chmod +x "$STUB_BIN/$name"
 }
 
+# Hide a system copy of a command, so a test can model a machine without it.
+# Package managers put tools such as Claude Code in /usr/bin, which the sandbox
+# PATH keeps. Swap those directories for links to everything in them but the
+# command. Does nothing on a host without a system copy.
+hide_host_tool() {
+  local tool="$1" farm="$BATS_FILE_TMPDIR/without-$1" staged
+  [[ -x "/usr/bin/$tool" || -x "/bin/$tool" ]] || return 0
+  if [[ ! -d "$farm" ]]; then
+    staged="$(mktemp -d "$BATS_FILE_TMPDIR/staged.XXXXXX")"
+    [[ /bin -ef /usr/bin ]] || ln -s /bin/* "$staged"
+    ln -sf /usr/bin/* "$staged"
+    rm -f "$staged/$tool"
+    # Tests in one file run in parallel: the first finished copy wins.
+    mv -T "$staged" "$farm" 2>/dev/null || rm -rf -- "$staged"
+  fi
+  export PATH="$STUB_BIN:$SANDBOX_TOOL_BIN:$farm"
+}
+
 assert_file_absent() {
   [ ! -e "$1" ]
 }
