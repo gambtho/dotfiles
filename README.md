@@ -892,15 +892,22 @@ These steps stay yours:
 anything. KWallet may unlock only the default wallet when you log in; if the
 check says the login wallet is locked, unlock it so Intune can check in.
 
-To undo the password rules, copy the `system-auth` backup back first, since it stops
-using `common-password`. Then delete `/etc/pam.d/common-password`, which Arch doesn't
-have, and copy the `pwquality.conf` backup back. Keep a root shell open until
-changing a password works again:
+To undo the password rules, use the backups the installer made. It makes none for a
+file it didn't change, so stop if a backup is missing. Keep a root shell open until
+changing a password works again. Restore the old settings first:
 
 ```bash
-sudo cp -p /etc/pam.d/system-auth.dotfiles-backup-<time> /etc/pam.d/system-auth
-sudo rm /etc/pam.d/common-password
 sudo cp -p /etc/security/pwquality.conf.dotfiles-backup-<time> /etc/security/pwquality.conf
+sudo cp -p /etc/pam.d/system-auth.dotfiles-backup-<time> /etc/pam.d/system-auth
+```
+
+Delete `/etc/pam.d/common-password` only if the installer printed
+`Creating /etc/pam.d/common-password`. If you aren't sure, leave it. This command
+keeps the file while `system-auth` still uses it, because deleting it then would
+stop every password change:
+
+```bash
+sudo awk '/common-password/ { used = 1 } END { exit used }' /etc/pam.d/system-auth && sudo rm /etc/pam.d/common-password
 ```
 
 ## Reaping Merged Worktrees
