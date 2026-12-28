@@ -97,6 +97,7 @@ function write(path, content) { mkdirSync(dirname(path), { recursive: true }); w
 const retired = {
   "npm:shitty-extensions": "npm/node_modules/shitty-extensions",
   "npm:@narumitw/pi-caffeinate": "npm/node_modules/@narumitw/pi-caffeinate",
+  "npm:@narumitw/pi-file-context": "npm/node_modules/@narumitw/pi-file-context",
   "git:github.com/gambtho/pi-file-editor@v0.1.0": "git/github.com/gambtho/pi-file-editor",
 };
 for (const entry of [...authored.packages, ...Object.keys(retired)]) {
@@ -121,7 +122,7 @@ for (const [source, expected] of Object.entries(selected)) for (const [kind, pat
   const enabled = resolved[kind].filter(resource => resource.enabled && resource.metadata.source === source);
   assert.deepEqual(enabled.map(resource => relative(resource.metadata.packageRoot, resource.path)).sort(), [...paths].sort(), source + ": " + kind);
 }
-for (const source of ["npm:@narumitw/pi-worktree", "npm:@narumitw/pi-file-context"]) assert.ok(resolved.extensions.some(resource => resource.enabled && resource.metadata.source === source));
+for (const source of ["npm:@narumitw/pi-worktree", "npm:@narumitw/pi-files"]) assert.ok(resolved.extensions.some(resource => resource.enabled && resource.metadata.source === source));
 for (const kind of Object.keys(extra)) assert.ok(resolved[kind].some(resource => resource.enabled && resource.metadata.source === "git:github.com/obra/superpowers"));
 const skills = manager.listConfiguredPackages().find(pkg => pkg.source.startsWith("git:github.com/gambtho/gambtho-skills@"));
 assert.equal(skills.installedPath, join(agent, "git/github.com/gambtho/gambtho-skills"));

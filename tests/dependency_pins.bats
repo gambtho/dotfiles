@@ -37,6 +37,8 @@ setup() {
   [[ "$output" == *"artifact jq $JQ_VERSION"* ]]
   [[ "$output" == *"artifact git-lfs $GIT_LFS_VERSION"* ]]
   [[ "$output" == *"artifact kind $KIND_VERSION"* ]]
+  [[ "$output" == *"artifact shellcheck $SHELLCHECK_VERSION"* ]]
+  [[ "$output" == *"artifact shfmt $SHFMT_VERSION"* ]]
   [[ "$output" == *"artifact kubectl $KUBECTL_VERSION"* ]]
   [[ "$output" == *"pypi azure-cli $AZURE_CLI_VERSION"* ]]
   [[ "$output" == *"artifact go $GO_VERSION"* ]]
@@ -250,7 +252,7 @@ skills_pins() {
         bash -e -c "$(printf "%s" "$block" | base64 --decode)"
         set -a; source "$GITHUB_ENV"; set +a
         while IFS= read -r directory; do export PATH="$directory:$PATH"; done <"$GITHUB_PATH"
-      done < <(jq -r '\''.jobs.checks.steps[] | select(has("run") and .name != "Install shell tooling") | .run | @base64'\'' "$2")
+      done < <(jq -r '\''.jobs.checks.steps[] | select(has("run") and .name != "Install shell tooling" and .name != "Install pinned linters") | .run | @base64'\'' "$2")
     ' _ "$fixture" "$steps"
   }
 
@@ -369,6 +371,8 @@ case "$url" in
   *jqlang/jq*) tag "jq-$JQ_VERSION" ;;
   *git-lfs/git-lfs*) tag "v$GIT_LFS_VERSION" ;;
   *kubernetes-sigs/kind*) tag "$KIND_VERSION" ;;
+  *koalaman/shellcheck*) tag "$SHELLCHECK_VERSION" ;;
+  *mvdan/sh*) tag "$SHFMT_VERSION" ;;
   *cli.coderabbit.ai/releases/latest/VERSION) printf '%s\n' "$CODERABBIT_CLI_VERSION" ;;
 
   *tmustier/pi-queue-steer*|*registry.npmjs.org/pi-web-access/*|*registry.npmjs.org/@narumitw/pi-lsp/*|*registry.npmjs.org/@gotgenes/pi-subagents/*|*registry.npmjs.org/@gotgenes/pi-permission-system/*) exit 91 ;;

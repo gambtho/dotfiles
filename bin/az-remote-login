@@ -47,7 +47,7 @@ while (($#)); do
   shift
 done
 
-if ((!tenant)); then
+if ((! tenant)); then
   printf 'Warning: no --tenant supplied; Azure CLI may sign in to your default tenant.\n' >&2
 fi
 if ((device_code)); then

@@ -395,6 +395,18 @@ refresh() {
   [ "$before" = "$(snapshot)" ]
 }
 
+@test "replacing file context with pi-files swaps only the owned child exclusion" {
+  printf '%s\n' '{"maxConcurrent":2,"excludedExtensionPackages":["npm:@narumitw/pi-file-context","npm:@narumitw/pi-file-context@0.54.6","npm:@narumitw/pi-file-context-extra@1","npm:pi-file-context","npm:custom"]}' >"$AGENT/subagents.json"
+  migration reconcile_child_exclusions "$AGENT/subagents.json" "$REPO_ROOT/ai/pi/config/subagents.json"
+  [ "$status" -eq 0 ]
+  jq -e '
+    .maxConcurrent == 2
+    and .excludedExtensionPackages[:3] == ["npm:@narumitw/pi-file-context-extra@1", "npm:pi-file-context", "npm:custom"]
+    and (.excludedExtensionPackages | map(select(. == "npm:@narumitw/pi-files")) | length == 1)
+    and (.excludedExtensionPackages | map(select(test("^npm:@narumitw/pi-file-context(@|$)"))) == [])
+  ' "$AGENT/subagents.json"
+}
+
 @test "retired owned child exclusions disappear without altering opaque lookalikes or preferences" {
   printf '%s\n' '{"maxConcurrent":2,"custom":{"keep":true},"excludedExtensionPackages":["npm:@narumitw/pi-caffeinate","npm:@narumitw/pi-caffeinate@0.49.11","npm:@narumitw/pi-caffeinate@0.50.0-beta.1","npm:@narumitw/pi-caffeinate-extra@1","./pi-caffeinate","https://github.com/narumiruna/pi-caffeinate","npm:@custom/pi-caffeinate@1","npm:@narumitw/pi-caffeinate@","npm:@narumitw/pi-caffeinate@1@custom","npm:@narumitw/pi-caffeinate@1 custom","npm:shitty-extensions","npm:shitty-extensions@1.0.4","npm:shitty-extensions@1.0.9","npm:shitty-extensions@1.1.0-beta.1","npm:shitty-extensions-extra@1","npm:@custom/shitty-extensions@1","https://github.com/hjanuschka/shitty-extensions","git:github.com/hjanuschka/shitty-extensions@old","./shitty-extensions","npm:shitty-extensions@","npm:shitty-extensions@1@custom","npm:shitty-extensions@1 custom","npm:custom@1","npm:custom@1","npm:pi-web-access@old"]}' >"$AGENT/subagents.json"
   cp "$AGENT/subagents.json" "$TEST_ROOT/prior-exclusions.json"

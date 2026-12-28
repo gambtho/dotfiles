@@ -72,6 +72,25 @@ EOF
   [[ "$output" == *"AUR: visual-studio-code-bin"* ]]
 }
 
+@test "Arch desktop profiles install 1Password and Claude Desktop, and survive a failed build" {
+  local profile
+  for profile in personal work server worker; do
+    run env INSTALL_SOURCE_ONLY=1 bash -c '
+      source "$1/bin/dot-install"
+      OS=Arch PROFILE=$2
+      sudo() { :; }
+      install_arch_aur_package() { printf "AUR: %s\n" "$1"; [[ "$1" != 1password ]]; }
+      install_platform_packages
+    ' _ "$REPO_ROOT" "$profile"
+    [ "$status" -eq 0 ]
+    if [[ "$profile" == personal || "$profile" == work ]]; then
+      [[ "$output" == *"AUR: 1password"*"Could not install 1password"*"AUR: claude-desktop"* ]]
+    else
+      [[ "$output" != *"AUR:"* ]]
+    fi
+  done
+}
+
 @test "Arch work setup adds the user to the Docker group" {
   run env WORK_INSTALL_SOURCE_ONLY=1 bash -c '
     source "$1/work/install.sh"

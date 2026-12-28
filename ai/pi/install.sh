@@ -935,7 +935,7 @@ pinned_npm_sources() {
 }
 
 permission_package_source() {
-  pinned_npm_sources | grep -m1 '^npm:@gotgenes/pi-permission-system@' ||
+  grep -m1 '^npm:@gotgenes/pi-permission-system@' < <(pinned_npm_sources) ||
     printf 'npm:@gotgenes/pi-permission-system\n'
 }
 

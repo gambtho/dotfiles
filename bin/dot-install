@@ -121,6 +121,12 @@ install_arch_packages() {
   if [[ "$PROFILE" == work ]]; then
     install_arch_aur_package visual-studio-code-bin || return
   fi
+  if [[ "$PROFILE" == personal || "$PROFILE" == work ]]; then
+    # A failed AUR build of a desktop app must not stop the rest of the install.
+    for package in 1password claude-desktop; do
+      install_arch_aur_package "$package" || log_warning "Could not install $package; continuing."
+    done
+  fi
 }
 
 install_azure_linux_packages() {

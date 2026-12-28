@@ -49,6 +49,8 @@ upgrades. It uses the configured repositories for `github-cli` and `azure-cli`
 profile installs Microsoft's VS Code build (`visual-studio-code-bin`) only
 if it's in a configured repository or an existing `paru` or `yay` can build
 it as your regular user. Otherwise the installer names the skipped package.
+The `personal` and `work` profiles install 1Password and Claude Desktop the same
+way; if either fails to build, the installer warns and carries on.
 
 On Azure Linux 3, `tdnf` installs packages from the configured Azure Linux
 repositories without adding repositories or running a system-wide upgrade.

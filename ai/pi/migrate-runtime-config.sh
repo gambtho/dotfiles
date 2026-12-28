@@ -200,9 +200,9 @@ refresh_pi_preferences() {
     jq -e 'type == "object" and (.modes | type) == "object"' "$baseline_modes" >/dev/null &&
     { [[ "$settings_hash" == absent ]] || pi_preferences_are_valid "$settings"; } &&
     { [[ "$snapshot_hash" == absent ]] || jq -e 'type == "object" and ((has("modes") | not) or ((.modes | type) == "object" and all(.modes[]; type == "object")))' "$modes" >/dev/null; } || {
-    log_warning "Invalid JSON preference structure; refusing selective refresh."
-    return 1
-  }
+      log_warning "Invalid JSON preference structure; refusing selective refresh."
+      return 1
+    }
   if [[ "$settings_hash" != absent ]]; then
     settings_contents=$(jq --slurpfile baseline "$baseline_settings" --slurpfile roles "$baseline_modes" '
       $baseline[0] as $b | $roles[0].modes as $roles
@@ -269,9 +269,9 @@ reconcile_child_exclusions() {
   local filter='type == "object" and ((has("excludedExtensionPackages") | not) or ((.excludedExtensionPackages | type) == "array" and all(.excludedExtensionPackages[]; type == "string")))'
   jq -e "$filter" "$baseline" >/dev/null &&
     { [[ "$kind" == absent ]] || jq -e "$filter" "$destination" >/dev/null; } || {
-    log_warning "Invalid child exclusion JSON structure; refusing publication."
-    return 1
-  }
+      log_warning "Invalid child exclusion JSON structure; refusing publication."
+      return 1
+    }
   [[ "$kind" != absent ]] || return 0
   rendered=$(jq --slurpfile baseline "$baseline" '
     # Only repository npm/Git spellings are owned. Paths, URLs and other source
@@ -288,7 +288,7 @@ reconcile_child_exclusions() {
           # Retirement is package-specific; do not infer ownership of opaque
           # paths, URLs, custom prefixes or malformed source spellings.
           | if $id == "git:github.com/gambtho/pi-file-editor"
-              or ($source | test("^npm:(shitty-extensions|@narumitw/pi-caffeinate)(@[^@[:space:]]+)?$")) then .
+              or ($source | test("^npm:(shitty-extensions|@narumitw/pi-(caffeinate|file-context))(@[^@[:space:]]+)?$")) then .
             elif $owned | has($id) then
               if .seen[$id] then . else .result += [$owned[$id]] | .seen[$id] = true end
             else .result += [$source] end)) as $normalized
