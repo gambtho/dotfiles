@@ -999,10 +999,11 @@ PATH. Shell-loading tests verify both system `install` and the `gh` override.
 
 ## AI Coding Agent
 
-This repository configures Pi, installs the shared skills package for Pi and Claude Code, and bootstraps the standalone GitHub Copilot CLI. Pi is the only repository-managed coding-agent harness; the standalone CLI does not share Pi's configuration or authentication:
+This repository configures Pi and Antigravity, installs the shared skills package for Pi and Claude Code, and bootstraps the standalone GitHub Copilot CLI. Pi and Antigravity are managed coding-agent configurations; the standalone CLI does not share Pi's configuration or authentication:
 
 ```text
 ai/
+  agy/                    # Antigravity settings, hook and installer
   claude/install.sh       # pins Claude Code and its gambtho-skills plugin
   copilot/install.sh      # installs or upgrades the standalone Copilot CLI pin
   pi/                     # settings, global guidance, keybindings, extensions, installer

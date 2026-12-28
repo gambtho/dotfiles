@@ -455,12 +455,15 @@ ai/
       pi-prompt-state.ts
       rex-agent-state.ts
       lane-native-editor.ts
+      lane-native-editor-core.ts # shared helper, imported by the two lane extensions
       lane-permissions.ts
       worktree-guard.ts
     install.sh
     migrate-security-stack.sh
     migrate-runtime-config.sh
   claude/
+    install.sh
+  copilot/
     install.sh
 ```
 
@@ -567,7 +570,7 @@ make ai-check
 
 `make pi-runtime-test` is separate from `make check`. It requires the four explicitly selected `PI_TEST_HOST_ROOT`, `PI_TEST_PERMISSION_ROOT`, `PI_TEST_SUBAGENTS_ROOT`, and `PI_TEST_LSP_ROOT` roots. CI provisions current candidates and records their identities in four parallel legs that together run `make check`, the installed schema/evaluator (`make pi-security-gate`), and the native gate; the `validate` job passes only when every leg passes. The gate includes stock CLI missing npm/Git convergence and one bounded public-SDK resource-filter/pinned-skills/retired-source proof with isolated transport and allowlisted environments; it does not modify the selected SDK or shared package graph.
 
-The tested Pi 1.3.0 graph exercises real Codemode nested tool calls, all five named child sessions, permission forwarding, inherited worktree enforcement, and current-layout fail-closed behavior. Optional runtime probes use the public interactive frontend and actual upstream F8 picker/worktree commands with deterministic provider, terminal-transport and user-dialog boundaries. They verify file quote delivery, active branch entry/history preservation, cwd/service rebinding, primary-write denial and linked/switched relative writes, current/main exclusion, dirty-removal refusal before confirmation, and clean removal only after Yes (No preserves it; branch survives). This is native SDK/extension behavior, not paid model, human TTY or OS clipboard certification. macOS/Windows live behavior remains untested. Caffeinate 0.49.11 failed actual WSL default inhibition (systemd denied; ScreenSaver D-Bus service absent) and was removed by operator decision; that is not a supported-platform pass or a backend adaptation.
+The last explicitly characterized Pi 1.3.0 graph exercises real Codemode nested tool calls, all five named child sessions, permission forwarding, inherited worktree enforcement, and current-layout fail-closed behavior; the separately pinned host version still requires the current-runtime gates above. Optional runtime probes use the public interactive frontend and actual upstream F8 picker/worktree commands with deterministic provider, terminal-transport and user-dialog boundaries. They verify file quote delivery, active branch entry/history preservation, cwd/service rebinding, primary-write denial and linked/switched relative writes, current/main exclusion, dirty-removal refusal before confirmation, and clean removal only after Yes (No preserves it; branch survives). This is native SDK/extension behavior, not paid model, human TTY or OS clipboard certification. macOS/Windows live behavior remains untested. Caffeinate 0.49.11 failed actual WSL default inhibition (systemd denied; ScreenSaver D-Bus service absent) and was removed by operator decision; that is not a supported-platform pass or a backend adaptation.
 
 Use configured `lsp_diagnostics` for authored TypeScript when available; report missing server commands/configuration and install or change them only with operator approval. Standalone strict types and repository checks remain authoritative, not a substitute for unrun LSP diagnostics.
 

@@ -30,11 +30,12 @@ ai/
       pi-prompt-state.ts      # Permission/question prompt state
       rex-agent-state.ts      # Rex OSC 7501 activity emitter
       lane-native-editor.ts   # Restores Pi's native frame for lane sessions
+      lane-permissions.ts     # Lane-owned command and PR permission authorizer
       worktree-guard.ts       # Blocks direct writes in primary checkouts
     install.sh                # Managed Pi configuration and native extension update
 ```
 
-Stop Pi before changing resources. `make ai` converges the Pi, Claude Code and standalone Copilot CLI host versions to `config/versions.env` without downgrading newer copies. A fresh Claude Code bootstrap requires reviewed remote-installer consent. `bash ai/pi/install.sh` handles Pi only. Pi convergence runs native `pi update --extensions --no-approve`; packages may advance and native reconciliation may replace cached files. Dotfiles owns Pi's `selfUpdateCommand` to prevent host self-updates; change the pin to upgrade. See `ai/README.md` for installed compatibility gates, selective refresh and per-file configuration backups. Do not deploy from an implementation worktree.
+Stop Pi before changing resources. `make ai` converges the Pi, Claude Code, Antigravity and standalone Copilot CLI host versions to `config/versions.env` without downgrading newer copies. A fresh Claude Code bootstrap requires reviewed remote-installer consent. `bash ai/pi/install.sh` handles Pi only. Pi convergence runs native `pi update --extensions --no-approve`; packages may advance and native reconciliation may replace cached files. Dotfiles owns Pi's `selfUpdateCommand` to prevent host self-updates; change the pin to upgrade. See `ai/README.md` for installed compatibility gates, selective refresh and per-file configuration backups. Do not deploy from an implementation worktree.
 
 `bash ai/agy/install.sh` installs and upgrades managed `agy` on non-worker profiles using `AGY_VERSION` and the release checksums in `config/versions.env`. It disables background updates for managed installs and leaves external installs alone. The weekly agent CLI drift issue covers Antigravity; `worker` machines use the same pin via `make lane-worker`.
 The hook registry in `~/.gemini/config/hooks.json` applies across the Antigravity CLI, App, and IDE. Set `"enabled": false` on `dotfiles-permission-guard` there for a durable opt-out; `make ai` restores a removed entry.
