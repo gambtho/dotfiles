@@ -116,6 +116,38 @@ run_gclean() {
   [ "$(git -C "$GCLEAN_REPO" for-each-ref --format='%(refname:short)' refs/heads)" = $'current\nkept' ]
 }
 
+@test "gclean ignores a tag named main and spares a branch that moves after the check" {
+  setup_gclean_repo
+  git -C "$GCLEAN_REPO" config branch.merged.remote origin
+  git -C "$GCLEAN_REPO" tag main unmerged
+  # Move master-notes to unmerged work just before its deletion.
+  local real_git
+  real_git=$(command -v git)
+  stub_command git "
+    if [[ \"\$1 \$3\" == 'update-ref refs/heads/master-notes' ]]; then
+      '$real_git' update-ref refs/heads/master-notes refs/heads/unmerged
+    fi
+    exec '$real_git' \"\$@\"
+  "
+  run_gclean
+  [ "$status" -eq 0 ]
+  [ "$("$real_git" -C "$GCLEAN_REPO" for-each-ref --format='%(refname:lstrip=2)' refs/heads)" = \
+    $'current\nlinked\nmain\nmaster-notes\nunmerged' ]
+  run "$real_git" -C "$GCLEAN_REPO" config branch.merged.remote
+  [ "$status" -ne 0 ]
+}
+
+@test "gclean measures against upstream when only upstream has main" {
+  setup_gclean_repo
+  git clone -q -o upstream "$GCLEAN_REPO" "$TEST_ROOT/clone"
+  GCLEAN_REPO="$TEST_ROOT/clone"
+  git -C "$GCLEAN_REPO" branch merged upstream/main
+  git -C "$GCLEAN_REPO" branch --no-track kept upstream/unmerged
+  run_gclean
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$GCLEAN_REPO" for-each-ref --format='%(refname:short)' refs/heads)" = $'current\nkept' ]
+}
+
 @test "shell customizations export Pi hyperlinks by default" {
   run zsh -dfc '
     unset PI_HYPERLINKS

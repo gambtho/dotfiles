@@ -157,20 +157,28 @@ alias gsb='git status --short --branch'
 # any branch checked out in a worktree are kept, and the reflog is untouched.
 # Squash-merged branches look unmerged here; git-worktree-gc handles those.
 function gclean() {
-  local base branch
-  base=$(git_main_branch)
-  [[ -n $base ]] || return 1
-  if ! git show-ref -q --verify "refs/heads/$base"; then
-    base="origin/$base"
-    git rev-parse -q --verify "$base^{commit}" >/dev/null || return 1
+  local main base ref tip
+  main=$(git_main_branch)
+  [[ -n $main ]] || return 1
+  # Use full ref names: a tag called "main" would otherwise win over the branch.
+  for ref in refs/heads/$main refs/remotes/{origin,upstream}/$main; do
+    git show-ref -q --verify "$ref" && { base=$ref; break; }
+  done
+  if [[ -z $base ]]; then
+    echo "gclean: no $main branch to compare with" >&2
+    return 1
   fi
   if git remote get-url origin &>/dev/null; then
     git remote prune origin || return
   fi
-  for branch in ${(f)"$(git for-each-ref --merged="$base" \
-    --format='%(if)%(worktreepath)%(then)%(else)%(refname:short)%(end)' refs/heads)"}; do
-    [[ $branch == "$base" ]] || git branch -D -- "$branch"
-  done
+  while read -r tip ref; do
+    [[ -n $tip && $ref != "refs/heads/$main" ]] || continue
+    # Delete only if the branch still points at the commit just checked.
+    git update-ref -d "$ref" "$tip" || continue
+    git config --local --remove-section "branch.${ref#refs/heads/}" 2>/dev/null
+    echo "Deleted branch ${ref#refs/heads/} (was ${tip[1,9]})."
+  done < <(git for-each-ref --merged="$base" \
+    --format='%(if)%(worktreepath)%(then)%(else)%(objectname) %(refname)%(end)' refs/heads)
   git gc --quiet
 }
 
