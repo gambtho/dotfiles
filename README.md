@@ -892,9 +892,17 @@ These steps stay yours:
 anything. KWallet may unlock only the default wallet when you log in; if the
 check says the login wallet is locked, unlock it so Intune can check in.
 
-To undo the password rules, use the backups the installer made. It makes none for a
-file it didn't change, so stop if a backup is missing. Keep a root shell open until
-changing a password works again. Restore the old settings first:
+To undo the password rules, keep a root shell open until changing a password works
+again. First list the backups. The installer makes one of each file before changing
+it, and all from one run end in the same time:
+
+```bash
+ls /etc/pam.d/system-auth.dotfiles-backup-* /etc/security/pwquality.conf.dotfiles-backup-*
+```
+
+Restore only the files listed for that run. One that isn't listed wasn't changed, so
+skip its command. If you know a backup was deleted, stop there, because these steps
+can't bring that file back:
 
 ```bash
 sudo cp -p /etc/security/pwquality.conf.dotfiles-backup-<time> /etc/security/pwquality.conf
