@@ -72,7 +72,7 @@ EOF
   [[ "$output" == *"AUR: visual-studio-code-bin"* ]]
 }
 
-@test "Arch desktop profiles install 1Password and Claude Desktop, and survive a failed build" {
+@test "Arch desktop profiles install the desktop apps, and survive a failed one" {
   local profile
   for profile in personal work server worker; do
     run env INSTALL_SOURCE_ONLY=1 bash -c '
@@ -84,11 +84,16 @@ EOF
     ' _ "$REPO_ROOT" "$profile"
     [ "$status" -eq 0 ]
     if [[ "$profile" == personal || "$profile" == work ]]; then
-      [[ "$output" == *"AUR: 1password"*"Could not install 1password"*"AUR: claude-desktop"* ]]
+      [[ "$output" == *"AUR: 1password"*"Could not install 1password"*"AUR: claude-desktop"*"AUR: chatgpt-desktop"*"AUR: discord"* ]]
     else
       [[ "$output" != *"AUR:"* ]]
     fi
   done
+}
+
+@test "Discord stays out of the required system upgrade" {
+  run grep -Fx discord "$REPO_ROOT"/profiles/packages/*_pacman "$REPO_ROOT/platforms/linux/packages/base_pacman"
+  [ "$status" -eq 1 ]
 }
 
 @test "Arch desktop profiles start Tailscale but never sign in or undo a mask" {
@@ -178,4 +183,52 @@ EOF
       fi
     done
   done
+}
+
+# REPO: whether a repository has paru. INSTALL: whether installing it works.
+missing_helper() {
+  run env REPO="$1" INSTALL="$2" INSTALLED="${3:-no}" HELPERS="$TEST_ROOT/helpers" bash -c '
+    source "$1/libexec/log-helper"
+    source "$1/libexec/lib/linux-packages.sh"
+    PATH="$HELPERS"
+    pacman() {
+      case "$*" in
+        "-Si -- paru") [[ "$REPO" == yes ]] ;;
+        "-Q -- "*) [[ "$INSTALLED" == yes ]] ;;
+        *) return 1 ;;
+      esac
+    }
+    sudo() {
+      printf "sudo %s\n" "$*"
+      [[ "$INSTALL" == yes ]] || return 1
+      printf "#!/bin/bash\nprintf \"helper: %%s\\n\" \"\$*\"\n" >"$HELPERS/paru"
+      /bin/chmod +x "$HELPERS/paru"
+    }
+    install_arch_aur_package 1password && install_arch_aur_package claude-desktop
+  ' _ "$REPO_ROOT"
+}
+
+@test "paru is installed once from a repository when an AUR package needs it" {
+  [ "$EUID" -ne 0 ] || skip "AUR helpers never run as root"
+  mkdir "$TEST_ROOT/helpers"
+  missing_helper yes yes
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^sudo' <<<"$output")" -eq 1 ]
+  [[ "$output" == *"sudo pacman -Syu --needed --noconfirm -- paru"*"helper: -S --needed --noconfirm -- 1password"*"helper: -S --needed --noconfirm -- claude-desktop"* ]]
+}
+
+@test "without paru in a repository, or when installing it fails, packages are skipped by name" {
+  [ "$EUID" -ne 0 ] || skip "AUR helpers never run as root"
+  mkdir "$TEST_ROOT/helpers"
+  missing_helper no yes
+  [ "$status" -eq 0 ]
+  [[ "$output" != *sudo* ]]
+  [[ "$output" == *"Skipping 1password (AUR)"*"Skipping claude-desktop (AUR)"* ]]
+  missing_helper yes no
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Could not install paru"*"Skipping 1password (AUR)"* ]]
+  # Nothing to build, so no helper is needed.
+  missing_helper yes yes yes
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
 }

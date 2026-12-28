@@ -123,7 +123,7 @@ install_arch_packages() {
   fi
   if [[ "$PROFILE" == personal || "$PROFILE" == work ]]; then
     # A failed AUR build of a desktop app must not stop the rest of the install.
-    for package in 1password claude-desktop; do
+    for package in 1password claude-desktop chatgpt-desktop discord; do
       install_arch_aur_package "$package" || log_warning "Could not install $package; continuing."
     done
   fi
