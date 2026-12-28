@@ -25,7 +25,7 @@ To bring settings from a Windows PC, install the game to the same Windows path a
 
 ## EVE Preview Manager
 
-[EVE Preview Manager](https://epm.sh/) shows live previews of several EVE clients and switches between them with hotkeys. It comes from Flathub:
+[EVE Preview Manager](https://epm.sh/) shows live previews of several EVE clients and switches between them with hotkeys. It comes from Flathub, which `dot-install` sets up on the `personal` and `work` profiles. On another profile, [set up Flatpak and Flathub](https://flathub.org/setup) first:
 
 ```bash
 flatpak install flathub com.evepreview.manager
