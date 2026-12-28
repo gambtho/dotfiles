@@ -213,6 +213,30 @@ CASES
   [[ "$joined" != *"/.git/"* ]]
 }
 
+@test "relink ignores worktrees inside the checkout and repairs links into them" {
+  local fixture="$TEST_ROOT/fixture" nested
+  mkdir -p "$fixture/core" "$fixture/.git"
+  cp -R "$REPO_ROOT/libexec" "$fixture/"
+  printf 'main\n' >"$fixture/core/zshrc.symlink"
+  # A worktree has a .git file, a clone a .git directory; neither place is special.
+  for nested in .claude/worktrees/one "other place/two"; do
+    mkdir -p "$fixture/$nested/core"
+    printf 'nested\n' | tee "$fixture/$nested/core/zshrc.symlink" >"$fixture/$nested/core/retired.symlink"
+  done
+  printf 'gitdir: elsewhere\n' >"$fixture/.claude/worktrees/one/.git"
+  mkdir "$fixture/other place/two/.git"
+  ln -s "$fixture/.claude/worktrees/one/core/zshrc.symlink" "$HOME/.zshrc"
+
+  run env HOME="$HOME" bash "$fixture/libexec/relink"
+  assert_symlink_target "$HOME/.zshrc" "$fixture/core/zshrc.symlink"
+  [ ! -L "$HOME/.retired" ]
+
+  # The checkout itself may be a worktree, and may sit inside another one.
+  run env HOME="$HOME" bash -c 'source "$1/libexec/common.sh"; managed_link_pairs "$2" "$HOME" | tr "\\0" "\\n"' \
+    _ "$REPO_ROOT" "$fixture/.claude/worktrees/one"
+  [ "${#lines[@]}" -eq 4 ]
+}
+
 @test "bootstrap and relink share one link loop while keeping their differing conflict policies" {
   # Both scripts must go through the shared walker — a second bespoke loop is
   # exactly the drift this refactor removed.
