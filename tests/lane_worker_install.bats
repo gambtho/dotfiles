@@ -632,8 +632,14 @@ stub_mise_node() {
 write_mise_node_stub() {
   cat >"$1" <<'SCRIPT'
 #!/bin/bash
-[[ "$*" == "where node" && "$PWD" == "$HOME" && -x "$MISE_NODE/bin/node" ]] || exit 1
-printf '%s\n' "$MISE_NODE"
+[[ "$1" == where && "$#" -eq 2 && "$PWD" == "$HOME" ]] || exit 1
+case "$2" in
+  node) root=$MISE_NODE ;;
+  go) root=$MISE_GO ;;
+  *) exit 1 ;;
+esac
+[[ -n "$root" && -x "$root/bin/$2" ]] || exit 1
+printf '%s\n' "$root"
 SCRIPT
   chmod +x "$1"
 }
@@ -1067,14 +1073,18 @@ stub_darwin() {
   [ "$(lane_node_cli node)" = 'node 24.11.1' ]
 }
 
-@test "macOS finds Homebrew's mise outside the invoking PATH" {
+@test "macOS finds Homebrew's mise for Node and Go outside the invoking PATH" {
   stub_darwin
   system_jq
   MISE_INSTALLS="$HOME/.local/share/mise/installs"
   mise_node_version 24.11.1
   export MISE_NODE="$MISE_INSTALLS/node/24.11.1"
+  MISE_INSTALLS="$MISE_INSTALLS/go"
+  mise_go_version 1.26.1
+  export MISE_GO="$MISE_INSTALLS/1.26.1"
   mkdir -p "$BREW_PREFIX/bin"
   write_mise_node_stub "$BREW_PREFIX/bin/mise"
+  ! command -v mise
 
   run bash "$INSTALLER" --apply
 
@@ -1082,6 +1092,16 @@ stub_darwin() {
   assert_symlink_target "$HOME/.local/bin/node" "$SHARE/node/node"
   [ "$(lane_node_cli node)" = 'node 24.11.1' ]
   [ "$(lane_node_cli npm --version)" = $'24.11.1\nnpm-cli.js\n--version' ]
+  assert_symlink_target "$HOME/.local/bin/go" "$MISE_GO/bin/go"
+  assert_symlink_target "$HOME/.local/bin/gofmt" "$MISE_GO/bin/gofmt"
+
+  rm "$HOME/.local/bin/go"
+  printf '#!/bin/sh\necho foreign go\n' >"$HOME/.local/bin/go"
+  chmod +x "$HOME/.local/bin/go"
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$HOME/.local/bin/go was not installed by this script; leaving it."* ]]
+  [ "$("$HOME/.local/bin/go")" = 'foreign go' ]
 }
 
 @test "macOS links python to the system python3 like Linux" {

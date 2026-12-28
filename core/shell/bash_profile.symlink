@@ -22,6 +22,11 @@ elif [ -x "$HOME/.local/bin/mise" ]; then
   eval "$("$HOME/.local/bin/mise" activate bash --shims)"
 fi
 
+# Put machine-specific login settings here rather than editing this profile.
+if [ -f "$HOME/.bash_profile.local" ]; then
+  . "$HOME/.bash_profile.local"
+fi
+
 # On macOS, put the user bin ahead of system tools even when path_helper
 # has already added it later on PATH.
 if [[ "$OSTYPE" == darwin* && -d "$HOME/.local/bin" ]]; then

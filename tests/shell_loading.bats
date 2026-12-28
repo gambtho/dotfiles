@@ -514,6 +514,23 @@ MISE
   done
 }
 
+@test "bash and zsh login profiles load local snippets without letting them shadow the gh shim" {
+  local profile shell
+  mkdir -p "$HOME/.dotfiles/bin" "$HOME/app/bin"
+  for profile in zprofile bash_profile; do
+    ln -s "$REPO_ROOT/core/shell/$profile.symlink" "$HOME/.$profile"
+    printf 'export APP_LOADED=%s\nexport PATH="$HOME/app/bin:$PATH"\n' "$profile" >"$HOME/.$profile.local"
+  done
+  for shell in bash zsh; do
+    profile=bash_profile
+    [[ "$shell" != zsh ]] || profile=zprofile
+    run env -i HOME="$HOME" PATH=/usr/bin:/bin "$shell" -lc 'printf "%s\n%s\n" "$APP_LOADED" "$PATH"'
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "$profile" ]
+    [[ "${lines[1]}" == "$HOME/.dotfiles/bin:$HOME/app/bin:"* ]]
+  done
+}
+
 @test "shell files never hard-code a user's home directory" {
   # Comment lines may show example paths; code must use $HOME.
   run bash -c 'cd "$1" || exit 2

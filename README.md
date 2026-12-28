@@ -640,11 +640,23 @@ bin/dot-update    # pull main, then update packages, runtimes and AI tools; rest
 make check        # run syntax, lint, tests, and AI config validation
 ```
 
-`bin/dot-update` fast-forwards the checkout first. It stops before changing
-anything when the checkout is not on `main` or has uncommitted changes to
-tracked files. It then runs the pulled `bin/dot-install`, which runs `nvim --headless "+Lazy!
-restore" +qa` — this restores plugins to match `config/nvim/lazy-lock.json`
-exactly. It never advances the lockfile itself.
+`bin/dot-update` fast-forwards the checkout first. It stops if the checkout isn't
+on `main` or has tracked changes other than unstaged edits to the two login
+profiles. It then runs the pulled `bin/dot-install`, which runs
+`nvim --headless "+Lazy! restore" +qa` to restore plugins to the tracked
+`config/nvim/lazy-lock.json`. It never advances the lockfile itself.
+
+Put machine-specific login settings in `~/.zprofile.local` for zsh or
+`~/.bash_profile.local` for Bash. The managed profiles source these files if
+present. The local files aren't tracked.
+
+Apps such as Docker Desktop may append PATH lines to `~/.zprofile` or
+`~/.bash_profile`. Those paths are symlinks to tracked files. If `dot-update`
+warns about either file, run `git diff HEAD -- core/shell/` from the checkout.
+Move only your local lines into the corresponding `.local` file, then restore
+the tracked file after checking that you've saved what you need. An update can proceed without moving
+the lines if Git can keep the edits in place. If Git refuses the pull because
+upstream also changed the profile, move the lines and rerun `bin/dot-update`.
 
 Run `make check` before pushing changes. Installer tests use temporary home
 directories and stubbed commands, so they verify behavior without changing the

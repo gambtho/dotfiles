@@ -116,6 +116,54 @@ run_fish() {
     "$REPO_ROOT/tools/kubernetes/k8s.plugin.zsh" "$REPO_ROOT/work/k8s-aliases.zsh")
 }
 
+@test "fish and zsh Git helpers pass the same arguments to Git" {
+  [[ -n "$FISH_BIN" ]] || skip "fish is not installed"
+  stub_command git '
+    if [[ "$1" == symbolic-ref ]]; then echo refs/heads/current; exit; fi
+    printf "<%s>" "$@"
+    printf "\n"
+  '
+
+  local helper prefix argc expected args script
+  for argc in 0 1 3; do
+    case "$argc" in
+      0)
+        args=
+        expected='<current>'
+        ;;
+      1)
+        args='topic'
+        expected='<topic>'
+        ;;
+      3)
+        args='topic "arg with spaces" --dry-run'
+        expected='<topic><arg with spaces><--dry-run>'
+        ;;
+    esac
+    while read -r helper prefix; do
+      script="$helper $args"
+      case "$helper" in
+        ggpnp) prefix="<pull><origin>$expected"$'\n'"<push><origin>$expected" ;;
+        *) prefix="$prefix$expected" ;;
+      esac
+      run_fish -c "set -p fish_function_path '$REPO_ROOT/core/fish/functions'; $script"
+      [ "$status" -eq 0 ]
+      [ "$output" = "$prefix" ]
+      run zsh -dfc 'compdef() { :; }; is-at-least() { return 1; }; source "$1"; eval "$2"' \
+        _ "$REPO_ROOT/tools/git.plugin.zsh" "$script"
+      [ "$status" -eq 0 ]
+      [ "$output" = "$prefix" ]
+    done <<'HELPERS'
+ggl <pull><origin>
+ggu <pull><--rebase><origin>
+ggp <push><origin>
+ggf <push><--force><origin>
+ggfl <push><--force-with-lease><origin>
+ggpnp
+HELPERS
+  done
+}
+
 @test "fish gclean deletes merged branches and keeps main, unmerged and checked-out ones" {
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
   local repo="$TEST_ROOT/gclean"

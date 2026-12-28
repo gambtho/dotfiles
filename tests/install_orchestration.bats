@@ -81,12 +81,13 @@ make_update_fixture() {
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
   UPSTREAM="$TEST_ROOT/upstream"
   CHECKOUT="$TEST_ROOT/checkout"
-  mkdir -p "$UPSTREAM/bin" "$UPSTREAM/libexec/lib"
+  mkdir -p "$UPSTREAM/bin" "$UPSTREAM/libexec/lib" "$UPSTREAM/core/shell"
+  cp "$REPO_ROOT/core/shell/"{zprofile,bash_profile}.symlink "$UPSTREAM/core/shell/"
   git -C "$UPSTREAM" init -q -b main
   cp "$REPO_ROOT/bin/dot-update" "$UPSTREAM/bin/dot-update"
   cp "$REPO_ROOT/libexec/lib/tool-path.sh" "$UPSTREAM/libexec/lib/tool-path.sh"
   write_fixture_installer old
-  git -C "$UPSTREAM" add bin libexec
+  git -C "$UPSTREAM" add bin libexec core/shell
   git -C "$UPSTREAM" commit -qm old
   git clone -q "$UPSTREAM" "$CHECKOUT"
   write_fixture_installer new
@@ -131,6 +132,61 @@ write_fixture_installer() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"detached HEAD"* ]]
   [ "$(git -C "$CHECKOUT" rev-parse HEAD)" = "$before" ]
+}
+
+@test "dot-update tells where to move profile edits and leaves them in place on a non-overlapping update" {
+  make_update_fixture
+  local profile
+  for profile in zprofile bash_profile; do
+    ln -s "$CHECKOUT/core/shell/$profile.symlink" "$HOME/.$profile"
+    printf 'export APP_PATH=app\n' >>"$HOME/.$profile"
+  done
+
+  run bash "$CHECKOUT/bin/dot-update" marker
+  [ "$status" -eq 37 ]
+  [[ "$output" == *'new:<marker>'* ]]
+  [ "$(git -C "$CHECKOUT" rev-parse HEAD)" = "$(git -C "$UPSTREAM" rev-parse HEAD)" ]
+  for profile in zprofile bash_profile; do
+    [[ "$output" == *"Move your local lines from ~/.$profile to ~/.$profile.local"* ]]
+    grep -qx 'export APP_PATH=app' "$HOME/.$profile"
+    [ ! -e "$HOME/.$profile.local" ]
+  done
+}
+
+@test "dot-update refuses to pull over an overlapping profile edit or with a staged profile" {
+  make_update_fixture
+  local profile=core/shell/zprofile.symlink before
+  before=$(git -C "$CHECKOUT" rev-parse HEAD)
+  printf '# upstream edit\n' >>"$UPSTREAM/$profile"
+  git -C "$UPSTREAM" commit -qam profile
+  printf '# local edit\n' >>"$CHECKOUT/$profile"
+  git -C "$CHECKOUT" config merge.autostash true
+  git -C "$CHECKOUT" config pull.autostash true
+
+  run bash "$CHECKOUT/bin/dot-update" marker
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'Move your local lines from ~/.zprofile to ~/.zprofile.local'* ]]
+  [[ "$output" == *'would be overwritten'* ]]
+  [[ "$output" != *'new:<marker>'* ]]
+  [ "$(git -C "$CHECKOUT" rev-parse HEAD)" = "$before" ]
+  grep -qx '# local edit' "$CHECKOUT/$profile"
+
+  git -C "$CHECKOUT" add "$profile"
+  run bash "$CHECKOUT/bin/dot-update" marker
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'Move your local lines from ~/.zprofile to ~/.zprofile.local'* ]]
+  [[ "$output" == *'uncommitted changes'* ]]
+  [[ "$output" != *'new:<marker>'* ]]
+  [ "$(git -C "$CHECKOUT" rev-parse HEAD)" = "$before" ]
+  [ "$(git -C "$CHECKOUT" diff --cached --name-only)" = "$profile" ]
+
+  tail -n 1 "$CHECKOUT/$profile" >"$HOME/.zprofile.local"
+  git -C "$CHECKOUT" restore --source=HEAD --staged --worktree -- "$profile"
+  run bash "$CHECKOUT/bin/dot-update" marker
+  [ "$status" -eq 37 ]
+  [[ "$output" == *'new:<marker>'* ]]
+  grep -qx '# local edit' "$HOME/.zprofile.local"
+  grep -qx '# upstream edit' "$CHECKOUT/$profile"
 }
 
 # The bad order seen over plain SSH: the pull removes the files old Claude skill
