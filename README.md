@@ -905,12 +905,11 @@ It changes these things, and is safe to run again:
   The rules go in `/etc/pam.d/common-password`, which Intune reads, and
   `system-auth` includes it. If any of these files isn't what it expects, it changes none
   of them. Each file it changes is first copied to `<file>.dotfiles-backup-<time>`.
-- **KWallet:** the broker saves its sign-in in a wallet named `login`. Create that
-  wallet in KWalletManager when asked, then run the command again. Your default
-  wallet stays the same, but `gh` prefers a `login` wallet, so you'll need to run
-  `gh auth login` once more. Unlock the wallet first, because `gh` can save its
-  token in a plain text file when it can't reach a wallet, then check that
-  `gh auth status` says `(keyring)`.
+- **KWallet:** the broker saves its sign-in in the wallet that goes by the name
+  `login`. That name is given to your default wallet, which KDE unlocks when you
+  sign in if both use the same password. Don't create a separate wallet called
+  `login`: KDE would ask for its passphrase each time you sign in, and `gh` would
+  look there for its token. If you already have one, it's kept and used.
 - **Defender:** installs `mdatp-bin` from the AUR and starts it. Microsoft doesn't
   support it on Arch.
 
@@ -921,8 +920,8 @@ These steps stay yours:
    with `sudo python3`. Never commit it.
 
 `make microsoft-corporate-check` then reports every part without changing
-anything. KWallet may unlock only the default wallet when you log in; if the
-check says the login wallet is locked, unlock it so Intune can check in.
+anything. If it says the broker's wallet is locked, unlock it in KWalletManager so
+Intune can check in.
 
 If a background check-in failed, start one now instead of waiting for the next:
 
