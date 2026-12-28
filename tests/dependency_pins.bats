@@ -363,11 +363,11 @@ case "$url" in
   *jdx/mise*) tag "$MISE_VERSION" ;;
   *kubernetes-sigs/krew*) tag "$KREW_VERSION" ;;
   *mikefarah/yq*) tag "$YQ_VERSION" ;;
-  *shuv1337/rex-rune*) tag "$REX_RUNE_VERSION" ;;
   *equalsraf/win32yank*) tag "$WIN32YANK_VERSION" ;;
   *ryanoasis/nerd-fonts*) tag "$NERD_FONTS_VERSION" ;;
   *herdrdev/herdr*) exit 99 ;;
   *blob.superlogical.com/api/releases/rex/stable*) printf '{"version":"%s"}\n' "$REX_VERSION" ;;
+  *shuv1337/rex-rune*) tag "$REX_RUNE_VERSION" ;;
   *astral-sh/uv*) tag "$UV_VERSION" ;;
   *neovim/neovim*) tag "v$NVIM_VERSION" ;;
   *tree-sitter/tree-sitter*) tag "v$TREE_SITTER_VERSION" ;;
