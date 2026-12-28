@@ -254,7 +254,8 @@ link_fish() {
   ' _ "$REPO_ROOT"
   [ "$status" -eq 0 ]
   assert_symlink_target "$directory/config.fish" "$REPO_ROOT/core/fish/config.fish"
-  [ ! -e "$directory/local.fish" ] && [ ! -L "$directory/local.fish" ]
+  [ ! -L "$directory/local.fish" ]
+  [ ! -e "$directory/local.fish" ]
   cat "$directory"/config.fish.backup* | grep -qx 'source distro'
 }
 
