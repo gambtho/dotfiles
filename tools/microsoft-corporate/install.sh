@@ -275,26 +275,31 @@ wallet_alias() {
   busctl --user call "${SECRETS[@]}" ReadAlias s "$1" 2>/dev/null | sed -n 's/^o "\(.*\)"$/\1/p' || true
 }
 
-wallet_exists() {
-  [[ "$(busctl --user get-property "${SECRETS[@]}" Collections 2>/dev/null)" == *"\"$1\""* ]]
-}
-
 # The broker saves its sign-in in whichever wallet is named "login", a name
 # KWallet doesn't have by default. Give it to the default wallet: that one opens
 # at sign-in, while a separate wallet asks for its passphrase every time. One that
 # already exists is kept, because it may hold a sign-in.
 configure_wallet() {
-  local wallet=$LOGIN_WALLET
+  local wallet=$LOGIN_WALLET wallets login default
   if [[ "$(busctl --user --acquired list 2>/dev/null | awk '$1 == "org.freedesktop.secrets" { print $3 }')" != ksecretd ]]; then
     log_warning "KWallet isn't handling saved passwords in this session, so the broker's wallet was not set up."
     return 0
   fi
-  if [[ "$(wallet_alias login)" == /org/* ]]; then
+  # A lookup that failed must not pass for a missing wallet: the name could then
+  # move away from the wallet that holds the sign-in. An unset name reads as "/".
+  wallets=$(busctl --user get-property "${SECRETS[@]}" Collections 2>/dev/null) || wallets=""
+  login=$(wallet_alias login)
+  default=$(wallet_alias default)
+  if [[ "$wallets" != "ao "* || "$login" != /* || "$default" != /* ]]; then
+    log_warning "KWallet didn't answer, so the broker's wallet was not changed. Run make microsoft-corporate again."
+    return 1
+  fi
+  if [[ "$login" != / ]]; then
     return 0
   fi
-  if ! wallet_exists "$wallet"; then
-    wallet=$(wallet_alias default)
-    if [[ "$wallet" != /org/* ]] || ! wallet_exists "$wallet"; then
+  if [[ "$wallets" != *"\"$wallet\""* ]]; then
+    wallet=$default
+    if [[ "$wallets" != *"\"$wallet\""* ]]; then
       log_warning "KWallet has no default wallet yet. Create one named 'kdewallet' in KWalletManager with your sign-in password, then run make microsoft-corporate again."
       return 0
     fi

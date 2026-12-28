@@ -37,7 +37,7 @@ corporate() {
         *--acquired*) printf "org.freedesktop.secrets 1 %s\n" "$OWNER" ;;
         *"ReadAlias s default") printf "o \"%s\"\n" "$DEFAULT_ALIAS" ;;
         *ReadAlias*) printf "o \"%s\"\n" "$LOGIN_ALIAS" ;;
-        *Collections*) printf "ao 1 %s\n" "$WALLETS" ;;
+        *Collections*) [[ "$WALLETS" != fails ]] && printf "ao 1 %s\n" "$WALLETS" ;;
         *) printf "busctl %s\n" "$*" >>"$CALLS" ;;
       esac
     }
@@ -238,6 +238,14 @@ PASSWORD required pam_ldap.so"
   WALLETS='"/org/freedesktop/secrets/collection/kdewallet" "/org/freedesktop/secrets/collection/login"' corporate configure_wallet
   [ "$status" -eq 0 ]
   [ "$(cat "$CALLS")" = "$call/login" ]
+}
+
+@test "a KWallet lookup that fails changes nothing and is reported" {
+  local lookup
+  for lookup in WALLETS=fails LOGIN_ALIAS= DEFAULT_ALIAS=; do
+    (export "${lookup?}" && corporate configure_wallet &&
+      [ "$status" -ne 0 ] && [ ! -s "$CALLS" ] && [[ "$output" == *"KWallet didn't answer"* ]])
+  done
 }
 
 @test "without a default wallet nothing is named and the next step is given" {
