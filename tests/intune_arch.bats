@@ -12,6 +12,7 @@ setup() {
   export WSL_RUN_DIR="$TEST_ROOT/no-wsl"
   # INSTALLED: packages pacman -Q reports. DOWN: a pattern of failing calls.
   export INSTALLED="gnome-keyring libsecret microsoft-edge-stable-bin microsoft-identity-broker-bin intune-portal-bin" DOWN=none LOAD_STATE=loaded
+  export LAST_CHECK_IN='Mon 2026-12-28 11:20:16 EST'
   export BUS_NAMES='org.freedesktop.secrets 1739 ksecretd'
 }
 
@@ -27,7 +28,7 @@ run_work() {
     sudo() { "$@"; }
     systemctl() {
       printf "systemctl %s\n" "$*" >>"$CALLS"
-      if [[ "$1" == show ]]; then printf "%s\n" "$LOAD_STATE"; elif [[ "$1" == is-failed ]]; then [[ "$DOWN" == device-broker ]]; else [[ "$*" != *$DOWN* ]]; fi
+      if [[ "$*" == "--user show"* ]]; then printf "%s\n" "$LAST_CHECK_IN"; elif [[ "$1" == show ]]; then printf "%s\n" "$LOAD_STATE"; elif [[ "$*" == "--user is-failed"* ]]; then [[ "$DOWN" == check-in ]]; elif [[ "$1" == is-failed ]]; then [[ "$DOWN" == device-broker ]]; else [[ "$*" != *$DOWN* ]]; fi
     }
     busctl() { [[ "$*" == *--acquired* ]] && printf "%s\n" "$BUS_NAMES"; }
     work_main
@@ -37,7 +38,7 @@ run_work() {
 @test "Arch work setup installs Intune and enables only its socket and timer" {
   run_work Arch
   [ "$status" -eq 0 ]
-  [ "$(grep -v " is-" "$CALLS" | grep -v "user is-")" = "package gnome-keyring
+  [ "$(grep -v " is-" "$CALLS" | grep -vE "user (is-|show)")" = "package gnome-keyring
 package libsecret
 package microsoft-edge-stable-bin
 package microsoft-identity-broker-bin
@@ -118,6 +119,25 @@ kubectl plugins" ]
   [ "$status" -eq 0 ]
   [[ "$output" == *"Could not start intune-agent.timer"* ]]
   [[ "$output" == *"make intune-check"* ]]
+}
+
+@test "a failed background check-in is reported although its timer is active" {
+  DOWN=check-in
+  run_work Arch
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"intune-agent.timer is active"* ]]
+  [[ "$output" == *"The last background Intune check-in failed"* ]]
+  [[ "$output" == *"a check failed"* ]]
+  DOWN=none
+  run_work Arch
+  [[ "$output" == *"The last background Intune check-in didn't fail"* ]]
+  [[ "$output" != *"a check failed"* ]]
+  # After a restart systemd no longer knows, so no result is claimed.
+  LAST_CHECK_IN=
+  run_work Arch
+  [[ "$output" == *"Unknown: no background Intune check-in has finished"* ]]
+  [[ "$output" != *"didn't fail"* ]]
+  [[ "$output" != *"a check failed"* ]]
 }
 
 @test "a failed identity broker is reported" {

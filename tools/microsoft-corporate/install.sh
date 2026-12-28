@@ -5,6 +5,7 @@
 #   builds the identity broker 3.0.4, for security key sign-in;
 #   adds an Intune launcher that starts the Portal with the os-release file the
 #     Intune package ships;
+#   gives Intune's background check-ins that same file;
 #   enforces the password rules in PAM, in the file Intune reads;
 #   gives KWallet's "login" wallet the name the broker looks for;
 #   installs Microsoft Defender for Endpoint.
@@ -20,6 +21,7 @@ source "$CORPORATE_DIR/../../work/intune.sh"
 
 BROKER=microsoft-identity-broker-bin
 LAUNCHER="$HOME/.local/share/applications/intune-portal.desktop"
+AGENT_OVERRIDE="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/intune-agent.service.d/os-release.conf"
 # Tests replace these system paths.
 ETC="${MICROSOFT_CORPORATE_ETC:-/etc}"
 PAM_MODULES="${MICROSOFT_CORPORATE_PAM_MODULES:-/usr/lib/security}"
@@ -74,6 +76,50 @@ install_launcher() {
   elif ! cmp -s "$CORPORATE_DIR/intune-portal.desktop" "$LAUNCHER"; then
     log_warning "Leaving your own $LAUNCHER unchanged; compare it with $CORPORATE_DIR/intune-portal.desktop."
   fi
+}
+
+# ── Background check-ins ─────────────────────────────────────────────────────
+
+# The package replaces only /usr/lib/os-release for the agent. That is enough on
+# Arch, where /etc/os-release links to it, but CachyOS makes that a file of its
+# own, so the agent reports "cachyos" with no version and gets HTTP 400. The
+# drop-in covers both files for the agent alone; the system's stay as they are.
+install_agent_override() {
+  if [[ ! -e "$AGENT_OVERRIDE" && ! -L "$AGENT_OVERRIDE" ]]; then
+    install -Dm644 "$CORPORATE_DIR/intune-agent-os-release.conf" "$AGENT_OVERRIDE" || return
+  elif ! cmp -s "$CORPORATE_DIR/intune-agent-os-release.conf" "$AGENT_OVERRIDE"; then
+    log_warning "Leaving your own $AGENT_OVERRIDE unchanged; compare it with $CORPORATE_DIR/intune-agent-os-release.conf."
+  fi
+  systemctl --user daemon-reload
+}
+
+# What systemd has loaded for the next check-in, whichever file sets it: exactly
+# the package's file over /etc/os-release, with or without mount flags after it.
+# Where that is Arch's link, the package's own override already reaches it.
+agent_override_active() {
+  local paths bind=/opt/microsoft/intune/share/os-release
+  paths=$(systemctl --user show --property=BindReadOnlyPaths --value intune-agent.service 2>/dev/null) || return 1
+  if [[ " $paths " == *" $bind:/etc/os-release"[\ :]* ]]; then
+    return 0
+  fi
+  case "$(readlink "$ETC/os-release")" in
+    ../usr/lib/os-release | /usr/lib/os-release) [[ " $paths " == *" $bind:/usr/lib/os-release"[\ :]* ]] ;;
+    *) return 1 ;;
+  esac
+}
+
+check_agent_override() {
+  local fix="run make microsoft-corporate"
+  if agent_override_active; then
+    log_success "Background check-ins are set to use the Intune package's os-release file"
+    return 0
+  fi
+  # Setup keeps a different file, so running it again wouldn't help.
+  if [[ -e "$AGENT_OVERRIDE" || -L "$AGENT_OVERRIDE" ]] && ! cmp -s "$CORPORATE_DIR/intune-agent-os-release.conf" "$AGENT_OVERRIDE"; then
+    fix="add the lines in $CORPORATE_DIR/intune-agent-os-release.conf to your own $AGENT_OVERRIDE, then run systemctl --user daemon-reload"
+  fi
+  log_warning "Background check-ins aren't set to use the Intune package's os-release file, so Intune can reject them; $fix"
+  FAILED=1
 }
 
 # ── Password rules ───────────────────────────────────────────────────────────
@@ -317,6 +363,8 @@ check_corporate() {
   ok=0 && { cmp -s "$CORPORATE_DIR/intune-portal.desktop" "$LAUNCHER" || ok=1; }
   report "$ok" "The Intune launcher is installed" "The Intune launcher is missing or different: $LAUNCHER"
 
+  check_agent_override
+
   ok=0 && { passwords_configured || ok=1; }
   report "$ok" "The password rules are enforced for regular accounts (systemd-homed accounts have their own)" "The password rules are not fully set up"
 
@@ -353,8 +401,9 @@ apply_corporate() {
     printf 'Run this as your own user, not root.\n' >&2
     return 1
   fi
-  # The broker comes first: the basic setup would install the AUR's older one.
-  for step in install_packages install_broker setup_intune install_launcher configure_passwords configure_wallet install_defender; do
+  # The broker comes first: the basic setup would install the AUR's older one. That
+  # setup also starts the agent's timer, so the agent's override goes before it.
+  for step in install_packages install_broker install_agent_override setup_intune install_launcher configure_passwords configure_wallet install_defender; do
     if ! "$step"; then
       log_warning "$step did not finish."
       status=1
