@@ -118,6 +118,33 @@ password required pam_unix.so"
   [ "$status" -eq 0 ]
 }
 
+@test "an enforcing value that isn't clearly on is refused" {
+  local value
+  for value in '0\r' '00' '-0' 'yes' '1 0'; do
+    printf "enforcing = $value\n" >"$ETC/security/pwquality.conf"
+    refuses
+  done
+  printf 'enforcing = 1\r\n' >"$ETC/security/pwquality.conf"
+  corporate configure_passwords
+  [ "$status" -eq 0 ]
+}
+
+@test "indented password rules are all replaced" {
+  write_system_auth '-password  [success=1 default=ignore]  pam_systemd_home.so
+  password   required   pam_unix.so          try_first_pass nullok shadow
+	password   optional   pam_permit.so'
+  corporate 'configure_passwords && passwords_configured'
+  [ "$status" -eq 0 ]
+  [ "$(grep -c password "$ETC/pam.d/system-auth")" -eq 2 ]
+  ! grep -q 'nullok' "$ETC/pam.d/system-auth"
+}
+
+@test "a password rule in capitals is noticed and refused" {
+  write_system_auth "$STOCK_PASSWORDS
+PASSWORD required pam_ldap.so"
+  refuses
+}
+
 @test "a link in /etc hides the packaged drop-in, even when it is broken" {
   local etc_d="$ETC/security/pwquality.conf.d" lib_d="$MICROSOFT_CORPORATE_PAM_MODULES/pwquality.conf.d" target
   mkdir -p "$etc_d" "$lib_d"

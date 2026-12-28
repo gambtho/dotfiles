@@ -868,14 +868,17 @@ It changes these things, and is safe to run again:
 - **Intune launcher:** starts the Portal with the same bundled `os-release` file
   the services use. Without it, enrollment on CachyOS fails with an HTTP 400 error.
 - **Password rules:** new passwords need 12 characters with a digit, a lowercase
-  letter, an uppercase letter and a symbol. Your current password isn't changed.
+  letter, an uppercase letter and a symbol. Your current password isn't changed,
+  and accounts managed by `systemd-homed` keep their own rules.
   The rules go in `/etc/pam.d/common-password`, which Intune reads, and
   `system-auth` includes it. If any of these files isn't what it expects, it changes none
   of them. Each file it changes is first copied to `<file>.dotfiles-backup-<time>`.
 - **KWallet:** the broker saves its sign-in in a wallet named `login`. Create that
   wallet in KWalletManager when asked, then run the command again. Your default
   wallet stays the same, but `gh` prefers a `login` wallet, so you'll need to run
-  `gh auth login` once more.
+  `gh auth login` once more. Unlock the wallet first, because `gh` can save its
+  token in a plain text file when it can't reach a wallet, then check that
+  `gh auth status` says `(keyring)`.
 - **Defender:** installs `mdatp-bin` from the AUR and starts it. Microsoft doesn't
   support it on Arch.
 

@@ -81,7 +81,9 @@ install_launcher() {
 # A PAM file's rules, without comments, blank lines or column spacing.
 pam_rules() { awk '!/^[[:space:]]*(#|$)/ { $1 = $1; print }' "$1"; }
 
-password_rules() { pam_rules "$1" | grep -E '^-?password ' || true; }
+password_rules() { pam_rules "$1" | grep -iE '^-?password ' || true; }
+
+other_rules() { pam_rules "$1" | grep -viE '^-?password ' || true; }
 
 STOCK_PASSWORD_RULES='-password [success=1 default=ignore] pam_systemd_home.so
 password required pam_unix.so try_first_pass nullok shadow
@@ -108,14 +110,18 @@ pwquality_files() {
 pwquality_value() {
   local file files=()
   while IFS= read -r file; do files+=("$file"); done < <(pwquality_files)
-  awk -v key="$1" '{ sub(/#.*/, ""); sub(/=/, " ") } tolower($1) == key { value = $2 } END { print value }' "${files[@]}"
+  # Like the library, count every kind of whitespace, such as a Windows line ending.
+  awk -v key="$1" '{ sub(/#.*/, ""); sub(/=/, " "); gsub(/[[:space:]]+/, " "); gsub(/^ | $/, "") }
+    tolower($1) == key { value = substr($0, length($1) + 2) }
+    END { print value }' "${files[@]}"
 }
 
-# With enforcing set to zero, PAM only warns about a weak password.
+# With enforcing set to zero, PAM only warns about a weak password. Anything but
+# a plain nonzero number is refused too, rather than guessed at.
 passwords_enforced() {
   local value
   value=$(pwquality_value enforcing) || return
-  [[ ! "$value" =~ ^[+-]?0+$ ]]
+  [[ -z "$value" || ("$value" =~ ^[0-9]+$ && ! "$value" =~ ^0+$) ]]
 }
 
 # Replace a system file in one step, so PAM never sees half of it. The caller has
@@ -163,7 +169,7 @@ configure_passwords() {
       ;;
   esac
   if ! passwords_enforced; then
-    log_warning "libpwquality is set to warn about weak passwords, not refuse them (enforcing = 0); password settings were not changed."
+    log_warning "libpwquality's 'enforcing' setting doesn't clearly refuse weak passwords; password settings were not changed."
     return 1
   fi
   for rule in "${PASSWORD_RULES[@]}"; do
@@ -177,6 +183,16 @@ configure_passwords() {
   done
 
   work=$(mktemp -d) || return
+  if [[ "$edit_auth" == true ]]; then
+    # Only the password rules change; every other line stays as it was.
+    awk '/^[[:space:]]*-?password[[:space:]]/ { if (!done++) print "password   include                     common-password"; next } { print }' \
+      "$auth" >"$work/auth" || return
+    if [[ "$(password_rules "$work/auth")" != "password include common-password" ||
+      "$(other_rules "$work/auth")" != "$(other_rules "$auth")" ]]; then
+      log_warning "Couldn't work out a safe change to $auth; password settings were not changed."
+      return 1
+    fi
+  fi
   time=$(date +%Y%m%d-%H%M%S)
   if ((${#missing[@]})); then
     { cat "$quality" && printf '\n# Added by dotfiles: tools/microsoft-corporate\n' && printf '%s\n' "${missing[@]}"; } >"$work/quality" || return
@@ -186,9 +202,6 @@ configure_passwords() {
     replace_system_file "$CORPORATE_DIR/common-password.pam" "$common" "$time" || return
   fi
   if [[ "$edit_auth" == true ]]; then
-    # Only the password rules change; every other line stays as it was.
-    awk '/^-?password[[:space:]]/ { if (!done++) print "password   include                     common-password"; next } { print }' \
-      "$auth" >"$work/auth" || return
     replace_system_file "$work/auth" "$auth" "$time" || return
   fi
 }
@@ -227,7 +240,7 @@ configure_wallet() {
   fi
   if ! login_wallet_exists; then
     log_warning "Create a wallet named exactly 'login' in KWalletManager, then run make microsoft-corporate again."
-    log_info "gh saves to that wallet once it exists, so expect to run 'gh auth login' again."
+    log_info "gh uses that wallet once it exists. With it unlocked, run 'gh auth login' again, then check that 'gh auth status' says (keyring)."
     return 0
   fi
   busctl --user call "${SECRETS[@]}" SetAlias so login "$LOGIN_WALLET" >/dev/null
@@ -300,7 +313,7 @@ check_corporate() {
   report "$ok" "The Intune launcher is installed" "The Intune launcher is missing or different: $LAUNCHER"
 
   ok=0 && { passwords_configured || ok=1; }
-  report "$ok" "The password rules are enforced" "The password rules are not fully set up"
+  report "$ok" "The password rules are enforced for regular accounts (systemd-homed accounts have their own)" "The password rules are not fully set up"
 
   default=$(wallet_alias default)
   login=$(wallet_alias login)
