@@ -707,10 +707,10 @@ setup() {
     and $bash["*doas *"] == "deny"
     and ([$keys[] | select(startswith("*rm "))] == [])
     # Patterns have no word boundary, so each one before a command is spelled out:
-    # shell syntax, quotes, literal \\n and \\t, the "-" of a make recipe, and GNU rm names.
+    # shell syntax (an empty ${X}, $1 or $* leaves plain rm), quotes, literal \\n and \\t, the "-" of a make recipe, and GNU rm names.
     and ([
       ("", ("* ", "*\t", "*\n", "*/", "*\\", "*\u0027", "*\"", "*`", "*(", "*)", "*{", "*[", "*<", "*;", "*&", "*|",
-        "*!", "*=", "*:", "*@", "*+", "*$", "*%", "*\\n", "*\\t", "*\t-", "*\\t-", "*g", "*gnu", "*s")) as $before
+        "*!", "*=", "*:", "*@", "*+", "*$", "*%", "*}", "*$?", "*&-", "*\\n", "*\\t", "*\t-", "*\\t-", "*g", "*gnu", "*s")) as $before
       | ("rm *-*r* /*", "rm *-*R* /*", "rm /* *-*r*", "rm /* *-*R*") as $form
       | ($before + $form)
       | . as $rule
