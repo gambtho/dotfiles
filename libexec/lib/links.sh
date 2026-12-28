@@ -233,6 +233,12 @@ link_fish_config() {
     # -n: an overlapping run may have just put your settings there, and replaced
     # config.fish with the managed link this would then move over them.
     [[ -z "$moved_to" ]] || mv -n -- "$destination" "$moved_to" || true
+    # Look at what moved, not at what was there before: if that run linked the
+    # managed config first, this moved the link, and local.fish would load itself.
+    if [[ -L "$moved_to" ]] && ! fish_config_is_yours "$moved_to" "$source" ""; then
+      rm -f -- "$moved_to"
+      moved_to=""
+    fi
     if fish_config_is_yours "$destination" "$source" "$directory/local.fish"; then
       log_warning "$destination and local.fish both exist; merge them into local.fish, then re-run make relink."
       SKIPPED_DESTINATIONS+=("$destination")

@@ -235,6 +235,29 @@ link_fish() {
   [ "$(cat "$directory/local.fish")" = 'set -g mine 1' ]
 }
 
+@test "a managed link made by an overlapping run never becomes local.fish" {
+  local directory="$HOME/.config/fish"
+  mkdir -p "$directory"
+  printf 'source distro\n' | tee "$TEST_ROOT/skel.fish" >"$directory/config.fish"
+  # The other run finishes after this one saw the distro default.
+  run env HOME="$HOME" FISH_SKEL_CONFIG="$TEST_ROOT/skel.fish" bash -c '
+    source "$1/libexec/common.sh"
+    SKIPPED_DESTINATIONS=()
+    cmp() {
+      if [[ -z "${raced:-}" ]]; then
+        raced=1
+        (link_fish_config "$root" "$home")
+      fi
+      command cmp "$@"
+    }
+    link_fish_config "$1" "$HOME"
+  ' _ "$REPO_ROOT"
+  [ "$status" -eq 0 ]
+  assert_symlink_target "$directory/config.fish" "$REPO_ROOT/core/fish/config.fish"
+  [ ! -e "$directory/local.fish" ] && [ ! -L "$directory/local.fish" ]
+  cat "$directory"/config.fish.backup* | grep -qx 'source distro'
+}
+
 # Args: OS, current login shell, profile, installer arguments.
 run_login_shell() {
   local system="$TEST_ROOT/shells"
