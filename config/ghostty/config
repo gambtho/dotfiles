@@ -1,0 +1,12 @@
+# Ghostty reads this on Linux and macOS. Put machine-only settings in
+# ~/.config/ghostty/local, which this repo ignores.
+theme = TokyoNight Night
+font-family = CaskaydiaMono Nerd Font Mono
+font-size = 11
+window-padding-x = 8
+window-padding-y = 6
+
+# Remote machines usually lack Ghostty's terminfo entry, so ssh sends xterm-256color.
+shell-integration-features = ssh-env
+
+config-file = ?local

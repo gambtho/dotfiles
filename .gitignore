@@ -37,3 +37,6 @@ core/git/identity-owners.local
 # Machine-local work aliases and environment — employer-specific identifiers
 # never live in tracked files (see work/aliases.local.zsh.example).
 work/*.local.zsh
+
+# Machine-local Ghostty settings, included by config/ghostty/config.
+config/ghostty/local

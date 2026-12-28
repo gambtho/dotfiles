@@ -363,6 +363,7 @@ case "$url" in
   *jdx/mise*) tag "$MISE_VERSION" ;;
   *kubernetes-sigs/krew*) tag "$KREW_VERSION" ;;
   *mikefarah/yq*) tag "$YQ_VERSION" ;;
+  *shuv1337/rex-rune*) tag "$REX_RUNE_VERSION" ;;
   *equalsraf/win32yank*) tag "$WIN32YANK_VERSION" ;;
   *ryanoasis/nerd-fonts*) tag "$NERD_FONTS_VERSION" ;;
   *herdrdev/herdr*) exit 99 ;;
@@ -392,6 +393,7 @@ SCRIPT
   [[ "$output" == *"current artifact win32yank $WIN32YANK_VERSION"* ]]
   [[ "$output" != *"artifact herdr "* ]]
   [[ "$output" == *"current artifact rex $REX_VERSION"* ]]
+  [[ "$output" == *"current artifact rex-rune $REX_RUNE_VERSION"* ]]
   [[ "$output" == *"current artifact uv $UV_VERSION"* ]]
   [[ "$output" == *"current artifact neovim v$NVIM_VERSION"* ]]
   [[ "$output" == *"current artifact tree-sitter-cli v$TREE_SITTER_VERSION"* ]]

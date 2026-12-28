@@ -470,6 +470,24 @@ REX
   [[ "$output" == *"server version 1.0.1"* ]]
 }
 
+@test "rex restart expects a tailnet listener only where the service has one" {
+  local units="$HOME/.config/systemd/user"
+  stub_restart_rex
+  export REX_SESSIONS='[]' REX_STATUS='{"version":"1.0.1","listeners":["unix:///tmp/rex.sock"]}'
+  mkdir -p "$units"
+  printf '# A comment about tailnet listeners.\nExecStart=/x/rex server run\n' >"$units/rex.service"
+
+  run bash "$FIXTURE/libexec/rex" restart
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Rex restarted on 1.0.1; server is ready."* ]]
+
+  mkdir "$units/rex.service.d"
+  printf 'ExecStart=/x/rex server run --extra-listen tailnet://:7297\n' >"$units/rex.service.d/tailnet.conf"
+  run bash "$FIXTURE/libexec/rex" restart
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"tailnet listener did not answer"* ]]
+}
+
 @test "rex restart rejects unrelated available status as listener readiness" {
   stub_restart_rex
   export REX_SESSIONS='[]' \

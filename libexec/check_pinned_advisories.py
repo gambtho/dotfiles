@@ -282,6 +282,7 @@ def discover_manifest(
         "MISE_VERSION": ("GIT", "github.com/jdx/mise"),
         "KREW_VERSION": ("Go", "sigs.k8s.io/krew"),
         "YQ_VERSION": ("GIT", "github.com/mikefarah/yq"),
+        "REX_RUNE_VERSION": ("GIT", "github.com/shuv1337/rex-rune"),
         "WIN32YANK_VERSION": ("GIT", "github.com/equalsraf/win32yank"),
         "UV_VERSION": ("PyPI", "uv"),
         "NVIM_VERSION": ("GIT", "github.com/neovim/neovim"),

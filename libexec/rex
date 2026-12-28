@@ -159,8 +159,16 @@ valid_window_state() {
   ' <<<"$1" >/dev/null 2>&1
 }
 
+# A desktop's own service answers only on its local socket. Anywhere else,
+# including when there is no user unit to read, expect the tailnet listener.
+serves_only_socket() {
+  local unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+  [[ -f "$unit_dir/rex.service" ]] || return 1
+  [[ -z "$(grep -shE '^[^#].*(tailnet|tailscale)' "$unit_dir/rex.service" "$unit_dir"/rex.service.d/*.conf)" ]]
+}
+
 restart_rex() {
-  local sessions session_id label windows count status server_version ready=false
+  local sessions session_id label windows count status server_version ready=false listeners='server and tailnet listener are'
   for tool in jq systemctl; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool is needed to restart Rex."
   done
@@ -186,12 +194,16 @@ restart_rex() {
     }
   fi
 
+  if serves_only_socket; then
+    listeners='server is'
+  fi
   systemctl --user restart rex.service
   for _ in 1 2 3 4 5 6 7 8 9 10; do
     if server_version=$(env -u REX_SERVER "$HOME/.local/bin/rex" api call server.version 2>/dev/null) &&
       jq -e --arg version "$REX_VERSION" '(.rex_version // .version) == $version' <<<"$server_version" >/dev/null 2>&1 &&
       status=$(env -u REX_SERVER "$HOME/.local/bin/rex" server status --json 2>/dev/null) &&
-      jq -e '
+      jq -e --arg listeners "$listeners" '
+        $listeners == "server is" or
         ( [.. | strings | select(test("tailnet[^[:space:]]*:7297($|[/?#])"))] | length > 0 ) or
         (.tailscale.https.state? == "available")
       ' <<<"$status" >/dev/null 2>&1; then
@@ -201,7 +213,7 @@ restart_rex() {
     sleep 1
   done
   [[ "$ready" == true ]] || die "Rex restarted but server version $REX_VERSION or its tailnet listener did not answer."
-  printf 'Rex restarted on %s; server and tailnet listener are ready.\n' "$REX_VERSION"
+  printf 'Rex restarted on %s; %s ready.\n' "$REX_VERSION" "$listeners"
 }
 
 case "${1:-}" in
