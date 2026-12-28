@@ -95,6 +95,7 @@ class SecretScanTests(unittest.TestCase):
 class SandboxTests(unittest.TestCase):
     def setUp(self):
         self.home = Path('/home/person')
+        self.resolv = Path('/run/systemd/resolve/stub-resolv.conf')
         self.args = automation.sandbox_args(
             home=self.home,
             repo=Path('/state/repo'),
@@ -102,7 +103,7 @@ class SandboxTests(unittest.TestCase):
             agent_dir=Path('/state/agent'),
             guard=Path('/guard.ts'),
             node_root=self.home / '.local/share/mise/installs/node/1',
-            resolv=Path('/mnt/wsl/resolv.conf'),
+            resolv=self.resolv,
             pi_agent=self.home / '.pi/agent',
         )
 
@@ -118,6 +119,17 @@ class SandboxTests(unittest.TestCase):
             str(self.home / '.pi/agent/bin'),
             str(self.home / '.pi/agent/install'),
         ])
+
+    def test_resolver_symlink_target_is_bound_after_covering_tmpfs(self):
+        resolver = str(self.resolv)
+        mount = next(i for i, arg in enumerate(self.args)
+                     if self.args[i:i + 3] == ['--ro-bind', resolver, resolver])
+        # /etc's read-only bind preserves the host symlink; its target must
+        # remain visible after /run is made private.
+        self.assertIn('/etc', self.binds('--ro-bind'))
+        for i, arg in enumerate(self.args):
+            if arg == '--tmpfs' and self.resolv.is_relative_to(self.args[i + 1]):
+                self.assertLess(i, mount)
 
     def test_environment_is_cleared(self):
         self.assertEqual(self.args[1], '--clearenv')

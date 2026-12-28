@@ -261,8 +261,10 @@ def sandbox_args(
     for path in ("/usr", "/bin", "/lib", "/etc"):
         args += ["--ro-bind", path, path]
     args += ["--ro-bind-try", "/lib64", "/lib64"]
-    args += ["--ro-bind", str(resolv), str(resolv)]
     args += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run", "--tmpfs", str(home)]
+    # /etc preserves the resolv.conf symlink. Bind its target after hiding
+    # /run, where systemd-resolved keeps its stub configuration.
+    args += ["--ro-bind", str(resolv), str(resolv)]
     args += ["--ro-bind", str(pi_agent / "bin"), str(pi_agent / "bin")]
     args += ["--ro-bind", str(pi_agent / "install"), str(pi_agent / "install")]
     args += ["--ro-bind", str(node_root), str(node_root)]

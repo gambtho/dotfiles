@@ -160,10 +160,17 @@ agy_binary_current() {
   [[ "$(sha256_file "$dir/antigravity")" == "$expected" ]]
 }
 
+# Query the client only; no cluster or kubeconfig is needed.
+kubectl_on_channel() {
+  local output pattern='^Client Version: (v[0-9]+\.[0-9]+)\.[0-9]+([-+][^[:space:]]+)?([[:space:]]|$)'
+  output=$("$1" version --client 2>/dev/null) || return 1
+  [[ "$output" =~ $pattern && "${BASH_REMATCH[1]}" == "$KUBERNETES_CHANNEL" ]]
+}
+
 # What to do with one tool. Prints a state and, for some states, a version or path:
 #   current       ~/.local/bin/<name> links to this version's folder
 #   repair        this script installed the pinned path, but its contents drifted
-#   install       no ~/.local/bin/<name>, and lanes find no <name> elsewhere
+#   install       no ~/.local/bin/<name>, and no suitable tool on the lane PATH
 #   replace       ~/.local/bin/<name> links to another version this script installed
 #   newer         newer managed agy has an executable wrapper and matching fingerprint
 #   broken-newer  newer managed agy failed verification; do not downgrade it
@@ -172,7 +179,8 @@ agy_binary_current() {
 tool_state() {
   local name="$1" version="$2" link="$BIN_DIR/$1" target found
   if [[ ! -e "$link" && ! -L "$link" ]]; then
-    if found=$(PATH="$LANE_PATH" command -v "$name" 2>/dev/null); then
+    if found=$(PATH="$LANE_PATH" command -v "$name" 2>/dev/null) &&
+      { [[ "$name" != kubectl ]] || kubectl_on_channel "$found"; }; then
       echo "external $found"
     else
       echo install

@@ -1169,6 +1169,39 @@ stub_darwin() {
   [ "$("$HOME/.local/bin/az")" = "az $AZURE_CLI_VERSION" ]
 }
 
+@test "macOS installs pinned kubectl ahead of an out-of-channel system client" {
+  stub_darwin
+  export ARTIFACT_ARCH=arm64
+  local held_minor="${KUBERNETES_CHANNEL##*.}" other_minor other_version
+  for other_minor in "$((held_minor + 1))" "$((held_minor - 1))"; do
+    other_version="${KUBERNETES_CHANNEL%.*}.$other_minor.1"
+    printf '#!/bin/sh\ntest "$*" = "version --client" || exit 1\nprintf "Client Version: %s\\nKustomize Version: v5.7.1\\n"\n' "$other_version" >"$SYSTEM_BIN/kubectl"
+    chmod +x "$SYSTEM_BIN/kubectl"
+
+    run bash "$INSTALLER" --check
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"[dry-run] Would install kubectl $KUBECTL_VERSION."* ]]
+    [ ! -e "$HOME/.local/bin/kubectl" ]
+  done
+
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  run env PATH="$HOME/.local/bin:$LANE_WORKER_SYSTEM_PATH" kubectl
+  [ "$status" -eq 0 ]
+  [ "$output" = 'kubectl darwin arm64' ]
+  [[ "$("$SYSTEM_BIN/kubectl" version --client)" == "Client Version: $other_version"* ]]
+}
+
+@test "Linux leaves a kubectl from the held minor on the lane PATH" {
+  printf '#!/bin/sh\ntest "$*" = "version --client" || exit 1\nprintf "Client Version: %s.99+k3s1\\n"\n' "$KUBERNETES_CHANNEL" >"$SYSTEM_BIN/kubectl"
+  chmod +x "$SYSTEM_BIN/kubectl"
+
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"kubectl is already at $SYSTEM_BIN/kubectl; leaving it."* ]]
+  [ ! -e "$HOME/.local/bin/kubectl" ]
+}
+
 @test "kubectl follows the Kubernetes channel and the Azure CLI pin is exact" {
   source "$REPO_ROOT/config/versions.env"
   [[ "$KUBECTL_VERSION" == "$KUBERNETES_CHANNEL".* ]]

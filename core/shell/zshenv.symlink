@@ -19,7 +19,17 @@ done
 path=("${(@)path:#"$HOME/.local/bin"}")
 path=("${(@)path:#"$HOME/bin"}")
 if [[ "$managed_path" == true ]]; then
-  [[ -d "$HOME/.local/bin" ]] && path+=("$HOME/.local/bin")
+  if [[ -d "$HOME/.local/bin" ]]; then
+    if [[ "$OSTYPE" == darwin* ]]; then
+      # Keep the user bin ahead of /usr/local/bin in non-login lane shells,
+      # without moving the inherited Pi and gh entries.
+      local_bin_index=$(( ${path[(ie)/usr/local/bin]} - 1 ))
+      path=("${path[@]:0:$local_bin_index}" "$HOME/.local/bin" "${path[@]:$local_bin_index}")
+      unset local_bin_index
+    else
+      path+=("$HOME/.local/bin")
+    fi
+  fi
   [[ -d "$HOME/bin" ]] && path+=("$HOME/bin")
 else
   [[ -d "$HOME/bin" ]] && path=("$HOME/bin" $path)
