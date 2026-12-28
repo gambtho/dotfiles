@@ -159,12 +159,16 @@ valid_window_state() {
   ' <<<"$1" >/dev/null 2>&1
 }
 
-# A desktop's own service answers only on its local socket. Anywhere else,
-# including when there is no user unit to read, expect the tailnet listener.
+# A desktop's own service answers only on its local socket. Skip the tailnet
+# check only when that is certain: a personal or work machine (the VMs use the
+# server and worker profiles) whose whole unit, drop-ins from every directory
+# included, can be read and names no tailnet listener.
 serves_only_socket() {
-  local unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-  [[ -f "$unit_dir/rex.service" ]] || return 1
-  [[ -z "$(grep -shE '^[^#].*(tailnet|tailscale)' "$unit_dir/rex.service" "$unit_dir"/rex.service.d/*.conf)" ]]
+  local profile="" unit
+  [[ ! -f "$HOME/.dotfiles-profile" ]] || profile=$(tr -d '[:space:]' <"$HOME/.dotfiles-profile")
+  [[ "$profile" == personal || "$profile" == work ]] || return 1
+  unit=$(systemctl --user cat rex.service 2>/dev/null) && [[ -n "$unit" ]] || return 1
+  ! grep -qE '^[^#].*(tailnet|tailscale)' <<<"$unit"
 }
 
 restart_rex() {

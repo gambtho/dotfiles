@@ -17,9 +17,14 @@ BIN_DIR="$HOME/.local/bin"
 install_rex_server() {
   local unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
   bash "$ROOT/libexec/rex" install || return
-  [[ ! -e "$unit_dir/rex.service" || ! -e "$unit_dir/rex.socket" ]] || return 0
   if ! systemctl --user show --property=Version >/dev/null 2>&1; then
-    log_warning "No user session here. After signing in, run: rex server install --user"
+    log_warning "No user session here. After signing in, run dot-install again to set up the Rex server."
+    return 0
+  fi
+  if [[ -e "$unit_dir/rex.service" && -e "$unit_dir/rex.socket" ]]; then
+    # Possibly turned off on purpose, so say so rather than turn it back on.
+    systemctl --user is-active --quiet rex.socket || systemctl --user is-active --quiet rex.service ||
+      log_warning "The Rex server is off, so Rex Rune can't connect. To start it: systemctl --user enable --now rex.socket"
     return 0
   fi
   "$BIN_DIR/rex" --autostart=false server install --user
@@ -42,6 +47,8 @@ install_rex_rune() {
       return 0
       ;;
   esac
+  # Left by upstream's own installer, whose in-app updates would pass the pin.
+  rm -f -- "${XDG_DATA_HOME:-$HOME/.local/share}/rex-rune/install.json" || return
   if [[ "$("$BIN_DIR/rex-rune" --version 2>/dev/null)" == "rex-rune ${REX_RUNE_VERSION#v}" ]] &&
     [[ -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/dev.shuv.rex-rune.desktop" ]]; then
     log_info "Rex Rune $REX_RUNE_VERSION is installed."
@@ -68,13 +75,14 @@ make_ghostty_default() {
   if [[ -n "$current" && "$current" != org.kde.konsole.desktop ]]; then
     log_info "Keeping your default terminal: $current"
   else
-    kwriteconfig6 --file kdeglobals --group General --key TerminalApplication 'ghostty --gtk-single-instance=true' &&
-      kwriteconfig6 --file kdeglobals --group General --key TerminalService com.mitchellh.ghostty.desktop || return
     # Both terminals claim Ctrl+Alt+T. Leave a shortcut you changed alone.
     current=$(kreadconfig6 --file kglobalshortcutsrc --group services --group org.kde.konsole.desktop --key _launch) || return
     if [[ -z "$current" ]]; then
       kwriteconfig6 --file kglobalshortcutsrc --group services --group org.kde.konsole.desktop --key _launch none || return
     fi
+    # TerminalService last: it is what a rerun checks, so a failure retries it all.
+    kwriteconfig6 --file kdeglobals --group General --key TerminalApplication 'ghostty --gtk-single-instance=true' &&
+      kwriteconfig6 --file kdeglobals --group General --key TerminalService com.mitchellh.ghostty.desktop || return
     log_success "Ghostty is the default terminal. Ctrl+Alt+T opens it after you next sign in."
   fi
   mkdir -p "${marker%/*}" && : >"$marker"

@@ -50,7 +50,9 @@ INSTALL
       shift
     done
     exit 1'
-  stub_command systemctl '[[ "${NO_USER_SESSION:-0}" == 0 ]]'
+  stub_command systemctl '
+    [[ "${NO_USER_SESSION:-0}" == 0 ]] || exit 1
+    [[ "$2" != is-active || "${REX_OFF:-0}" == 0 ]]'
   stub_command ghostty 'exit 0'
   # One file per key, named by its config file, groups and key.
   stub_command kreadconfig6 '
@@ -60,6 +62,7 @@ INSTALL
   stub_command kwriteconfig6 '
     name=""
     for word in "${@:1:$#-1}"; do [[ "$word" == --* ]] || name="$name.$word"; done
+    [[ "$name" != *"${FAIL_KEY:-no such key}" ]] || exit 1
     printf %s "${@: -1}" >"$KDE/$name"'
 }
 
@@ -143,9 +146,46 @@ SHORTCUT=.kglobalshortcutsrc.services.org.kde.konsole.desktop._launch
 @test "without a user session the Rex service is left for later" {
   run env NO_USER_SESSION=1 bash "$SCRIPT"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"rex server install --user"* ]]
+  [[ "$output" == *"run dot-install again"* ]]
   run grep 'server install' "$CALLS"
   [ "$status" -ne 0 ]
+}
+
+@test "a Rex server that is off is reported, not turned back on" {
+  bash "$SCRIPT"
+  : >"$CALLS"
+  run env REX_OFF=1 bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"systemctl --user enable --now rex.socket"* ]]
+  [ "$(cat "$CALLS")" = 'libexec/rex install' ]
+  run bash "$SCRIPT"
+  [[ "$output" != *"Rex server is off"* ]]
+}
+
+@test "an upstream receipt is removed even when the pinned Rex Rune is there" {
+  local receipt="$HOME/.local/share/rex-rune/install.json"
+  bash "$SCRIPT"
+  mkdir -p "${receipt%/*}"
+  touch "$receipt"
+  # A pacman install owns its own updates, so nothing is touched.
+  run env REX_RUNE_SYSTEM_BIN=/bin/sh bash "$SCRIPT"
+  [ -e "$receipt" ]
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ ! -e "$receipt" ]
+}
+
+@test "a failed Plasma write is finished by the next run" {
+  local key
+  for key in _launch TerminalApplication TerminalService; do
+    new_plasma_settings "$key"
+    run env FAIL_KEY="$key" bash "$SCRIPT"
+    [ "$status" -eq 1 ]
+    run bash "$SCRIPT"
+    [ "$status" -eq 0 ]
+    [ "$(cat "$KDE/$TERMINAL")" = com.mitchellh.ghostty.desktop ]
+    [ "$(cat "$KDE/$SHORTCUT")" = none ]
+  done
 }
 
 @test "only Arch personal and work machines set up desktop terminals" {

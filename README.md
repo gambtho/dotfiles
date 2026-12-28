@@ -699,7 +699,8 @@ On the personal and work profiles, `dot-install` installs three things:
   every machine are in `config/ghostty/config`; put local ones in
   `~/.config/ghostty/local`.
 - **Rex**, as a server for your login session. It starts when something connects
-  and ends, with its sessions, when you sign out.
+  and ends, with its sessions, when you sign out, unless lingering is on for your
+  account (`loginctl show-user "$USER" -p Linger`).
 - **[Rex Rune](https://github.com/shuv1337/rex-rune)**, an unofficial Linux client
   for Rex, installed in `~/.local/bin` with a launcher. Closing it leaves your
   sessions running.
