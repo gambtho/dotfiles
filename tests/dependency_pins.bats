@@ -19,12 +19,12 @@ setup() {
   run bash "$REPO_ROOT/libexec/versions" list
   [ "$status" -eq 0 ]
   [[ "$output" == *"mise go ${GO_VERSION%.*}"* ]]
-  [[ "$output" == *"git prezto $PREZTO_REF"* ]]
-  [[ "$output" == *"git zsh-defer $ZSH_DEFER_REF"* ]]
   [[ "$output" == *"channel kubernetes $KUBERNETES_CHANNEL"* ]]
   [[ "$output" == *"artifact mise $MISE_VERSION"* ]]
   [[ "$output" == *"artifact krew v0.5.0"* ]]
   [[ "$output" == *"artifact yq $YQ_VERSION"* ]]
+  [[ "$output" == *"artifact fish $FISH_VERSION"* ]]
+  [[ "$output" == *"artifact starship $STARSHIP_VERSION"* ]]
   [[ "$output" == *"artifact win32yank v0.1.1"* ]]
   [[ "$output" != *"artifact herdr "* ]]
   [[ "$output" == *"artifact rex 1.0.1"* ]]
@@ -68,7 +68,7 @@ setup() {
 }
 
 @test "non-mise pins have one canonical manifest" {
-  run rg -l '^(PREZTO_REF|ZSH_DEFER_REF|KUBERNETES_CHANNEL|REX_VERSION|REX_COMMIT|REX_RELEASE_BASE|REX_LINUX_(AMD64|ARM64)_SHA256)=' "$REPO_ROOT" \
+  run rg -l '^(KUBERNETES_CHANNEL|REX_VERSION|REX_COMMIT|REX_RELEASE_BASE|REX_LINUX_(AMD64|ARM64)_SHA256)=' "$REPO_ROOT" \
     --glob '!docs/**' --glob '!tests/**'
   [ "$status" -eq 0 ]
   [ "$output" = "$REPO_ROOT/config/versions.env" ]
@@ -347,14 +347,6 @@ skills_pins() {
 
 @test "versions check reports every pinned artifact release" {
   stub_command mise 'exit 0'
-  cat >"$STUB_BIN/git" <<SCRIPT
-#!/usr/bin/env bash
-case "\$*" in
-  *prezto*) printf '%s\tHEAD\n' '$PREZTO_REF' ;;
-  *zsh-defer*) printf '%s\tHEAD\n' '$ZSH_DEFER_REF' ;;
-esac
-SCRIPT
-  chmod +x "$STUB_BIN/git"
   cat >"$STUB_BIN/curl" <<'SCRIPT'
 #!/usr/bin/env bash
 source "$REPO_ROOT/config/versions.env"
@@ -365,6 +357,8 @@ case "$url" in
   *jdx/mise*) tag "$MISE_VERSION" ;;
   *kubernetes-sigs/krew*) tag "$KREW_VERSION" ;;
   *mikefarah/yq*) tag "$YQ_VERSION" ;;
+  *fish-shell/fish-shell*) tag "$FISH_VERSION" ;;
+  *starship/starship*) tag "$STARSHIP_VERSION" ;;
   *equalsraf/win32yank*) tag "$WIN32YANK_VERSION" ;;
   *ryanoasis/nerd-fonts*) tag "$NERD_FONTS_VERSION" ;;
   *herdrdev/herdr*) exit 99 ;;
@@ -501,14 +495,6 @@ PINS
 @test "versions check reports artifact release lookup failures clearly" {
   local failure
   stub_command mise 'exit 0'
-  cat >"$STUB_BIN/git" <<SCRIPT
-#!/usr/bin/env bash
-case "\$*" in
-  *prezto*) printf '%s\tHEAD\n' '$PREZTO_REF' ;;
-  *zsh-defer*) printf '%s\tHEAD\n' '$ZSH_DEFER_REF' ;;
-esac
-SCRIPT
-  chmod +x "$STUB_BIN/git"
   cat >"$STUB_BIN/curl" <<'SCRIPT'
 #!/usr/bin/env bash
 url="${@: -1}"
@@ -535,14 +521,6 @@ SCRIPT
 
 @test "versions check rejects a malformed Kubernetes channel instead of reporting it" {
   stub_command mise 'exit 0'
-  cat >"$STUB_BIN/git" <<SCRIPT
-#!/usr/bin/env bash
-case "\$*" in
-  *prezto*) printf '%s\tHEAD\n' '$PREZTO_REF' ;;
-  *zsh-defer*) printf '%s\tHEAD\n' '$ZSH_DEFER_REF' ;;
-esac
-SCRIPT
-  chmod +x "$STUB_BIN/git"
   # A successful transfer of the wrong body: an interstitial or error page from
   # the CDN exits 0, so only the shape check can catch it. Reporting it verbatim
   # would announce the pin as outdated against a value nothing upstream moved to.
@@ -564,14 +542,6 @@ SCRIPT
 
 @test "versions check fails when the Kubernetes channel lookup fails" {
   stub_command mise 'exit 0'
-  cat >"$STUB_BIN/git" <<SCRIPT
-#!/usr/bin/env bash
-case "\$*" in
-  *prezto*) printf '%s\tHEAD\n' '$PREZTO_REF' ;;
-  *zsh-defer*) printf '%s\tHEAD\n' '$ZSH_DEFER_REF' ;;
-esac
-SCRIPT
-  chmod +x "$STUB_BIN/git"
   # Emit a plausible channel *and* exit non-zero, the shape a truncated or
   # redirected transfer takes. Output alone must not be enough to pass.
   cat >"$STUB_BIN/curl" <<'SCRIPT'
@@ -599,9 +569,8 @@ SCRIPT
   cp -R "$REPO_ROOT/libexec" "$fixture/libexec"
   cp -R "$REPO_ROOT/config" "$fixture/config"
 
-  stub_command mise 'exit 0'
+  stub_command mise 'touch "$TEST_ROOT/mise-ran"'
   stub_command make 'exit 0'
-  stub_command git 'printf "deadbeef\tHEAD\n"'
   cat >"$STUB_BIN/curl" <<'SCRIPT'
 #!/usr/bin/env bash
 url="${@: -1}"
@@ -618,10 +587,10 @@ SCRIPT
 
   [ "$status" -ne 0 ]
   [[ "$output" == *"no pins were updated"* ]]
-  # The Git pins are written after the lookup, so an unnoticed failure would
-  # show up here as a repo half-updated against an unverified channel.
-  [ "$(grep '^PREZTO_REF=' "$fixture/config/versions.env")" = "PREZTO_REF=$PREZTO_REF" ]
-  [ "$(grep '^ZSH_DEFER_REF=' "$fixture/config/versions.env")" = "ZSH_DEFER_REF=$ZSH_DEFER_REF" ]
+  # The mise upgrade runs after the lookup, so an unnoticed failure would show
+  # up here as a repo updated against an unverified channel.
+  [ ! -e "$TEST_ROOT/mise-ran" ]
+  cmp "$REPO_ROOT/config/versions.env" "$fixture/config/versions.env"
 }
 
 @test "versions update keeps artifact bumps behind checksum review" {
@@ -642,15 +611,7 @@ SCRIPT
 
   stub_command mise 'exit 0'
   stub_command make 'exit 0'
-  cat >"$STUB_BIN/git" <<SCRIPT
-#!/usr/bin/env bash
-case "\$*" in
-  *ls-remote*prezto*) printf '%s\tHEAD\n' '$PREZTO_REF' ;;
-  *ls-remote*zsh-defer*) printf '%s\tHEAD\n' '$ZSH_DEFER_REF' ;;
-  *diff*) exit 0 ;;
-esac
-SCRIPT
-  chmod +x "$STUB_BIN/git"
+  stub_command git 'exit 0'
   cat >"$STUB_BIN/curl" <<'SCRIPT'
 #!/usr/bin/env bash
 url="${@: -1}"
@@ -668,46 +629,4 @@ SCRIPT
   [[ "$output" == *"operator-managed Kubernetes channel"* ]]
   [[ "$output" == *"current: $KUBERNETES_CHANNEL"* ]]
   [[ "$output" == *"upstream: v9.99"* ]]
-}
-
-@test "versions update writes no pins when a remote HEAD cannot be resolved" {
-  local fixture="$TEST_ROOT/fixture"
-  mkdir -p "$fixture"
-  cp -R "$REPO_ROOT/libexec" "$fixture/libexec"
-  cp -R "$REPO_ROOT/config" "$fixture/config"
-
-  stub_command mise 'exit 0'
-  stub_command make 'exit 0'
-  # prezto resolves; zsh-defer answers with a ref-less error line, the shape a
-  # renamed or unreachable remote takes. `git ls-remote | awk` reports awk's
-  # status, so nothing about this is visible from the pipeline's exit code.
-  cat >"$STUB_BIN/git" <<SCRIPT
-#!/usr/bin/env bash
-case "\$*" in
-  *ls-remote*prezto*) printf '%s\tHEAD\n' '$PREZTO_REF' ;;
-  *ls-remote*zsh-defer*)
-    printf 'fatal: repository not found\n' >&2
-    exit 128
-    ;;
-  *diff*) exit 0 ;;
-esac
-SCRIPT
-  chmod +x "$STUB_BIN/git"
-  cat >"$STUB_BIN/curl" <<'SCRIPT'
-#!/usr/bin/env bash
-url="${@: -1}"
-case "$url" in
-  *dl.k8s.io*) printf 'v9.99.0\n' ;;
-esac
-SCRIPT
-  chmod +x "$STUB_BIN/curl"
-
-  run bash "$fixture/libexec/versions" update
-
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"no pins were updated"* ]]
-  # Neither pin may move: PREZTO_REF resolved fine, but writing it alone leaves
-  # versions.env half-advanced with ZSH_DEFER_REF blank.
-  [ "$(grep '^PREZTO_REF=' "$fixture/config/versions.env")" = "PREZTO_REF=$PREZTO_REF" ]
-  [ "$(grep '^ZSH_DEFER_REF=' "$fixture/config/versions.env")" = "ZSH_DEFER_REF=$ZSH_DEFER_REF" ]
 }

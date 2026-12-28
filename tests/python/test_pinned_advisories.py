@@ -31,7 +31,7 @@ node = "26.5.0"
 "npm:@biomejs/biome" = { version = "2.5.15", npm_args = "--ignore-scripts" }
 """)
         (self.root / "config/versions.env").write_text("""
-PREZTO_REF=abc123
+STARSHIP_VERSION=v1.28.1
 AZURE_CLI_VERSION=2.93.0
 """)
         (self.root / "ai/pi/settings.json").write_text(
@@ -62,7 +62,7 @@ steps:
         self.assertIn(("pypi", "azure-cli", "2.93.0"), rendered)
         self.assertIn(("github-actions", "actions/checkout", "v4"), rendered)
         self.assertIn(("git", "gambtho/gambtho-skills", "v0.3.13"), rendered)
-        self.assertIn(("commit", "prezto", "abc123"), rendered)
+        self.assertIn(("artifact", "starship", "v1.28.1"), rendered)
         self.assertNotIn(("github-actions", "./local-action", ""), rendered)
 
     def test_go_channel_and_artifact_share_the_exact_osv_query(self):

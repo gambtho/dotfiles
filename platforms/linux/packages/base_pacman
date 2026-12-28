@@ -3,6 +3,7 @@ bats
 bzip2
 ca-certificates
 curl
+fish
 git
 github-cli
 gnome-keyring
@@ -21,6 +22,7 @@ ripgrep
 shellcheck
 shfmt
 sqlite
+starship
 sudo
 unzip
 wget

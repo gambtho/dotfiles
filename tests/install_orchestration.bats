@@ -376,9 +376,13 @@ run_install_main_for_lane_worker() {
       OS="$2"
       yq() { printf "incompatible yq\n"; }
       download_verified_artifact() { printf "%s\n" "#!/bin/sh" "echo managed yq" >"$3"; chmod "$4" "$3"; }
+      install_pinned_archive_binary() { mkdir -p "${4%/*}"; printf "%s\n" "$1 $2" >"$4"; }
       install_managed_tools
       test -x "$HOME/.local/bin/yq"
       "$HOME/.local/bin/yq"
+      grep -q "^fish https://github.com/fish-shell/" "$HOME/.local/bin/fish"
+      grep -q "^starship https://github.com/starship/" "$HOME/.local/bin/starship"
+      rm "$HOME/.local/bin/fish" "$HOME/.local/bin/starship"
     ' _ "$REPO_ROOT" "$os"
 
     [ "$status" -eq 0 ]
@@ -391,6 +395,8 @@ run_install_main_for_lane_worker() {
     source "$1/bin/dot-install"
     OS=macOS
     install_pinned_yq() { printf "Linux artifact requested\n"; return 91; }
+    install_pinned_fish() { return 92; }
+    install_pinned_starship() { return 93; }
     install_managed_tools
   ' _ "$REPO_ROOT"
 
@@ -934,6 +940,7 @@ CASES
   local pin version
   pin=$(awk -F '"' '/^node = / {print $2}' "$REPO_ROOT/config/mise/config.toml")
   grep -Fq "mise exec node@$pin -- pi" "$REPO_ROOT/core/aliases.zsh"
+  grep -Fq "mise exec node@$pin -- pi" "$REPO_ROOT/core/fish/abbreviations.fish"
   mkdir -p "$NODES/$pin/bin" "$HOME/.local/bin"
   touch "$NODES/$pin/bin/node"
   for version in 26.4.0 26.5.0 26.6.0 26.14.0 26.15.0 26.99.0 24.0.0; do
@@ -1075,28 +1082,6 @@ CASES
   ' _ "$REPO_ROOT"
   [ "$status" -ne 0 ]
   [[ "$output" != *"bundle dump"* ]]
-}
-
-@test "macOS shell setup keeps any zsh login shell and changes only a non-zsh one" {
-  local shell
-  for shell in /opt/homebrew/bin/zsh /bin/zsh /bin/bash; do
-    run bash -c '
-      SHELL_INSTALL_SOURCE_ONLY=1 source "$1/core/shell/install.sh"
-      login_shell=$2
-      detect_os() { OS=macOS; }
-      dscl() { printf "UserShell: %s\n" "$login_shell"; }
-      command() { [[ "$1" == -v && "$2" == zsh ]] && printf "/bin/zsh\n"; }
-      chsh() { printf "chsh %s\n" "$*"; }
-      sudo() { cat >/dev/null; }
-      set_default_shell_to_zsh
-    ' _ "$REPO_ROOT" "$shell"
-    [ "$status" -eq 0 ]
-    if [[ "$shell" == */zsh ]]; then
-      [[ "$output" != *chsh* ]]
-    else
-      [[ "$output" == *"chsh -s /bin/zsh"* ]]
-    fi
-  done
 }
 
 @test "Ubuntu-based Mint uses Ubuntu packages and the Ubuntu repository codename" {

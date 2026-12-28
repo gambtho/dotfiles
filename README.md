@@ -1,6 +1,6 @@
 # dotfiles
 
-Personal dotfiles for Linux, macOS, and WSL. Built around zsh + Prezto + Powerlevel10k + mise.
+Personal dotfiles for Linux, macOS, and WSL. Built around fish + Starship + mise, with a small zsh setup for servers and workers.
 
 ## Quick Start
 
@@ -103,7 +103,7 @@ custom units. The installer never performs that migration for you.
 ~/.dotfiles/
   bin/            # Exactly six public commands, exported on PATH
   libexec/        # Private maintenance entrypoints and sourced libraries; never on PATH
-  core/           # Always loaded: shell (zsh/prezto/p10k), git, path, env
+  core/           # Always loaded: shell (fish, zsh), git, path, env
   languages/      # Runtime tooling: go, ruby, python, rust, mise
   tools/          # Tool configs: docker, kubernetes
   platforms/      # OS-specific: linux/, macos/, windows/
@@ -113,6 +113,33 @@ custom units. The installer never performs that migration for you.
   config/         # XDG config files, symlinked to ~/.config/<name>
   docs/automation-reports/ # Weekly automation review reports
 ```
+
+## Shells
+
+fish is the interactive shell, with Starship as the prompt. zsh keeps a small
+configuration without plugins, for servers, workers and any machine that hasn't
+switched. Both share the prompt in `config/starship.toml`, unless you create
+`~/.config/starship.toml`.
+
+`dot-install` installs fish and Starship from pacman on Arch and Homebrew on
+macOS. Elsewhere it unpacks the pinned upstream builds into `~/.local/bin`,
+because Ubuntu's fish is old and Azure Linux has none. A new `personal` or `work`
+machine gets fish as its login shell; `server` and `worker` get zsh. An existing
+fish or zsh login shell is never changed. To switch a zsh machine:
+
+```bash
+make fish-shell
+```
+
+Only `~/.config/fish/config.fish` is linked. An existing one becomes
+`~/.config/fish/local.fish`, which loads last and is the place for machine-local
+settings; an untouched distro default is backed up instead. fish doesn't read
+`~/.localrc`.
+
+Git and kubectl shortcuts are abbreviations: they expand to the full command as
+you type. They live in `core/fish/abbreviations.fish`, and functions in
+`core/fish/functions/`. Change the zsh aliases too when adding one that servers
+need. CI tests against Ubuntu's fish, which is older than the pinned version.
 
 ## Profile System
 
@@ -133,6 +160,8 @@ apt repositories); employer-specific aliases, identities, and endpoints belong i
 a machine-local `work/*.local.zsh` (gitignored — copy
 `work/aliases.local.zsh.example` to get started). All `work/*.zsh` files
 self-guard with `[[ -z "$WORK_PROFILE" ]] && return` to prevent accidental loading.
+fish loads `work/*.fish` the same way; its machine-local copy is
+`work/aliases.local.fish`.
 
 The APT and pacman `work` package lists include ffmpeg, asciinema, and rustup. Arch uses
 its repository release of asciinema. APT package provisioning installs `/etc/apt/preferences.d/dotfiles-asciinema` to keep asciinema
@@ -385,9 +414,10 @@ or unhidden input. No password is saved in files, shell history, arguments, or
 environment variables. Passwords do remain in process memory while used.
 
 The unlock is shared by clients on the **same user session bus**, including other
-terminals and background tools. On Linux, an interactive foreground zsh terminal
+terminals and background tools. On Linux, an interactive foreground fish or zsh terminal
 prompts with hidden input **only while the existing Login keyring is locked**,
-before Powerlevel10k's instant prompt. Already-unlocked terminals stay silent.
+before the first prompt. Already-unlocked terminals stay silent, and KDE sessions
+never prompt because KWallet unlocks at login.
 Inspection/native activation has a two-second overall limit; entering the password
 has no time limit, followed by a ten-second unlock limit. No password is saved
 unless you opt in to the TPM or WSL boot unlock below. macOS Keychain is unchanged.
@@ -689,7 +719,8 @@ the install phase resolves it unattended:
 echo 'export WT_WINDOWS_USER=yourname' >> ~/.localrc
 ```
 
-Without it, the install phase warns and is skipped rather than prompting.
+If you run `dot-install` from fish, put `set -gx WT_WINDOWS_USER yourname` in
+`~/.config/fish/local.fish` instead. Without either, the install phase warns and is skipped rather than prompting.
 
 ## Terminals on an Arch desktop
 
@@ -763,6 +794,7 @@ compatible minor in `config/versions.env` by hand.
 
 | `$HOME` symlink | Source |
 |---|---|
+| `~/.config/fish/config.fish` | `core/fish/config.fish` |
 | `~/.zshrc` | `core/shell/zshrc.symlink` |
 | `~/.gitconfig` | `core/git/gitconfig.symlink` |
 | `~/.gitconfig.local` | `core/git/gitconfig.local.symlink` (machine-local, gitignored) |

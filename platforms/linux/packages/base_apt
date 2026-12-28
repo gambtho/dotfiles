@@ -25,5 +25,6 @@ shfmt
 sudo
 unzip
 wget
+xz-utils
 zlib1g-dev
 zsh

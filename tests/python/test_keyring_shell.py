@@ -1,5 +1,4 @@
 """Exercise real zsh startup and hidden input without the operator's keyring."""
-import getpass
 import os
 import pathlib
 import pty
@@ -48,7 +47,8 @@ class KeyringShellTests(unittest.TestCase):
         self.fixture = self.home / "dotfiles"
         (self.fixture / "libexec").mkdir(parents=True)
         (self.fixture / "core/shell").mkdir(parents=True)
-        (self.fixture / "core/shell/load-custom.zsh").write_text("")
+        # Startup input must complete before anything else in .zshrc runs.
+        (self.fixture / "core/shell/load-custom.zsh").write_text("print -r -- CUSTOM-LOADED\n")
         helper = self.fixture / "libexec/keyring"
         helper.write_text(f'''import runpy, os, sys, time
 m = runpy.run_path({str(ROOT / "libexec/keyring")!r})
@@ -68,8 +68,6 @@ raise SystemExit(m["startup"](provider))
         runtime.mkdir(mode=0o700)
         cache = self.home / ".cache"
         cache.mkdir()
-        # The input must complete before instant-prompt initialization.
-        (cache / f"p10k-instant-prompt-{getpass.getuser()}.zsh").write_text("print -r -- INSTANT-PROMPT\n")
         (self.home / ".zshrc").write_text(
             f'[[ -z $TEST_PLATFORM ]] || OSTYPE=$TEST_PLATFORM\nsource "{ROOT / "core/shell/zshrc.symlink"}"\nprint -r -- INIT-COMPLETE\nexit 0\n'
         )
@@ -77,14 +75,14 @@ raise SystemExit(m["startup"](provider))
                         DOTFILES=str(self.fixture), XDG_RUNTIME_DIR=str(runtime),
                         XDG_CACHE_HOME=str(cache), TEST_LOCKED="1",
                         DBUS_SESSION_BUS_ADDRESS="unix:path=" + str(runtime / "bus"))
-        for name in ("CI", "GH_PROMPT_DISABLED", "DOTFILES_KEYRING_PROMPT"):
+        for name in ("CI", "GH_PROMPT_DISABLED", "DOTFILES_KEYRING_PROMPT", "XDG_CURRENT_DESKTOP"):
             self.env.pop(name, None)
 
     def terminal(self, answer=b"test-password\n", extra_env=None, args=(), trigger=b"Keyring password:",
-                 wait_for_password_read=False):
+                 wait_for_password_read=False, command=("zsh", "-d")):
         pid, terminal = pty.fork()
         if pid == 0:
-            os.execvpe("zsh", ["zsh", "-d", *args], dict(self.env, **(extra_env or {})))
+            os.execvpe(command[0], [*command, *args], dict(self.env, **(extra_env or {})))
         output = b""
         sent = False
         reaped = False
@@ -121,11 +119,11 @@ raise SystemExit(m["startup"](provider))
                 os.waitpid(pid, 0)
             os.close(terminal)
 
-    def test_locked_human_terminal_prompts_before_instant_prompt(self):
+    def test_locked_human_terminal_prompts_before_customizations(self):
         code, output = self.terminal()
         self.assertEqual(code, 0, output)
         self.assertIn(b"Keyring password:", output)
-        self.assertLess(output.index(b"Keyring password:"), output.index(b"INSTANT-PROMPT"))
+        self.assertLess(output.index(b"Keyring password:"), output.index(b"CUSTOM-LOADED"))
         self.assertIn(b"INIT-COMPLETE", output)
         self.assertNotIn(b"test-password", output)
 
@@ -137,7 +135,8 @@ raise SystemExit(m["startup"](provider))
 
     def test_explicit_automation_opt_out_and_ci_are_quiet(self):
         for environment in ({"DOTFILES_KEYRING_PROMPT": "0"}, {"CI": "1"},
-                            {"GH_PROMPT_DISABLED": "1"}, {"TEST_PLATFORM": "darwin24"}):
+                            {"GH_PROMPT_DISABLED": "1"},
+                            {"XDG_CURRENT_DESKTOP": "KDE"}, {"TEST_PLATFORM": "darwin24"}):
             with self.subTest(environment=environment):
                 code, output = self.terminal(extra_env=environment)
                 self.assertEqual(code, 0, output)
@@ -160,7 +159,7 @@ raise SystemExit(m["startup"](provider))
                     self.assertIn(b"Keyring password:", output)
                     self.assertIn(b"keyring: Cancelled;", output)
                     self.assertIn(b"INIT-COMPLETE", output)
-                    self.assertLess(output.index(b"keyring: Cancelled;"), output.index(b"INSTANT-PROMPT"))
+                    self.assertLess(output.index(b"keyring: Cancelled;"), output.index(b"CUSTOM-LOADED"))
                     self.assertNotIn(b"Traceback", output)
 
     def test_early_interrupt_cancels_inspection_without_traceback_or_stopped_lock_holder(self):
@@ -176,6 +175,23 @@ raise SystemExit(m["startup"](provider))
         code, output = self.terminal()
         self.assertEqual(code, 0, output)
         self.assertIn(b"Keyring password:", output)
+
+    @unittest.skipUnless(shutil.which("fish"), "fish is not installed")
+    def test_fish_prompts_once_before_the_first_prompt_and_skips_kde(self):
+        (self.fixture / "core/fish").symlink_to(ROOT / "core/fish")
+        # Exit from the prompt itself, after the keyring handler has run.
+        script = ("source $DOTFILES/core/fish/config.fish; "
+                  "function fish_prompt; echo FIRST-PROMPT >/dev/tty; kill -KILL $fish_pid; end")
+        command = ("fish", "--no-config", "-C", script)
+        environment = {"DOTFILES_KEYRING_PROMPT": "1", "TERM": "dumb"}
+        for desktop, prompts in (("GNOME", True), ("KDE", False)):
+            with self.subTest(desktop=desktop):
+                _, output = self.terminal(command=command, extra_env=dict(environment, XDG_CURRENT_DESKTOP=desktop))
+                self.assertIn(b"FIRST-PROMPT", output)
+                self.assertEqual(output.count(b"Keyring password:"), int(prompts), output)
+                if prompts:
+                    self.assertLess(output.index(b"Keyring password:"), output.index(b"FIRST-PROMPT"))
+                self.assertNotIn(b"test-password", output)
 
     def test_noninteractive_source_never_prompts(self):
         result = subprocess.run(["zsh", "-dfc", f'source "{ROOT / "core/shell/zshrc.symlink"}"; print DONE'],

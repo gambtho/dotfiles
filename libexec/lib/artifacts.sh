@@ -139,6 +139,58 @@ install_pinned_yq() {
   download_verified_artifact "$YQ_RELEASE_BASE/$asset" "$digest" "$destination" 0755
 }
 
+# Install one executable from a pinned release archive, verified before unpacking.
+install_pinned_archive_binary() {
+  local name="$1" url="$2" digest="$3" destination="$4"
+  local workspace status=0
+  workspace=$(mktemp -d) || return 1
+  mkdir -p "$(dirname "$destination")" &&
+    download_verified_artifact "$url" "$digest" "$workspace/${url##*/}" &&
+    tar -xf "$workspace/${url##*/}" -C "$workspace" "$name" &&
+    chmod 0755 "$workspace/$name" &&
+    # Stage beside the destination so the final rename is atomic, even while
+    # another shell runs the old copy.
+    cp -- "$workspace/$name" "$destination.staged.$$" &&
+    publish_staged_file "$destination.staged.$$" "$destination" || status=1
+  rm -rf -- "$workspace"
+  rm -f -- "$destination.staged.$$"
+  return "$status"
+}
+
+# fish and Starship: "$1" is the destination. Both skip a copy already at the pin.
+install_pinned_fish() {
+  local arch="${ARTIFACT_ARCH:-$(uname -m)}" digest
+  # shellcheck source=config/versions.env
+  source "$ARTIFACTS_DOTFILES_ROOT/config/versions.env"
+  case "$arch" in
+    x86_64) digest=$FISH_LINUX_X86_64_SHA256 ;;
+    aarch64 | arm64) arch=aarch64 digest=$FISH_LINUX_AARCH64_SHA256 ;;
+    *)
+      printf 'unsupported architecture for fish install: %s\n' "$arch" >&2
+      return 2
+      ;;
+  esac
+  [[ "$("$1" --version 2>/dev/null)" != "fish, version $FISH_VERSION" ]] || return 0
+  install_pinned_archive_binary fish "$FISH_RELEASE_BASE/fish-$FISH_VERSION-linux-$arch.tar.xz" "$digest" "$1"
+}
+
+install_pinned_starship() {
+  local arch="${ARTIFACT_ARCH:-$(uname -m)}" digest installed
+  # shellcheck source=config/versions.env
+  source "$ARTIFACTS_DOTFILES_ROOT/config/versions.env"
+  case "$arch" in
+    x86_64) digest=$STARSHIP_LINUX_X86_64_SHA256 ;;
+    aarch64 | arm64) arch=aarch64 digest=$STARSHIP_LINUX_AARCH64_SHA256 ;;
+    *)
+      printf 'unsupported architecture for Starship install: %s\n' "$arch" >&2
+      return 2
+      ;;
+  esac
+  installed=$("$1" --version 2>/dev/null) || installed=""
+  [[ "${installed%%$'\n'*}" != "starship ${STARSHIP_VERSION#v}" ]] || return 0
+  install_pinned_archive_binary starship "$STARSHIP_RELEASE_BASE/starship-$arch-unknown-linux-musl.tar.gz" "$digest" "$1"
+}
+
 run_remote_installer() {
   local url="$1"
   local script

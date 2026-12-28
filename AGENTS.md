@@ -1,6 +1,6 @@
 # Dotfiles Repository
 
-Personal dotfiles for Linux, macOS, and WSL. Built around zsh + Prezto + Powerlevel10k + mise.
+Personal dotfiles for Linux, macOS, and WSL. Built around fish + Starship + mise, with a small zsh setup for servers and workers.
 
 ## AI Tool Configuration
 
@@ -62,6 +62,10 @@ The package's prompts dispatch the named agents in `ai/pi/agents/`. Renaming or 
 - Never commit `auth.json`, sessions, trust decisions, generated model catalogs, or package caches.
 - After changing Pi configuration, run `make validate` and the relevant tests.
 - After changing `platforms/macos/brewfile`, run `brew bundle check --verbose --file=platforms/macos/brewfile` on a Mac. Homebrew refuses casks from third-party taps until someone runs `brew trust`, so do not add such taps without that decision.
+
+## Shells
+
+fish (`core/fish/`) is the interactive shell and zsh (`core/shell/`) a plugin-free fallback for servers and workers; both use `config/starship.toml`. Link only `~/.config/fish/config.fish`, never the directory: fish writes its state there. `dot-install` must never change an existing fish or zsh login shell; `make fish-shell` is the explicit switch. CI runs Ubuntu's older fish, so avoid newer-only syntax. Keep the zsh aliases and fish abbreviations in step; `tests/fish_shell.bats` checks both the policy and the names.
 
 ## Weekly Automations
 

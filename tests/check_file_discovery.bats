@@ -152,6 +152,21 @@ list_files() {
   [[ "$output" != *"bin/dot-install"* ]]
 }
 
+@test "fish discovery covers every fish source and stays out of the other gates" {
+  mkdir -p "$CHECKOUT/core/fish/functions"
+  printf 'function probe\nend\n' >"$CHECKOUT/core/fish/functions/probe.fish"
+  list_files fish
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"core/fish/functions/probe.fish"* ]]
+  [[ "$output" != *".zsh"* ]]
+  local class
+  for class in bash zsh shellcheck shfmt; do
+    list_files "$class"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *".fish"* ]]
+  done
+}
+
 @test "bash gates recognize direct /bin/sh shebangs" {
   local class
   for class in bash shellcheck shfmt; do
@@ -306,7 +321,6 @@ list_files() {
     [[ "$output" != *"${TOOL_YAML_FILE#"$CHECKOUT/"}"* ]]
     [[ "$output" != *"${TOOL_CONF_FILE#"$CHECKOUT/"}"* ]]
     [[ "$output" != *"${TOOL_UNIT_FILE#"$CHECKOUT/"}"* ]]
-    [[ "$output" != *"tools/you-should-use.zsh"* ]]
     [[ "$output" != *"tools/commit.msg.example"* ]]
   done
 
