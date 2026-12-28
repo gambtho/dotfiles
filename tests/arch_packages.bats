@@ -79,6 +79,7 @@ EOF
     command_exists() { [[ "$1" == docker ]]; }
     sudo() { printf "%s\n" "$*"; }
     setup_kubectl_plugins() { :; }
+    setup_intune() { :; }
     USER=arch-test
     work_main
   ' _ "$REPO_ROOT"
