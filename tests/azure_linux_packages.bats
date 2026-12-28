@@ -37,7 +37,7 @@ setup() {
     [[ "$output" == *"Skipping bats, pass, ripgrep, ShellCheck, and shfmt"* ]]
     case "$profile" in
       work) [[ "$output" == *" azure-cli "*" kubectl "*"Skipping asciinema, VS Code, and FFmpeg"* ]] ;;
-      personal) [[ "$output" == *" fuse "*" words "*"Skipping Hugo"* ]] ;;
+      personal) [[ "$output" == *" fuse "*" words "*"Skipping Flatpak"* ]] ;;
       *) [[ "$output" != *" azure-cli "* && "$output" != *"Skipping Flatpak"* ]] ;;
     esac
   done

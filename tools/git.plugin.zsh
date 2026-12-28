@@ -152,7 +152,34 @@ alias groh='git reset origin/$(git_current_branch) --hard'
 alias gss='git status --short'
 alias gsb='git status --short --branch'
 
-# not from plugin, clean all the things
-alias gclean='git remote prune origin && git reflog expire --expire=now --all && git gc --prune=now --aggressive && git branch | grep -v "master" | xargs git branch -D'
+# Not from the plugin: prune stale remote branches, then delete local branches
+# already merged into the main branch. Unmerged branches, the main branch and
+# any branch checked out in a worktree are kept, and the reflog is untouched.
+# Squash-merged branches look unmerged here; git-worktree-gc handles those.
+function gclean() {
+  local main base ref tip
+  main=$(git_main_branch)
+  [[ -n $main ]] || return 1
+  # Use full ref names: a tag called "main" would otherwise win over the branch.
+  for ref in refs/heads/$main refs/remotes/{origin,upstream}/$main; do
+    git show-ref -q --verify "$ref" && { base=$ref; break; }
+  done
+  if [[ -z $base ]]; then
+    echo "gclean: no $main branch to compare with" >&2
+    return 1
+  fi
+  if git remote get-url origin &>/dev/null; then
+    git remote prune origin || return
+  fi
+  while read -r tip ref; do
+    [[ -n $tip && $ref != "refs/heads/$main" ]] || continue
+    # Skip a branch that moved since the check. Deleting with `git branch` keeps
+    # Git's own refusal to drop one that a worktree is rebasing or bisecting.
+    [[ $(git rev-parse -q --verify "$ref") == "$tip" ]] || continue
+    git branch -D -- "${ref#refs/heads/}"
+  done < <(git for-each-ref --merged="$base" \
+    --format='%(if)%(worktreepath)%(then)%(else)%(objectname) %(refname)%(end)' refs/heads)
+  git gc --quiet
+}
 
 unset git_version

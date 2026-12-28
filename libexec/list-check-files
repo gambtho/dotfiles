@@ -124,7 +124,7 @@ is_tool_shell() {
   name=${path##*/}
   # Extensionless executables (dev-event, dev-autostart, installer entry
   # points) and .sh sources are bash; everything else under tools/ is data for
-  # another consumer (.yaml config, .tmux.conf, .service unit,
+  # another consumer (.yaml config, .conf, .service unit,
   # commit.msg.example) or belongs to the zsh class (.zsh plugins and aliases).
   # The prefix is tools/ rather than tools/dev/ so a new tool directory is
   # covered by the shell gates on the day it is added, instead of silently

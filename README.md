@@ -99,7 +99,7 @@ custom units. The installer never performs that migration for you.
 
 ```
 ~/.dotfiles/
-  bin/            # Exactly seven public commands, exported on PATH
+  bin/            # Exactly six public commands, exported on PATH
   libexec/        # Private maintenance entrypoints and sourced libraries; never on PATH
   core/           # Always loaded: shell (zsh/prezto/p10k), git, path, env
   languages/      # Runtime tooling: go, ruby, python, rust, mise
@@ -799,7 +799,7 @@ With `--use-device-code`, Azure CLI handles sign-in directly without a tunnel.
 
 `bin/` is exported ahead of system directories, including for child processes.
 Its exact public inventory is `az-remote-login`, `dot-install`, `dot-update`,
-`gh`, `git-identity`, `git-worktree-gc`, and `tmux-copy-url`.
+`gh`, `git-identity`, and `git-worktree-gc`.
 `tests/repository_hygiene.bats` rejects extra files, directories, and dangling
 symlinks. Public additions require an explicit inventory change and
 justification; routine maintenance tooling and sourced libraries belong in

@@ -200,9 +200,9 @@ setup() {
     for file in "$1"/bin/*; do printf "%s\n" "${file##*/}"; done | LC_ALL=C sort
   ' _ "$REPO_ROOT"
   [ "$status" -eq 0 ]
-  [ "$output" = $'az-remote-login\ndot-install\ndot-update\ngh\ngit-identity\ngit-worktree-gc\ntmux-copy-url' ]
+  [ "$output" = $'az-remote-login\ndot-install\ndot-update\ngh\ngit-identity\ngit-worktree-gc' ]
   local name
-  for name in az-remote-login dot-install dot-update gh git-identity git-worktree-gc tmux-copy-url; do
+  for name in az-remote-login dot-install dot-update gh git-identity git-worktree-gc; do
     [ -f "$REPO_ROOT/bin/$name" ]
     [ -x "$REPO_ROOT/bin/$name" ]
     [ ! -L "$REPO_ROOT/bin/$name" ]

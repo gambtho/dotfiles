@@ -296,7 +296,7 @@ list_files() {
   # predicate change, and its job is to fail if the new prefix starts
   # swallowing .zsh plugins or config data that other consumers own.
   #
-  # .tmux.conf and .service are asserted here because tools/ still ships both
+  # .conf and .service are asserted here because tools/ still ships both
   # kinds; the assertions moved from the retired tools/dev probes.
   local class
   for class in bash shellcheck shfmt; do
