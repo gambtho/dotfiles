@@ -3,8 +3,9 @@
 load test_helper
 
 setup() {
-  setup_dotfiles_test
+  # Before the sandbox PATH, which has no Homebrew or ~/.local/bin fish.
   FISH_BIN="$(resolve_host_tool fish)" || FISH_BIN=""
+  setup_dotfiles_test
 }
 
 # Run fish as a new session would: no inherited fish state, a minimal PATH.
@@ -12,7 +13,7 @@ run_fish() {
   [[ -n "$FISH_BIN" ]] || skip "fish is not installed"
   mkdir -p "$HOME/.config/fish"
   ln -sfn "$REPO_ROOT/core/fish/config.fish" "$HOME/.config/fish/config.fish"
-  run env -i HOME="$HOME" DOTFILES="${FISH_DOTFILES:-$REPO_ROOT}" TERM=dumb \
+  run env -i HOME="$HOME" DOTFILES="${FISH_DOTFILES-$REPO_ROOT}" BROWSER="${FISH_BROWSER-}" TERM=dumb \
     PATH="${FISH_PATH:-$STUB_BIN:/usr/bin:/bin}" "$FISH_BIN" "$@"
 }
 
@@ -56,6 +57,48 @@ run_fish() {
   run_fish -i -c "$script"
   [[ "$output" == *"work= server=1"* ]]
   [[ "$output" != *work-abbr* ]]
+}
+
+@test "an empty DOTFILES or BROWSER counts as unset" {
+  ln -s "$REPO_ROOT" "$HOME/.dotfiles"
+  FISH_DOTFILES="" run_fish -c 'echo "$DOTFILES"; type -q git_main_branch; or echo "$EDITOR"'
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "$HOME/.dotfiles" ]
+
+  # env.fish with its two fixed WSL paths moved into the sandbox.
+  local windows="$TEST_ROOT/windows"
+  mkdir -p "$windows"
+  printf '#!/bin/sh\n' >"$windows/rundll32.exe"
+  chmod +x "$windows/rundll32.exe"
+  printf 'enabled\n' >"$windows/WSLInterop"
+  sed -e "s#/mnt/c/Windows/System32#$windows#g" -e "s#/proc/sys/fs/binfmt_misc#$windows#g" \
+    "$REPO_ROOT/core/fish/env.fish" >"$TEST_ROOT/env.fish"
+  run_fish --no-config -c "source $TEST_ROOT/env.fish; echo \$BROWSER"
+  [[ "$output" == "$windows/rundll32.exe url.dll"* ]]
+  FISH_BROWSER=mine run_fish --no-config -c "source $TEST_ROOT/env.fish; echo \$BROWSER"
+  [ "$output" = mine ]
+}
+
+@test "fish and zsh name the current and main branch the same way" {
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+  local repo="$TEST_ROOT/names" expected
+  local -a git=(git -C "$repo" -c user.name=t -c user.email=t@example.com)
+  names() {
+    run_fish -c "cd '$repo'; and source '$REPO_ROOT/core/fish/functions/git_current_branch.fish'
+      source '$REPO_ROOT/core/fish/functions/git_main_branch.fish'; git_current_branch; git_main_branch"
+  }
+  git init -q -b trunk "$repo"
+  "${git[@]}" commit -q --allow-empty -m first
+  "${git[@]}" update-ref refs/remotes/origin/main HEAD
+  "${git[@]}" tag trunk
+  names
+  # The tag must not turn this into heads/trunk, nor origin/main win over it.
+  [ "$output" = $'trunk\ntrunk' ]
+  "${git[@]}" switch -q --detach
+  "${git[@]}" branch -q -D trunk
+  names
+  expected="$(git -C "$repo" rev-parse --short HEAD)"
+  [ "$output" = "$expected"$'\nmain' ]
 }
 
 @test "every zsh git and kubectl alias has a fish counterpart" {
@@ -142,6 +185,56 @@ link_fish() {
   [ "$(cat "$HOME/.config/fish/local.fish")" = two ]
 }
 
+@test "a fish config that is a symlink is kept, unless it is managed or dangling" {
+  local directory="$HOME/.config/fish"
+  mkdir -p "$directory" "$TEST_ROOT/other/core/fish"
+  printf 'set -g mine 1\n' >"$HOME/mine.fish"
+  ln -s ../../mine.fish "$directory/config.fish"
+  link_fish
+  [[ "$output" == *"skipped=0"* ]]
+  assert_symlink_target "$directory/config.fish" "$REPO_ROOT/core/fish/config.fish"
+  assert_symlink_target "$directory/local.fish" ../../mine.fish
+  [ "$(cat "$directory/local.fish")" = 'set -g mine 1' ]
+
+  # Another checkout's managed link, or one to local.fish, has nothing to keep.
+  local target
+  for target in "$TEST_ROOT/other/core/fish/config.fish" local.fish; do
+    ln -sfn "$target" "$directory/config.fish"
+    link_fish
+    [[ "$output" == *"skipped=0"* ]]
+    assert_symlink_target "$directory/config.fish" "$REPO_ROOT/core/fish/config.fish"
+    assert_symlink_target "$directory/local.fish" ../../mine.fish
+  done
+
+  ln -sfn /nonexistent/config.fish "$directory/config.fish"
+  link_fish
+  [[ "$output" == *"skipped=0"* ]]
+  [ "$(readlink "$directory"/config.fish.backup*)" = /nonexistent/config.fish ]
+}
+
+@test "two overlapping runs never lose the existing fish config" {
+  local directory="$HOME/.config/fish"
+  mkdir -p "$directory"
+  printf 'set -g mine 1\n' >"$directory/config.fish"
+  # The other run finishes just before this one moves the file.
+  run env HOME="$HOME" bash -c '
+    source "$1/libexec/common.sh"
+    SKIPPED_DESTINATIONS=()
+    mv() {
+      if [[ -z "${raced:-}" ]]; then
+        raced=1
+        (link_fish_config "$root" "$home")
+      fi
+      command mv "$@"
+    }
+    link_fish_config "$1" "$HOME"
+  ' _ "$REPO_ROOT"
+  [ "$status" -eq 0 ]
+  assert_symlink_target "$directory/config.fish" "$REPO_ROOT/core/fish/config.fish"
+  [ ! -L "$directory/local.fish" ]
+  [ "$(cat "$directory/local.fish")" = 'set -g mine 1' ]
+}
+
 # Args: OS, current login shell, profile, installer arguments.
 run_login_shell() {
   local system="$TEST_ROOT/shells"
@@ -158,6 +251,7 @@ run_login_shell() {
       getent() { printf "tester:x:1:1::/home/tester:%s\n" "$login"; }
       dscl() { printf "UserShell: %s\n" "$login"; }
       sudo() { "$@"; }
+      [[ -z "${NO_FISH:-}" ]] || find_shell() { [[ "$1" != fish ]] && command -v "$1"; }
       chsh() { printf "chsh %s\n" "$*"; }
       main "$@"
     ' _ "$REPO_ROOT" "$1" "$2" "${@:4}"
@@ -186,6 +280,24 @@ run_login_shell() {
     [[ "$output" == *"chsh -s $TEST_ROOT/shells/$expected tester"* ]]
     grep -qxF "$TEST_ROOT/shells/$expected" "$TEST_ROOT/etc-shells"
   done
+}
+
+@test "the login shell stays put when fish or its managed config is missing" {
+  local directory="$HOME/.config/fish" arguments
+  mkdir -p "$directory"
+  printf 'one\n' >"$directory/config.fish"
+  printf 'two\n' >"$directory/local.fish"
+  for arguments in "" --use-fish; do
+    run_login_shell Arch /bin/bash work $arguments
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"login shell is unchanged"* && "$output" != *chsh* ]]
+  done
+  [ "$(cat "$TEST_ROOT/etc-shells")" = /bin/bash ]
+
+  # zsh must not stand in for a fish that failed to install.
+  NO_FISH=1 run_login_shell Arch /bin/bash personal
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"fish isn't installed"* && "$output" != *chsh* ]]
 }
 
 @test "make fish-shell switches a zsh machine and leaves a fish one alone" {

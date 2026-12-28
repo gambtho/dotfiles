@@ -213,9 +213,10 @@ converge_github_credentials() {
 }
 
 # Link the managed fish config. Only the file is linked, because fish keeps its
-# own state in ~/.config/fish. An existing config.fish becomes local.fish, which
-# the managed config loads last; a distro's untouched default is only backed up,
-# since loading it would override the managed settings.
+# own state in ~/.config/fish. An existing config.fish, file or symlink, becomes
+# local.fish, which the managed config loads last; a distro's untouched default
+# is only backed up, since loading it would override the managed settings. So is
+# a dangling symlink, which has nothing to load.
 link_fish_config() {
   local root=$1 home=$2
   local source="$root/core/fish/config.fish" directory="$home/.config/fish"
@@ -223,23 +224,36 @@ link_fish_config() {
 
   [[ -f "$source" ]] || return 0
   mkdir -p "$directory" || return
-  if [[ -e "$destination" && ! -L "$destination" ]]; then
-    if cmp -s "$destination" "${FISH_SKEL_CONFIG:-/etc/skel/.config/fish/config.fish}"; then
+  if fish_config_is_yours "$destination" "$source" "$directory/local.fish"; then
+    if [[ ! -e "$destination" ]] || cmp -s "$destination" "${FISH_SKEL_CONFIG:-/etc/skel/.config/fish/config.fish}"; then
       moved_to=$(next_backup_path "$destination") || return
     elif [[ ! -e "$directory/local.fish" && ! -L "$directory/local.fish" ]]; then
       moved_to="$directory/local.fish"
-    else
+    fi
+    # -n: an overlapping run may have just put your settings there, and replaced
+    # config.fish with the managed link this would then move over them.
+    [[ -z "$moved_to" ]] || mv -n -- "$destination" "$moved_to" || true
+    if fish_config_is_yours "$destination" "$source" "$directory/local.fish"; then
       log_warning "$destination and local.fish both exist; merge them into local.fish, then re-run make relink."
       SKIPPED_DESTINATIONS+=("$destination")
       return 0
     fi
-    mv -- "$destination" "$moved_to" || return
-    log_info "Moved the existing fish config to $moved_to"
+    [[ -z "$moved_to" ]] || log_info "Moved the existing fish config to $moved_to"
   fi
   if ! reconcile_link "$source" "$destination" 'fish config' replace apply; then
-    [[ -z "$moved_to" ]] || mv -- "$moved_to" "$destination"
+    [[ -z "$moved_to" ]] || mv -n -- "$moved_to" "$destination"
     return 1
   fi
+}
+
+# Whether config.fish holds settings to keep: not a link to a managed config, in
+# this checkout or another, and not one to the local.fish that loads anyway.
+fish_config_is_yours() {
+  local destination=$1 source=$2 local_config=$3
+  [[ -e "$destination" || -L "$destination" ]] || return 1
+  [[ -L "$destination" ]] || return 0
+  [[ "$(readlink "$destination")" != */core/fish/config.fish ]] &&
+    [[ ! "$destination" -ef "$source" && ! "$destination" -ef "$local_config" ]]
 }
 
 # Walk every managed pair for $root into $home under one conflict mode. This is

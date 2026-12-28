@@ -5,7 +5,7 @@
 # in ~/.config/fish/local.fish, which loads last.
 # CI runs Ubuntu's fish, which is older than the pinned one; keep it working.
 
-set -q DOTFILES[1]; or set -gx DOTFILES $HOME/.dotfiles
+test -n "$DOTFILES"; or set -gx DOTFILES $HOME/.dotfiles
 
 set -l profile personal
 test -r $HOME/.dotfiles-profile; and read -l line <$HOME/.dotfiles-profile

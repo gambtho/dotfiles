@@ -40,6 +40,11 @@ change_login_shell() {
   fi
 }
 
+# fish as a login shell without the managed config would lose the managed PATH.
+fish_config_linked() {
+  [[ "$HOME/.config/fish/config.fish" -ef "$ROOT/core/fish/config.fish" ]]
+}
+
 # Any fish or zsh login shell is the person's choice, so never swap one for the
 # other or for another copy: updates run this every time. Otherwise personal and
 # work machines get fish; servers and workers get zsh.
@@ -62,8 +67,15 @@ set_default_login_shell() {
     profile=$(tr -d '[:space:]' <"$HOME/.dotfiles-profile")
   fi
   [[ "$profile" != server && "$profile" != worker ]] || preferred=zsh
-  path=$(find_shell "$preferred") || path=$(find_shell zsh) ||
-    log_error "Neither fish nor zsh is installed. Please install one and try again."
+  # Never settle for the other shell: later runs would keep it as your choice.
+  if ! path=$(find_shell "$preferred"); then
+    log_warning "$preferred isn't installed, so your login shell is unchanged. Install it, then run dot-install again."
+    return 1
+  fi
+  if [[ "$preferred" == fish ]] && ! fish_config_linked; then
+    log_warning "The managed fish config isn't in place, so your login shell is unchanged."
+    return 1
+  fi
   change_login_shell "$path"
 }
 
@@ -73,6 +85,7 @@ use_fish_login_shell() {
   detect_os
   path=$(find_shell fish) || log_error "fish is not installed. Run dot-install first."
   link_fish_config "$ROOT" "$HOME"
+  fish_config_linked || log_error "The managed fish config isn't in place, so your login shell is unchanged."
   current=$(current_login_shell)
   if [[ "${current##*/}" == fish ]]; then
     log_info "The login shell is already $current."
