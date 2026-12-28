@@ -51,10 +51,9 @@ if it's in a configured repository or `paru` or `yay` can build it as your regul
 user. If you have neither, the installer first adds `paru` when a configured
 repository has it, as CachyOS's do. Arch's own don't, so install one yourself
 there; until then the installer names each package it skips.
-The `personal` and `work` profiles install 1Password, Claude Desktop and ChatGPT
-the same way; if one fails to build, the installer warns and carries on.
-They also install Discord from Arch's repositories, and Tailscale, whose service
-they start without joining a tailnet: run
+The `personal` and `work` profiles install 1Password, Claude Desktop, ChatGPT and
+Discord the same way; if one fails to install, the installer warns and carries on.
+They also install Tailscale and start its service, without joining a tailnet: run
 `sudo tailscale up` to sign in. To keep it off, run
 `sudo systemctl mask --now tailscaled`; a service that's only stopped or disabled
 is turned back on by the next `dot-install`.

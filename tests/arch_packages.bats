@@ -72,7 +72,7 @@ EOF
   [[ "$output" == *"AUR: visual-studio-code-bin"* ]]
 }
 
-@test "Arch desktop profiles install 1Password, Claude Desktop and ChatGPT, and survive a failed build" {
+@test "Arch desktop profiles install the desktop apps, and survive a failed one" {
   local profile
   for profile in personal work server worker; do
     run env INSTALL_SOURCE_ONLY=1 bash -c '
@@ -84,20 +84,16 @@ EOF
     ' _ "$REPO_ROOT" "$profile"
     [ "$status" -eq 0 ]
     if [[ "$profile" == personal || "$profile" == work ]]; then
-      [[ "$output" == *"AUR: 1password"*"Could not install 1password"*"AUR: claude-desktop"*"AUR: chatgpt-desktop"* ]]
+      [[ "$output" == *"AUR: 1password"*"Could not install 1password"*"AUR: claude-desktop"*"AUR: chatgpt-desktop"*"AUR: discord"* ]]
     else
       [[ "$output" != *"AUR:"* ]]
     fi
   done
 }
 
-@test "Discord comes from Arch's repositories on desktop profiles only" {
-  local profile
-  for profile in personal work; do
-    grep -Fxq discord "$REPO_ROOT/profiles/packages/${profile}_pacman"
-  done
-  run grep -Fx discord "$REPO_ROOT/platforms/linux/packages/base_pacman"
-  [ "$status" -ne 0 ]
+@test "Discord stays out of the required system upgrade" {
+  run grep -Fx discord "$REPO_ROOT"/profiles/packages/*_pacman "$REPO_ROOT/platforms/linux/packages/base_pacman"
+  [ "$status" -eq 1 ]
 }
 
 @test "Arch desktop profiles start Tailscale but never sign in or undo a mask" {
