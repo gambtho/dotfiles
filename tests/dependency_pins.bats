@@ -363,6 +363,7 @@ case "$url" in
   *ryanoasis/nerd-fonts*) tag "$NERD_FONTS_VERSION" ;;
   *herdrdev/herdr*) exit 99 ;;
   *blob.superlogical.com/api/releases/rex/stable*) printf '{"version":"%s"}\n' "$REX_VERSION" ;;
+  *shuv1337/rex-rune*) tag "$REX_RUNE_VERSION" ;;
   *astral-sh/uv*) tag "$UV_VERSION" ;;
   *neovim/neovim*) tag "v$NVIM_VERSION" ;;
   *tree-sitter/tree-sitter*) tag "v$TREE_SITTER_VERSION" ;;
@@ -390,6 +391,7 @@ SCRIPT
   [[ "$output" == *"current artifact win32yank $WIN32YANK_VERSION"* ]]
   [[ "$output" != *"artifact herdr "* ]]
   [[ "$output" == *"current artifact rex $REX_VERSION"* ]]
+  [[ "$output" == *"current artifact rex-rune $REX_RUNE_VERSION"* ]]
   [[ "$output" == *"current artifact uv $UV_VERSION"* ]]
   [[ "$output" == *"current artifact neovim v$NVIM_VERSION"* ]]
   [[ "$output" == *"current artifact tree-sitter-cli v$TREE_SITTER_VERSION"* ]]

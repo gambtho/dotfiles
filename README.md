@@ -722,6 +722,26 @@ echo 'export WT_WINDOWS_USER=yourname' >> ~/.localrc
 If you run `dot-install` from fish, put `set -gx WT_WINDOWS_USER yourname` in
 `~/.config/fish/local.fish` instead. Without either, the install phase warns and is skipped rather than prompting.
 
+## Terminals on an Arch desktop
+
+On the personal and work profiles, `dot-install` installs three things:
+
+- **Ghostty**, the default terminal in Plasma. Ctrl+Alt+T opens it after you next
+  sign in. This is set once, so a terminal you pick later in System Settings
+  stays. Konsole stays installed for Dolphin's terminal panel. Settings shared by
+  every machine are in `config/ghostty/config`; put local ones in
+  `~/.config/ghostty/local`.
+- **Rex**, as a server for your login session. It starts when something connects
+  and ends, with its sessions, when you sign out, unless lingering is on for your
+  account (`loginctl show-user "$USER" -p Linger`).
+- **[Rex Rune](https://github.com/shuv1337/rex-rune)**, an unofficial Linux client
+  for Rex, installed in `~/.local/bin` with a launcher. Closing it leaves your
+  sessions running.
+
+Rex and Rex Rune are pinned in `config/versions.env`. After an update replaces
+Rex, run `make rex-restart` once its sessions are closed. A Rex Rune installed
+with pacman is left alone.
+
 ## Rex on Windows (WSL)
 
 If Tailscale runs only in WSL, `make rex-forward` lets Rex and NoMachine on
@@ -764,8 +784,8 @@ version/digest update. On a Linux lane worker, `dot-update` replaces the pinned
 Rex binary but never restarts the running server.
 From a Rex terminal, run `BROWSER=rex-open az login --tenant <id>` to open the Azure sign-in page on the Rex client.
 Once the `lanes` and `coordinators` sessions are idle, run `make rex-restart`; use `FORCE=1` only for
-an explicitly approved interruption. The target verifies the server version and
-tailnet listener before returning.
+an explicitly approved interruption. The target verifies the server version, and
+the tailnet listener where the service has one, before returning.
 The Kubernetes channel is operator-selected: `pins-update` reports Kubernetes channel drift against
 upstream but never rewrites `KUBERNETES_CHANNEL` itself — choose and edit a
 compatible minor in `config/versions.env` by hand.
@@ -781,6 +801,7 @@ compatible minor in `config/versions.env` by hand.
 | `~/.gitconfig.<slug>` | `core/git/gitconfig.<slug>.symlink` (machine-local, gitignored — see [Multiple GitHub Accounts](#multiple-github-accounts)) |
 | `~/.bash_profile` | `core/shell/bash_profile.symlink` |
 | `~/.config/mise/config.toml` | `config/mise/config.toml` |
+| `~/.config/ghostty` | `config/ghostty/` |
 | `~/.config/nvim` | `config/nvim/` |
 
 ## Reaping Merged Worktrees

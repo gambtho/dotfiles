@@ -31,6 +31,9 @@ __pycache__/
 .claude/
 projects/
 
+# Machine-local Ghostty settings, included by config/ghostty/config.
+config/ghostty/local
+
 # Machine-local owner map (see identity-owners.local.example).
 core/git/identity-owners.local
 

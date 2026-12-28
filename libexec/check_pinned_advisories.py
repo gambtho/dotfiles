@@ -284,6 +284,7 @@ def discover_manifest(
         "STARSHIP_VERSION": ("GIT", "github.com/starship/starship"),
         "WIN32YANK_VERSION": ("GIT", "github.com/equalsraf/win32yank"),
         "UV_VERSION": ("PyPI", "uv"),
+        "REX_RUNE_VERSION": ("GIT", "github.com/shuv1337/rex-rune"),
         "NVIM_VERSION": ("GIT", "github.com/neovim/neovim"),
         "TREE_SITTER_VERSION": ("GIT", "github.com/tree-sitter/tree-sitter"),
         "CODEX_VERSION": ("GIT", "github.com/openai/codex"),

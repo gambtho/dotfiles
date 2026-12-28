@@ -354,6 +354,7 @@ REX
     printf "%s\n" "$*" >>"$CALLS"
     case "$2 $3" in
       "restart rex.service") exit 0 ;;
+      "cat rex.service") [[ -n "${REX_UNIT:-}" ]] && printf "%s\n" "$REX_UNIT"; exit ;;
       *) exit 92 ;;
     esac
   '
@@ -468,6 +469,38 @@ REX
 
   [ "$status" -ne 0 ]
   [[ "$output" == *"server version 1.0.1"* ]]
+}
+
+@test "rex restart skips the tailnet check only for a desktop's local service" {
+  local profile plain=$'# A comment about tailnet listeners.\nExecStart=/x/rex server run'
+  stub_restart_rex
+  stub_command sleep ':'
+  export REX_SESSIONS='[]' REX_STATUS='{"version":"1.0.1","listeners":["unix:///tmp/rex.sock"]}'
+
+  for profile in personal work; do
+    echo "$profile" >"$HOME/.dotfiles-profile"
+    run env REX_UNIT="$plain" bash "$FIXTURE/libexec/rex" restart
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Rex restarted on 1.0.1; server is ready."* ]]
+  done
+
+  # systemctl cat includes drop-ins from /etc, not only the home directory.
+  run env REX_UNIT="$plain"$'\n# /etc/systemd/user/rex.service.d/network.conf\nExecStart=/x/rex server run --extra-listen tailnet://:7297' \
+    bash "$FIXTURE/libexec/rex" restart
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"tailnet listener did not answer"* ]]
+
+  # An unreadable unit proves nothing.
+  run bash "$FIXTURE/libexec/rex" restart
+  [ "$status" -ne 0 ]
+
+  # A VM that lost its listener drop-in must not pass as a desktop.
+  for profile in server worker ""; do
+    echo "$profile" >"$HOME/.dotfiles-profile"
+    run env REX_UNIT="$plain" bash "$FIXTURE/libexec/rex" restart
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"tailnet listener did not answer"* ]]
+  done
 }
 
 @test "rex restart rejects unrelated available status as listener readiness" {
