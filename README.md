@@ -851,8 +851,8 @@ Signing in is never automated. After installing:
 3. Confirm the device shows as compliant and that work resources open.
 
 `make intune-check` reports whether the services and a Secret Service provider
-are running, and whether the last background check-in failed. On KDE that
-provider is KWallet (`ksecretd`); the installer
+are running, and whether the last background check-in since you logged in failed.
+On KDE that provider is KWallet (`ksecretd`); the installer
 [keeps GNOME Keyring from replacing it](#linux-credential-keyring). Intune stores its registration in
 `~/.config/intune/registration.toml`, linked from `~/.local/state/intune/`; the
 link points at a missing file until you enroll.
@@ -918,10 +918,12 @@ If a background check-in failed, start one now instead of waiting for the next:
 systemctl --user start intune-agent.service
 ```
 
-To undo the background check-in change, delete the drop-in and reload:
+To undo the background check-in change, delete the drop-in and reload. The first
+command keeps the file if it isn't the one the installer adds, because then it's
+your own:
 
 ```bash
-rm ~/.config/systemd/user/intune-agent.service.d/os-release.conf
+cmp ~/.dotfiles/tools/microsoft-corporate/intune-agent-os-release.conf ~/.config/systemd/user/intune-agent.service.d/os-release.conf && rm ~/.config/systemd/user/intune-agent.service.d/os-release.conf
 systemctl --user daemon-reload
 ```
 

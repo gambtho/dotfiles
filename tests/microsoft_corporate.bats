@@ -284,12 +284,15 @@ BindReadOnlyPaths=/opt/microsoft/intune/share/os-release:/etc/os-release' ]
 @test "only an override of /etc/os-release counts for background check-ins" {
   local check='systemctl() { [[ "$*" == "--user show "*intune-agent.service ]] && printf "%s\n" "$PATHS"; }; agent_override_active'
   local packaged=/opt/microsoft/intune/share/os-release:/usr/lib/os-release:rbind
-  PATHS="$packaged" corporate "$check"
-  [ "$status" -ne 0 ]
-  PATHS="" corporate "$check"
-  [ "$status" -ne 0 ]
-  PATHS="$packaged /opt/microsoft/intune/share/os-release:/etc/os-release:rbind" corporate "$check"
-  [ "$status" -eq 0 ]
+  local ours=/opt/microsoft/intune/share/os-release:/etc/os-release paths
+  for paths in "" "$packaged" "$packaged /opt/local/os-release:/etc/os-release:rbind" "$packaged $ours.backup:rbind" "$packaged /mnt$ours:rbind"; do
+    PATHS="$paths" corporate "$check"
+    [ "$status" -ne 0 ]
+  done
+  for paths in "$packaged $ours:rbind" "$ours:rbind $packaged" "$ours"; do
+    PATHS="$paths" corporate "$check"
+    [ "$status" -eq 0 ]
+  done
 }
 
 @test "the broker is built only when the installed one is older" {

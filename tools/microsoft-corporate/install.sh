@@ -93,9 +93,12 @@ install_agent_override() {
   systemctl --user daemon-reload
 }
 
-# What systemd will really use, whichever file sets it.
+# What systemd has loaded for the next check-in, whichever file sets it: exactly
+# the package's file over /etc/os-release, with or without mount flags after it.
 agent_override_active() {
-  [[ "$(systemctl --user show --property=BindReadOnlyPaths --value intune-agent.service 2>/dev/null)" == */os-release:/etc/os-release* ]]
+  local paths bind=/opt/microsoft/intune/share/os-release:/etc/os-release
+  paths=$(systemctl --user show --property=BindReadOnlyPaths --value intune-agent.service 2>/dev/null) || return 1
+  [[ " $paths " == *" $bind "* || " $paths " == *" $bind:"* ]]
 }
 
 # ── Password rules ───────────────────────────────────────────────────────────
@@ -340,7 +343,7 @@ check_corporate() {
   report "$ok" "The Intune launcher is installed" "The Intune launcher is missing or different: $LAUNCHER"
 
   ok=0 && { agent_override_active || ok=1; }
-  report "$ok" "Background check-ins use the Intune package's os-release file" "Background check-ins read this system's own /etc/os-release, which Intune can reject; run make microsoft-corporate"
+  report "$ok" "Background check-ins are set to use the Intune package's os-release file" "Background check-ins aren't set to use the Intune package's os-release file, so Intune can reject them; run make microsoft-corporate"
 
   ok=0 && { passwords_configured || ok=1; }
   report "$ok" "The password rules are enforced for regular accounts (systemd-homed accounts have their own)" "The password rules are not fully set up"
