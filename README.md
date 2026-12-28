@@ -772,6 +772,43 @@ compatible minor in `config/versions.env` by hand.
 | `~/.config/ghostty` | `config/ghostty/` |
 | `~/.config/nvim` | `config/nvim/` |
 
+## Microsoft Intune on Arch and CachyOS
+
+On Arch and CachyOS, the `work` profile installs the Intune Portal, the Microsoft
+identity broker and Edge from the AUR, and starts the Intune socket and timer. No
+other platform or profile is affected, and Arch inside WSL is skipped. Other
+Arch-based systems count as Arch, as they do throughout these dotfiles. Without `paru` or `yay`, it names the
+package it skipped and leaves out the rest of the Intune setup; packages it had
+already installed stay.
+
+**Get your organization's approval first.** Microsoft doesn't support Intune on
+Arch. The community `intune-portal-bin` package makes the Intune services read a
+bundled `os-release` file, so they identify the machine as Ubuntu 24.04. That
+applies only to those services: `/etc/os-release` and the rest of the system are
+unchanged, and dotfiles adds no override of its own.
+
+Signing in is never automated. After installing:
+
+1. Restart the machine. The installer never does it for you.
+2. Open Microsoft Intune Portal, sign in, and enroll the device.
+3. Confirm the device shows as compliant and that work resources open.
+
+`make intune-check` reports whether the services and a Secret Service provider
+are running. On KDE that provider is KWallet (`ksecretd`); the installer doesn't
+start GNOME Keyring alongside it. Intune stores its registration in
+`~/.config/intune/registration.toml`, linked from `~/.local/state/intune/`; the
+link points at a missing file until you enroll.
+
+To stop using Intune, unenroll the device first, then turn the services off:
+
+```bash
+systemctl --user disable --now intune-agent.timer
+sudo systemctl disable --now intune-daemon.socket
+```
+
+`dot-install` turns them back on while the machine has the `work` profile.
+Nothing removes the packages or your registration for you.
+
 ## Reaping Merged Worktrees
 
 `bin/git-worktree-gc` removes linked worktrees whose branch has already landed.
