@@ -54,9 +54,9 @@ install_fonts() {
       "$(font_digest "$asset")" \
       "$archives/$asset" \
       0644 || {
-      rm -rf -- "$staging"
-      return 1
-    }
+        rm -rf -- "$staging"
+        return 1
+      }
   done
 
   # The archives share README.md and LICENSE.txt. Without -o, unzip stops at

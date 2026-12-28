@@ -294,6 +294,8 @@ def discover_manifest(
         "JQ_VERSION": ("GIT", "github.com/jqlang/jq"),
         "GIT_LFS_VERSION": ("GIT", "github.com/git-lfs/git-lfs"),
         "KIND_VERSION": ("Go", "sigs.k8s.io/kind"),
+        "SHELLCHECK_VERSION": ("GIT", "github.com/koalaman/shellcheck"),
+        "SHFMT_VERSION": ("Go", "mvdan.cc/sh/v3"),
         "KUBECTL_VERSION": ("Go", "k8s.io/kubernetes"),
         "AZURE_CLI_VERSION": ("PyPI", "azure-cli"),
         "GO_VERSION": ("Go", "stdlib"),
