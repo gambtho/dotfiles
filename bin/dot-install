@@ -362,6 +362,23 @@ setup_flatpak() {
   flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 }
 
+# pacman installs Tailscale with its service off. Joining a tailnet is a sign-in,
+# so that stays with the person; so does a service they masked to keep it off.
+setup_tailscale() {
+  local state
+  state=$(systemctl is-enabled tailscaled.service 2>/dev/null) || true
+  if [[ "$state" == masked ]]; then
+    log_info "Leaving Tailscale off: tailscaled is masked."
+    return 0
+  fi
+  # Enabled isn't enough: a failed first start leaves it enabled but not running.
+  if [[ "$state" == enabled ]] && systemctl is-active --quiet tailscaled.service; then
+    return 0
+  fi
+  sudo systemctl enable --now tailscaled.service || return
+  log_info "Tailscale is running. To join your tailnet: sudo tailscale up"
+}
+
 setup_desktop_terminal() {
   bash "$DOTFILES_ROOT/platforms/linux/desktop-terminal.sh"
 }
@@ -457,6 +474,7 @@ main() {
       if [[ "$PROFILE" == personal || "$PROFILE" == work ]]; then
         run_phase optional flatpak setup_flatpak
         run_phase optional desktop-terminal setup_desktop_terminal
+        run_phase optional tailscale setup_tailscale
       fi
       ;;
   esac

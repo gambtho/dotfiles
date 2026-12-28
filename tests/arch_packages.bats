@@ -91,6 +91,49 @@ EOF
   done
 }
 
+@test "Arch desktop profiles start Tailscale but never sign in or undo a mask" {
+  local profile state
+  for profile in personal work; do
+    grep -Fxq tailscale "$REPO_ROOT/profiles/packages/${profile}_pacman"
+  done
+  run grep -Fx tailscale "$REPO_ROOT/platforms/linux/packages/base_pacman"
+  [ "$status" -ne 0 ]
+  sed -n '/^    Arch)/,/;;/p' "$REPO_ROOT/bin/dot-install" | grep -q 'run_phase optional tailscale setup_tailscale'
+
+  # The last case is what a failed first start leaves behind.
+  local commands="$TEST_ROOT/commands"
+  for state in "disabled inactive" " inactive" "enabled active" "masked inactive" "enabled failed"; do
+    : >"$commands"
+    run env INSTALL_SOURCE_ONLY=1 COMMANDS="$commands" ENABLED="${state% *}" ACTIVE="${state#* }" bash -c '
+      source "$1/bin/dot-install"
+      systemctl() {
+        if [[ "$1" == is-active ]]; then [[ "$ACTIVE" == active ]]; else echo "$ENABLED"; [[ "$ENABLED" == enabled ]]; fi
+      }
+      sudo() { printf "%s\n" "$*" >>"$COMMANDS"; }
+      tailscale() { printf "tailscale %s\n" "$*" >>"$COMMANDS"; }
+      setup_tailscale
+    ' _ "$REPO_ROOT"
+    [ "$status" -eq 0 ]
+    if [[ "$state" == "enabled active" || "$state" == masked* ]]; then
+      [ ! -s "$commands" ]
+    else
+      # Exactly this command: signing in is only ever suggested.
+      [ "$(cat "$commands")" = "systemctl enable --now tailscaled.service" ]
+      [[ "$output" == *"sudo tailscale up"* ]]
+    fi
+  done
+
+  # A service that will not start is reported as a failed step.
+  run env INSTALL_SOURCE_ONLY=1 bash -c '
+    source "$1/bin/dot-install"
+    systemctl() { return 1; }
+    sudo() { return 1; }
+    setup_tailscale
+  ' _ "$REPO_ROOT"
+  [ "$status" -ne 0 ]
+  [[ "$output" != *"Tailscale is running"* ]]
+}
+
 @test "Arch work setup adds the user to the Docker group" {
   run env WORK_INSTALL_SOURCE_ONLY=1 bash -c '
     source "$1/work/install.sh"

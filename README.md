@@ -51,6 +51,14 @@ if it's in a configured repository or an existing `paru` or `yay` can build
 it as your regular user. Otherwise the installer names the skipped package.
 The `personal` and `work` profiles install 1Password and Claude Desktop the same
 way; if either fails to build, the installer warns and carries on.
+They also install Tailscale and start its service, without joining a tailnet: run
+`sudo tailscale up` to sign in. To keep it off, run
+`sudo systemctl mask --now tailscaled`; a service that's only stopped or disabled
+is turned back on by the next `dot-install`.
+If `tailscale status` says systemd-resolved and NetworkManager are wired together
+incorrectly, link `/etc/resolv.conf` to `/run/systemd/resolve/stub-resolv.conf`
+as [Tailscale describes](https://tailscale.com/s/resolved-nm); the installer
+doesn't change DNS settings.
 
 On Azure Linux 3, `tdnf` installs packages from the configured Azure Linux
 repositories without adding repositories or running a system-wide upgrade.
