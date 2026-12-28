@@ -145,12 +145,11 @@ install_azure_linux_packages() {
 
   log_info "Skipping bats, pass, ripgrep, ShellCheck, and shfmt (no Azure Linux 3 packages); install them from their upstream releases if needed."
   if [[ "$PROFILE" == personal || "$PROFILE" == work ]]; then
-    log_info "Skipping Flatpak and distribution fonts (no Azure Linux 3 packages); see Flatpak and the Powerline and Ubuntu font projects for manual setup."
+    log_info "Skipping Flatpak (no Azure Linux 3 package); see the Flatpak project for manual setup."
   fi
-  case "$PROFILE" in
-    personal) log_info "Skipping Hugo (no Azure Linux 3 package); use the official Hugo release if needed." ;;
-    work) log_info "Skipping asciinema, VS Code, and FFmpeg (no Azure Linux 3 packages); use their upstream installation instructions if needed. Rust comes from tdnf, not rustup." ;;
-  esac
+  if [[ "$PROFILE" == work ]]; then
+    log_info "Skipping asciinema, VS Code, and FFmpeg (no Azure Linux 3 packages); use their upstream installation instructions if needed. Rust comes from tdnf, not rustup."
+  fi
 }
 
 APT_ETC=/etc/apt

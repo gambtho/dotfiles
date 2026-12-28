@@ -1,32 +1,3 @@
-# Retired Vekil shells and long-lived terminal servers can pass their managed
-# proxy environment to new shells after the integration itself is removed.
-# Clear only values whose ownership marker still matches; preserve user-owned
-# endpoint or credential overrides.
-function cleanup_retired_vekil_env() {
-  local marker target marker_value target_value
-  while (( $# >= 2 )); do
-    marker=$1
-    target=$2
-    shift 2
-    (( ${+parameters[$marker]} )) || continue
-    marker_value=${(P)marker}
-    target_value=${(P)target}
-    if (( ${+parameters[$target]} )) && [[ $target_value == $marker_value ]]; then
-      unset "$target"
-    fi
-    unset "$marker"
-  done
-}
-cleanup_retired_vekil_env \
-  VEKIL_MANAGED_OPENAI_BASE_URL OPENAI_BASE_URL \
-  VEKIL_MANAGED_OPENAI_API_KEY OPENAI_API_KEY \
-  VEKIL_MANAGED_ANTHROPIC_BASE_URL ANTHROPIC_BASE_URL \
-  VEKIL_MANAGED_ANTHROPIC_API_KEY ANTHROPIC_API_KEY \
-  VEKIL_MANAGED_ANTHROPIC_MODEL ANTHROPIC_MODEL \
-  VEKIL_MANAGED_CLAUDE_CODE_DISABLE_ADVISOR_TOOL CLAUDE_CODE_DISABLE_ADVISOR_TOOL
-unfunction cleanup_retired_vekil_env
-unset VEKIL_MANAGED_CODEX_FUNCTION
-
 # Password input must happen before instant prompt redirects terminal input.
 # Agent-created terminals opt out before their shell starts, not after launch.
 if [[ $OSTYPE == linux* && -o interactive && -z ${ZSH_EXECUTION_STRING:-} &&
@@ -83,20 +54,24 @@ fi
 [ -s "$HOME/.bun/_bun" ] && source "$HOME/.bun/_bun"
 
 # bun
-export BUN_INSTALL="$HOME/.bun"
-export PATH="$BUN_INSTALL/bin:$PATH"
+if [[ -d "$HOME/.bun/bin" ]]; then
+  export BUN_INSTALL="$HOME/.bun"
+  export PATH="$BUN_INSTALL/bin:$PATH"
+fi
 
 # opencode
-export PATH=$HOME/.opencode/bin:$PATH
+[[ -d "$HOME/.opencode/bin" ]] && export PATH="$HOME/.opencode/bin:$PATH"
 
 # Load kubectl completions if kubectl is available
 if command -v kubectl &> /dev/null; then
   source <(kubectl completion zsh)
 fi
 
-# Added by flyctl installer
-export FLYCTL_INSTALL="$HOME/.fly"
-export PATH="$FLYCTL_INSTALL/bin:$PATH"
+# flyctl
+if [[ -d "$HOME/.fly/bin" ]]; then
+  export FLYCTL_INSTALL="$HOME/.fly"
+  export PATH="$FLYCTL_INSTALL/bin:$PATH"
+fi
 
 # pnpm
 export PNPM_HOME="$HOME/.local/share/pnpm"

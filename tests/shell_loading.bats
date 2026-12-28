@@ -50,31 +50,70 @@ run_loader() {
   [[ "$output" != *"goms.io"* ]]
 }
 
-@test "zshrc removes inherited Vekil-managed environment without touching user overrides" {
+@test "zshrc adds Bun, OpenCode and Fly paths only when they are installed" {
   stub_command mise 'exit 0'
-
-  run env HOME="$HOME" DOTFILES="$REPO_ROOT" PATH="$PATH" \
-    OPENAI_BASE_URL=http://proxy/v1 \
-    VEKIL_MANAGED_OPENAI_BASE_URL=http://proxy/v1 \
-    OPENAI_API_KEY=dummy \
-    VEKIL_MANAGED_OPENAI_API_KEY=dummy \
-    ANTHROPIC_BASE_URL=https://user.example \
-    VEKIL_MANAGED_ANTHROPIC_BASE_URL=http://proxy \
-    ANTHROPIC_API_KEY=dummy \
-    VEKIL_MANAGED_ANTHROPIC_API_KEY=dummy \
-    ANTHROPIC_MODEL=claude-opus-5 \
-    VEKIL_MANAGED_ANTHROPIC_MODEL=claude-opus-5 \
-    CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1 \
-    VEKIL_MANAGED_CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1 \
-    zsh -dfc '
-      source "$DOTFILES/core/shell/zshrc.symlink" || exit 1
-      print -r -- "${OPENAI_BASE_URL-unset}|${OPENAI_API_KEY-unset}|${ANTHROPIC_BASE_URL-unset}|${ANTHROPIC_API_KEY-unset}|${ANTHROPIC_MODEL-unset}|${CLAUDE_CODE_DISABLE_ADVISOR_TOOL-unset}"
-      env | grep -E "^VEKIL_MANAGED_" || true
-    '
-
+  local dir script='
+    source "$DOTFILES/core/shell/zshrc.symlink" || exit 1
+    print -r -- "RESULT|${BUN_INSTALL-unset}|${FLYCTL_INSTALL-unset}|:$PATH:"
+  '
+  run env -u BUN_INSTALL -u FLYCTL_INSTALL DOTFILES="$REPO_ROOT" zsh -dfc "$script"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"unset|unset|https://user.example|unset|unset|unset"* ]]
-  [[ "$output" != *"VEKIL_MANAGED_"* ]]
+  [[ "$output" == *"RESULT|unset|unset|"* ]]
+  for dir in .bun .opencode .fly; do
+    [[ "$output" != *":$HOME/$dir/bin:"* ]]
+    mkdir -p "$HOME/$dir/bin"
+  done
+
+  run env -u BUN_INSTALL -u FLYCTL_INSTALL DOTFILES="$REPO_ROOT" zsh -dfc "$script"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"RESULT|$HOME/.bun|$HOME/.fly|"* ]]
+  for dir in .bun .opencode .fly; do
+    [[ "$output" == *":$HOME/$dir/bin:"* ]]
+  done
+}
+
+setup_gclean_repo() {
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com
+  export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+  GCLEAN_REPO="$TEST_ROOT/gclean"
+  git init -q -b main "$GCLEAN_REPO"
+  git -C "$GCLEAN_REPO" commit -q --allow-empty -m first
+  git -C "$GCLEAN_REPO" branch merged
+  git -C "$GCLEAN_REPO" branch master-notes
+  git -C "$GCLEAN_REPO" worktree add -q "$TEST_ROOT/linked" -b linked
+  git -C "$GCLEAN_REPO" switch -q -c unmerged
+  git -C "$GCLEAN_REPO" commit -q --allow-empty -m second
+  git -C "$GCLEAN_REPO" switch -q -c current main
+}
+
+run_gclean() {
+  run zsh -dfc '
+    autoload -Uz is-at-least
+    compdef() { :; }
+    source "$1/tools/git.plugin.zsh"
+    cd "$2" && gclean
+  ' _ "$REPO_ROOT" "$GCLEAN_REPO"
+}
+
+@test "gclean deletes merged branches and keeps main, unmerged and checked-out ones" {
+  setup_gclean_repo
+  run_gclean
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$GCLEAN_REPO" for-each-ref --format='%(refname:short)' refs/heads)" = \
+    $'current\nlinked\nmain\nunmerged' ]
+  [ -n "$(git -C "$GCLEAN_REPO" reflog show unmerged)" ]
+}
+
+@test "gclean measures against origin when there is no local main branch" {
+  setup_gclean_repo
+  git clone -q "$GCLEAN_REPO" "$TEST_ROOT/clone"
+  GCLEAN_REPO="$TEST_ROOT/clone"
+  git -C "$GCLEAN_REPO" branch merged origin/main
+  git -C "$GCLEAN_REPO" branch --no-track kept origin/unmerged
+  run_gclean
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$GCLEAN_REPO" for-each-ref --format='%(refname:short)' refs/heads)" = $'current\nkept' ]
 }
 
 @test "shell customizations export Pi hyperlinks by default" {

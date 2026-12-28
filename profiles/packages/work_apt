@@ -8,7 +8,6 @@ docker-ce-cli
 docker-compose-plugin
 ffmpeg
 flatpak
-fonts-powerline
 kubectl
 libfuse2
 rustup

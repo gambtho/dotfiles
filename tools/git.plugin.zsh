@@ -152,7 +152,26 @@ alias groh='git reset origin/$(git_current_branch) --hard'
 alias gss='git status --short'
 alias gsb='git status --short --branch'
 
-# not from plugin, clean all the things
-alias gclean='git remote prune origin && git reflog expire --expire=now --all && git gc --prune=now --aggressive && git branch | grep -v "master" | xargs git branch -D'
+# Not from the plugin: prune stale remote branches, then delete local branches
+# already merged into the main branch. Unmerged branches, the main branch and
+# any branch checked out in a worktree are kept, and the reflog is untouched.
+# Squash-merged branches look unmerged here; git-worktree-gc handles those.
+function gclean() {
+  local base branch
+  base=$(git_main_branch)
+  [[ -n $base ]] || return 1
+  if ! git show-ref -q --verify "refs/heads/$base"; then
+    base="origin/$base"
+    git rev-parse -q --verify "$base^{commit}" >/dev/null || return 1
+  fi
+  if git remote get-url origin &>/dev/null; then
+    git remote prune origin || return
+  fi
+  for branch in ${(f)"$(git for-each-ref --merged="$base" \
+    --format='%(if)%(worktreepath)%(then)%(else)%(refname:short)%(end)' refs/heads)"}; do
+    [[ $branch == "$base" ]] || git branch -D -- "$branch"
+  done
+  git gc --quiet
+}
 
 unset git_version
