@@ -8,6 +8,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 DOTFILES_ROOT=$(pwd -P)
 source "$DOTFILES_ROOT/libexec/lib/wsl-packages.sh"
 source "$DOTFILES_ROOT/libexec/lib/tool-path.sh"
+source "$DOTFILES_ROOT/libexec/lib/app-groups.sh"
 
 # ── Phase 1: OS packages ──────────────────────────────────────────────────────
 
@@ -127,6 +128,7 @@ install_arch_packages() {
       install_arch_aur_package "$package" || log_warning "Could not install $package; continuing."
     done
   fi
+  install_app_groups
 }
 
 install_azure_linux_packages() {
@@ -211,6 +213,9 @@ setup_package_repositories() {
 }
 
 install_platform_packages() {
+  if [[ "$OS" != Arch && -e "$(app_groups_file)" ]]; then
+    log_info "Skipping app groups: they are only for Arch and CachyOS."
+  fi
   if [[ "$OS" == macOS ]]; then
     update_homebrew
     return

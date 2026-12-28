@@ -1,0 +1,70 @@
+# Finish setting up the optional apps
+
+`make apps` installs packages. These steps stay manual because they need a download, a sign-in or a choice. They were worked out on CachyOS with Plasma.
+
+## EVE Online
+
+Choose the `eve` group. It runs CCP's Windows launcher through `umu-launcher` and CachyOS's Proton. Steam isn't needed.
+
+1. Download the Windows launcher from [eveonline.com](https://www.eveonline.com/download).
+2. Run the installer, with your download's name in place of `SETUP.exe`:
+
+   ```bash
+   WINEPREFIX="$HOME/Games/eve" \
+     PROTONPATH=/usr/share/steam/compatibilitytools.d/proton-cachyos-slr \
+     umu-run "$HOME/Downloads/SETUP.exe"
+   ```
+
+3. Start the launcher later with the same two variables and this program:
+
+   ```text
+   ~/Games/eve/drive_c/users/steamuser/AppData/Local/eve-online/eve-online.exe
+   ```
+
+To bring settings from a Windows PC, install the game to the same Windows path as before. EVE names its settings folder after that path: `C:\CCP\EVE` becomes `c_ccp_eve_tq_tranquility`. The folders are in `~/Games/eve/drive_c/users/steamuser/AppData/Local/CCP/EVE`. With EVE closed, copy your `core_char_*.dat` and `core_user_*.dat` files into the matching folder.
+
+## EVE Preview Manager
+
+[EVE Preview Manager](https://epm.sh/) shows live previews of several EVE clients and switches between them with hotkeys. It comes from Flathub:
+
+```bash
+flatpak install flathub com.evepreview.manager
+```
+
+## pyfa
+
+Download the AppImage from [pyfa's releases](https://github.com/pyfa-org/Pyfa/releases), save it as `~/Applications/pyfa.AppImage` and make it executable with `chmod +x`. The `eve` group installs the `fuse2` library it needs. Fits and settings are in `~/.pyfa`.
+
+The AUR package needs `python-sqlalchemy1.4`, whose tests failed when this was written.
+
+## jEveAssets
+
+Download the zip from [jEveAssets' releases](https://github.com/GoldenGnu/jeveassets/releases) and unpack it in `~/Applications/jeveassets`. The `eve` group installs Java 21 for it:
+
+```bash
+/usr/lib/jvm/java-21-openjdk/bin/java -jar ~/Applications/jeveassets/jEveAssets/jeveassets.jar
+```
+
+Its data is in `~/.jeveassets`. The AUR package failed its checksum when this was written.
+
+## Menu entries
+
+Save a file like this as `~/.local/share/applications/pyfa.desktop`, with the full path to your home folder. Make one each for EVE and jEveAssets the same way; for EVE, put `env WINEPREFIX=... PROTONPATH=...` before `umu-run`.
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=pyfa
+Categories=Game;
+Exec=/home/YOU/Applications/pyfa.AppImage
+```
+
+## Printers
+
+Choose the `printing` group. Most network printers from recent years support driverless printing. Add one in your desktop's printer settings, or by its network name:
+
+```bash
+lpadmin -p NAME -E -v ipp://HOST.local/ipp/print -m everywhere
+```
+
+If `HOST.local` isn't found, add `mdns_minimal [NOTFOUND=return]` before `resolve` on the `hosts:` line of `/etc/nsswitch.conf`. The installer never edits that file.

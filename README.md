@@ -119,7 +119,7 @@ custom units. The installer never performs that migration for you.
   platforms/      # OS-specific: linux/, macos/, windows/
   work/           # Work context: only sourced when work profile is active
   ai/             # Pi configuration, skills plugin pin, standalone Copilot CLI bootstrap
-  profiles/       # Machine profiles: personal.zsh, work.zsh, server.zsh
+  profiles/       # Machine profiles: personal.zsh, work.zsh, server.zsh; apps/ lists optional app groups
   config/         # XDG config files, symlinked to ~/.config/<name>
   docs/automation-reports/ # Weekly automation review reports
 ```
@@ -205,6 +205,36 @@ Linux provisioning also installs checksum-pinned Mike Farah `yq` into
 the Python/jq-wrapper package named `yq` in Ubuntu's APT repositories. macOS
 continues to install `yq` through the Homebrew package list. CI uses the same
 pinned artifact installer before running repository checks.
+
+## Optional Desktop Apps
+
+On Arch and CachyOS, a machine can also choose groups of desktop apps. List them
+in `~/.dotfiles-apps` (not git-tracked), one per line, whatever the profile:
+
+```bash
+printf '%s\n' gaming printing > ~/.dotfiles-apps
+```
+
+| Group | Installs |
+|---|---|
+| `browser` | Firefox |
+| `chat` | Telegram |
+| `documents` | Pandoc and XeLaTeX for building PDFs, with a fallback font for Chinese and Japanese |
+| `eve` | What EVE Online, pyfa and jEveAssets need to run; see [the guide](docs/guides/optional-apps.md) |
+| `gaming` | Steam, CachyOS's Proton and `umu-launcher` |
+| `meetings` | Zoom |
+| `printing` | CUPS, printer discovery and the printer settings app |
+| `video` | OBS Studio |
+
+`make apps` upgrades the system and installs them; `dot-install` and `dot-update`
+do the same. `make apps-check` shows what is chosen and missing without changing
+anything. If an app can't be installed, the installer warns and carries on.
+Removing a group from the file doesn't uninstall it.
+
+Zoom comes from the AUR. Plain Arch needs its `multilib` repository for Steam, and
+has no `proton-cachyos-slr` in its own repositories. The `printing` group also
+starts `cups` and `avahi-daemon`; to keep one off, mask it. The lists are in
+`profiles/apps/`.
 
 ## Multiple GitHub Accounts
 

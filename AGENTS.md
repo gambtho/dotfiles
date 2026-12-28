@@ -68,6 +68,10 @@ The package's prompts dispatch the named agents in `ai/pi/agents/`. Renaming or 
 
 fish (`core/fish/`) is the interactive shell and zsh (`core/shell/`) a plugin-free fallback for servers and workers; both use `config/starship.toml`. Link only `~/.config/fish/config.fish`, never the directory: fish writes its state there. `dot-install` must never change an existing fish or zsh login shell; `make fish-shell` is the explicit switch. CI runs Ubuntu's older fish, so avoid newer-only syntax. Keep the zsh aliases and fish abbreviations in step; `tests/fish_shell.bats` checks both the policy and the names.
 
+## Optional desktop apps
+
+`profiles/apps/<group>_pacman` lists the packages of each optional group; a machine chooses groups in `~/.dotfiles-apps`, separately from its profile. `libexec/lib/app-groups.sh` installs them, only after a successful full upgrade, and must install nothing when the file is absent. Never add printers, edit `/etc/nsswitch.conf` or uninstall packages there. Keep printer addresses, account names and app data out of the lists and `docs/guides/optional-apps.md`. `tests/app_groups.bats` covers it.
+
 ## Weekly Automations
 
 `tools/automations/` holds three opt-in Monday reviews (`tooling-radar`, `dotfiles-health`, `lane-review`), run by `libexec/automation_run.py` from systemd user timers. Each opens a PR with a report and, where allowed, small fixes; none merges. The agent runs sandboxed with file tools only, and the runner does all publishing. `lane-review` reads private project data, so it publishes only to a verified private repository. See `tools/automations/README.md`. Keep the sandbox allowlist, per-automation fix lists, protected paths and secret scan in step with that README and the prompts.

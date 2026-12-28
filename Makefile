@@ -29,6 +29,13 @@ fish-shell: ## Make fish this machine's login shell (zsh machines are never swit
 macos-defaults: ## Apply reviewed macOS desktop defaults explicitly
 	bash platforms/macos/set-defaults.sh
 
+.PHONY: apps apps-check
+apps: ## Arch: upgrade, then install the optional app groups listed in ~/.dotfiles-apps
+	bash libexec/apps --install
+
+apps-check: ## Arch: list the optional app groups and what is missing, without changing anything
+	@bash libexec/apps --check
+
 .PHONY: intune-check
 intune-check: ## Report the Intune services and Secret Service on an Arch work machine
 	@bash work/intune.sh --check

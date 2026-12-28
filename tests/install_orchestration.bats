@@ -13,7 +13,7 @@ run_installer() {
   mkdir -p "$fixture/bin" "$fixture/libexec"
   cp "$REPO_ROOT/bin/dot-install" "$fixture/bin/dot-install"
   mkdir -p "$fixture/libexec/lib"
-  cp "$REPO_ROOT/libexec/lib/wsl-packages.sh" "$REPO_ROOT/libexec/lib/tool-path.sh" "$fixture/libexec/lib/"
+  cp "$REPO_ROOT/libexec/lib/wsl-packages.sh" "$REPO_ROOT/libexec/lib/tool-path.sh" "$REPO_ROOT/libexec/lib/app-groups.sh" "$fixture/libexec/lib/"
   # Execute the real entrypoint, but stop at its first provisioning boundary.
   # Even dropping "$@" at that entrypoint must fail safely, not configure a host.
   cat >"$fixture/libexec/common.sh" <<'SCRIPT'
