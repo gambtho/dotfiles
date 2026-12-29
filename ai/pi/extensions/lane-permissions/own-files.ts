@@ -13,8 +13,20 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, relative, resolve } from "node:path";
 import { laneSessionBackendKey } from "../lane-native-editor-core.ts";
-import { OUTPUT_REDIRECT_TOKEN, commandMatches, stripLiteralEnvironment } from "./shell.ts";
-import { LANE_SESSION_NAME, canonicalPath, inside, insideOrEqual, linkedRepoInfo } from "./git.ts";
+import {
+  OUTPUT_REDIRECT_TOKEN,
+  commandMatches,
+  programName,
+  stripLiteralEnvironment,
+} from "./shell.ts";
+import {
+  LANE_SESSION_NAME,
+  canonicalPath,
+  expandPath,
+  inside,
+  insideOrEqual,
+  linkedRepoInfo,
+} from "./git.ts";
 
 const SCRATCH_ROOTS_KEY = Symbol.for("@gotgenes/dotfiles:lane-permission-scratch-roots");
 
@@ -43,7 +55,7 @@ export function ownLaneTempPath(value, cwd, context) {
     (value.startsWith("~") && !value.startsWith("~/"))
   )
     return false;
-  const target = value.startsWith("~/") ? join(homedir(), value.slice(2)) : resolve(cwd, value);
+  const target = expandPath(value, cwd);
   for (const base of [resolve(tmpdir()), resolve(homedir(), "lanes-test")]) {
     const baseRelative = relative(base, target);
     if (
@@ -75,7 +87,7 @@ export function ownLaneTempPath(value, cwd, context) {
       try {
         const stat = lstatSync(cursor);
         if (stat.isSymbolicLink()) return false;
-        found = { cursor: cursor, canonical: realpathSync(cursor), stat: stat };
+        found = { cursor, canonical: realpathSync(cursor), stat };
         break;
       } catch {
         const parent = resolve(cursor, "..");
@@ -112,7 +124,7 @@ export function ownLaneTempPath(value, cwd, context) {
 
 function venvCommandTarget(words) {
   let start = 0;
-  const base = words[0].replace(/\\/g, "/").split("/").at(-1);
+  const base = programName(words[0]);
   if (base === "uv" && words[1] === "venv" && ["uv", "/usr/bin/uv", "/bin/uv"].includes(words[0]))
     start = 2;
   else if (
@@ -182,7 +194,7 @@ function activeVenvPip(token, cwd, repo, context) {
 function ownedVenvPath(value, cwd, repo, allowMissing = false) {
   if (!value || /[\0\r\n*?\[\]{}$`!]/.test(value) || value.split(/[\\/]/).includes(".."))
     return false;
-  const target = value.startsWith("~/") ? join(homedir(), value.slice(2)) : resolve(cwd, value);
+  const target = expandPath(value, cwd);
   const relativeTarget = relative(repo.root, target);
   if (
     !relativeTarget ||
@@ -207,20 +219,20 @@ function ownedVenvPath(value, cwd, repo, allowMissing = false) {
 
 function ownedVenvRoot(value, cwd, repo) {
   if (!ownedVenvPath(value, cwd, repo)) return false;
-  const target = value.startsWith("~/") ? join(homedir(), value.slice(2)) : resolve(cwd, value);
+  const target = expandPath(value, cwd);
   return relative(repo.root, target) === ".venv" && statSync(target).isDirectory();
 }
 
 function ownedVenvTarget(value, cwd, repo) {
   if (!ownedVenvPath(value, cwd, repo, true)) return false;
-  const target = value.startsWith("~/") ? join(homedir(), value.slice(2)) : resolve(cwd, value);
+  const target = expandPath(value, cwd);
   return relative(repo.root, target) === ".venv";
 }
 
 function ownedVenvInterpreter(value, cwd, repo) {
   const basename = value?.split(/[\\/]/).at(-1);
   if (!value || !["python", "python3", "pip", "pip3"].includes(basename)) return false;
-  const target = value.startsWith("~/") ? join(homedir(), value.slice(2)) : resolve(cwd, value);
+  const target = expandPath(value, cwd);
   if (
     !ownedVenvPath(resolve(target, ".."), cwd, repo) ||
     (["pip", "pip3"].includes(basename) && !ownedVenvPath(target, cwd, repo))
@@ -259,14 +271,14 @@ function trustedRoutineProgram(token, base, cwd, context, allowOwned = false) {
   );
 }
 
-export function authorizeTempRoutine(command, cwd, repo, context, forms) {
+export function authorizeTempRoutine(cwd, repo, context, forms) {
   const words = forms.strictShell
     ? stripLiteralEnvironment(forms.strictShell)
     : forms.simpleWithHome
       ? stripLiteralEnvironment(forms.simpleWithHome)
       : undefined;
   if (!words || words.includes(OUTPUT_REDIRECT_TOKEN)) return undefined;
-  const base = words[0]?.replace(/\\/g, "/").split("/").at(-1);
+  const base = programName(words[0]);
   const target = venvCommandTarget(words);
   if (target !== undefined)
     return target && (ownLaneTempPath(target, cwd, context) || ownedVenvTarget(target, cwd, repo))
@@ -417,7 +429,7 @@ function ownedTransferPath(value, cwd, repo, context) {
   )
     return false;
   if (ownLaneTempPath(value, cwd, context)) return true;
-  const target = value.startsWith("~/") ? join(homedir(), value.slice(2)) : resolve(cwd, value);
+  const target = expandPath(value, cwd);
   if (!inside(repo.root, target)) return false;
   let cursor = target;
   for (;;) {
@@ -440,10 +452,6 @@ function ownedTransferPath(value, cwd, repo, context) {
   );
 }
 
-function resolveOwnedTransferPath(value, cwd) {
-  return value.startsWith("~/") ? join(homedir(), value.slice(2)) : resolve(cwd, value);
-}
-
 function containsUnsafeMoveEntry(root) {
   try {
     for (const entry of readdirSync(root, { withFileTypes: true })) {
@@ -460,7 +468,7 @@ function containsUnsafeMoveEntry(root) {
 }
 
 export function authorizeOwnedTransfer(words, cwd, repo, context) {
-  const base = words[0]?.replace(/\\/g, "/").split("/").at(-1);
+  const base = programName(words[0]);
   if (
     !["mv", "cp"].includes(base) ||
     ![base, `/usr/bin/${base}`, `/bin/${base}`].includes(words[0])
@@ -476,14 +484,14 @@ export function authorizeOwnedTransfer(words, cwd, repo, context) {
     return { kind: "defer" };
   if (base === "mv") {
     try {
-      const source = resolveOwnedTransferPath(operands[0], cwd);
+      const source = expandPath(operands[0], cwd);
       if (statSync(source).isDirectory() && containsUnsafeMoveEntry(source) !== false)
         return { kind: "defer" };
     } catch {
       return { kind: "defer" };
     }
   } else {
-    const destination = resolveOwnedTransferPath(operands[1], cwd);
+    const destination = expandPath(operands[1], cwd);
     try {
       if (
         statSync(destination).isDirectory() &&
@@ -522,12 +530,7 @@ export function authorizeRemove(words, cwd, repo, context, restrictRecursiveToOw
     )
       return { kind: "defer" };
     try {
-      const target =
-        operand === "~"
-          ? homedir()
-          : operand.startsWith("~/")
-            ? join(homedir(), operand.slice(2))
-            : resolve(cwd, operand);
+      const target = operand === "~" ? homedir() : expandPath(operand, cwd);
       const worktreePath = relative(repo.root, target);
       if (
         worktreePath !== "" &&
@@ -712,7 +715,7 @@ export function registerLaneScratchRoot(identity, root) {
       references: 1,
       device: held.dev,
       inode: held.ino,
-      handle: handle,
+      handle,
     };
     roots.set(canonical, acquired);
   }

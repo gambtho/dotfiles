@@ -1,8 +1,16 @@
 // Approves work on the lane's own pull request, and read-only `gh` calls.
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
-import { join, relative, resolve } from "node:path";
-import { canonicalPath, githubRepository, insideOrEqual, originIsBound } from "./git.ts";
+import { relative, resolve } from "node:path";
+import { programName } from "./shell.ts";
+import {
+  canonicalPath,
+  expandPath,
+  githubRepository,
+  insideOrEqual,
+  originIsBound,
+  withoutGitEnvironment,
+} from "./git.ts";
 import {
   graphqlDocumentIsReadOnly,
   graphqlOwnPullRequestOperation,
@@ -11,6 +19,14 @@ import {
 } from "./graphql.ts";
 
 export const GH_PROGRAMS = new Set(["gh", "/usr/bin/gh", "/bin/gh"]);
+
+function usesOtherGhHost(env) {
+  return Boolean(env.GH_HOST && env.GH_HOST.toLowerCase() !== "github.com");
+}
+
+function isRepository(value, repository) {
+  return value?.toLowerCase().replace(/\.git$/, "") === repository;
+}
 
 function optionValue(words, ...options) {
   let value;
@@ -43,11 +59,7 @@ export function ownPullRequestNumber(
 ) {
   const origin = githubRepository(boundOriginUrl);
   if (!origin) return undefined;
-  const env = Object.fromEntries(
-    Object.entries({ ...process.env, ...inheritedEnv }).filter(
-      ([name]) => !name.startsWith("GIT_"),
-    ),
-  );
+  const env = withoutGitEnvironment({ ...process.env, ...inheritedEnv });
   const result = spawnSync(
     program,
     [
@@ -59,7 +71,7 @@ export function ownPullRequestNumber(
       "--json",
       "number,headRefName,headRepository,headRepositoryOwner",
     ],
-    { cwd: cwd, encoding: "utf8", env: env, timeout: 5e3 },
+    { cwd, encoding: "utf8", env, timeout: 5e3 },
   );
   if (result.error || result.status !== 0) return undefined;
   try {
@@ -85,7 +97,7 @@ export function authorizeGhWorkflow(words, cwd, repo, boundOriginUrl, env = proc
     !GH_PROGRAMS.has(words[0]) ||
     words[1] !== "pr" ||
     !originIsBound(repo, boundOriginUrl) ||
-    (env.GH_HOST && env.GH_HOST.toLowerCase() !== "github.com")
+    usesOtherGhHost(env)
   )
     return { kind: "defer" };
   const originRepository = githubRepository(boundOriginUrl);
@@ -104,8 +116,7 @@ export function authorizeGhWorkflow(words, cwd, repo, boundOriginUrl, env = proc
       bodyFile === null ||
       head !== repo.branch ||
       (repoOption === undefined && env.GH_REPO) ||
-      (repoOption !== undefined &&
-        repoOption.toLowerCase().replace(/\.git$/, "") !== originRepository) ||
+      (repoOption !== undefined && !isRepository(repoOption, originRepository)) ||
       (bodyFile !== undefined && !safeBodyFile(cwd, repo, bodyFile))
     )
       return {
@@ -169,11 +180,8 @@ export function authorizeGhWorkflow(words, cwd, repo, boundOriginUrl, env = proc
           "copilot-pull-request-reviewer",
           "copilot-pull-request-reviewer[bot]",
         ].includes(addedReviewer)) ||
-      (repoOption !== undefined &&
-        repoOption.toLowerCase().replace(/\.git$/, "") !== originRepository) ||
-      (repoOption === undefined &&
-        env.GH_REPO &&
-        env.GH_REPO.toLowerCase().replace(/\.git$/, "") !== originRepository) ||
+      (repoOption !== undefined && !isRepository(repoOption, originRepository)) ||
+      (repoOption === undefined && env.GH_REPO && !isRepository(env.GH_REPO, originRepository)) ||
       (bodyFile !== undefined && !safeBodyFile(cwd, repo, bodyFile))
     )
       return { kind: "defer" };
@@ -259,10 +267,7 @@ export function authorizeOwnPrApi(words, cwd, repo, boundOriginUrl) {
   );
   const match = reviewers ?? reply;
   if (!match) return undefined;
-  if (
-    !originIsBound(repo, boundOriginUrl) ||
-    (process.env.GH_HOST && process.env.GH_HOST.toLowerCase() !== "github.com")
-  )
+  if (!originIsBound(repo, boundOriginUrl) || usesOtherGhHost(process.env))
     return { kind: "defer" };
   const origin = githubRepository(boundOriginUrl);
   if (
@@ -286,13 +291,11 @@ function workflowRunBelongsToLane(cwd, repo, boundOriginUrl, runId, jobId) {
   if (!originIsBound(repo, boundOriginUrl)) return false;
   const origin = githubRepository(boundOriginUrl);
   if (!origin) return false;
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
-  );
+  const env = withoutGitEnvironment(process.env);
   const result = spawnSync(
     "gh",
     ["api", `repos/${origin}/actions/runs/${runId}`, "--method", "GET"],
-    { cwd: cwd, encoding: "utf8", env: env, timeout: 5e3 },
+    { cwd, encoding: "utf8", env, timeout: 5e3 },
   );
   if (result.error || result.status !== 0) return false;
   let run;
@@ -305,9 +308,9 @@ function workflowRunBelongsToLane(cwd, repo, boundOriginUrl, runId, jobId) {
     return false;
   if (!jobId) return true;
   const job = spawnSync("gh", ["api", `repos/${origin}/actions/jobs/${jobId}`, "--method", "GET"], {
-    cwd: cwd,
+    cwd,
     encoding: "utf8",
-    env: env,
+    env,
     timeout: 5e3,
   });
   if (job.error || job.status !== 0) return false;
@@ -324,7 +327,7 @@ export function authorizeRunRerun(words, cwd, repo, boundOriginUrl, env = proces
     words[1] !== "run" ||
     words[2] !== "rerun" ||
     !/^[0-9]+$/.test(words[3] ?? "") ||
-    (env.GH_HOST && env.GH_HOST.toLowerCase() !== "github.com")
+    usesOtherGhHost(env)
   )
     return { kind: "defer" };
   const args = words.slice(4);
@@ -333,7 +336,7 @@ export function authorizeRunRerun(words, cwd, repo, boundOriginUrl, env = proces
   if (
     repoOption === null ||
     !repoOption ||
-    repoOption.toLowerCase().replace(/\.git$/, "") !== origin ||
+    !isRepository(repoOption, origin) ||
     !originIsBound(repo, boundOriginUrl)
   )
     return { kind: "defer" };
@@ -371,7 +374,7 @@ export function authorizeRunRerun(words, cwd, repo, boundOriginUrl, env = proces
 }
 
 function secretChecksumPath(value, cwd) {
-  const target = value.startsWith("~/") ? join(homedir(), value.slice(2)) : resolve(cwd, value);
+  const target = expandPath(value, cwd);
   const canonical = canonicalPath(target) ?? target;
   const canonicalHome = canonicalPath(homedir()) ?? homedir();
   const relativeHome = relative(canonicalHome, canonical).replaceAll("\\", "/");
@@ -386,7 +389,7 @@ function secretChecksumPath(value, cwd) {
     ".config/chromium",
     ".mozilla",
   ];
-  const basename = canonical.replace(/\\/g, "/").split("/").at(-1)?.toLowerCase() ?? "";
+  const basename = programName(canonical)?.toLowerCase() ?? "";
   if (basename === ".env.example" || basename.endsWith(".env.example")) return false;
   return (
     homeRoots.some((root) => relativeHome === root || relativeHome.startsWith(`${root}/`)) ||
@@ -409,7 +412,7 @@ export function reviewThreadBelongsToLane(
     words[1] !== "api" ||
     words[2] !== "graphql" ||
     !originIsBound(repo, boundOriginUrl) ||
-    (contextEnv.GH_HOST && contextEnv.GH_HOST.toLowerCase() !== "github.com")
+    usesOtherGhHost(contextEnv)
   )
     return false;
   let query;
@@ -461,15 +464,13 @@ export function reviewThreadBelongsToLane(
   if (!variable || variables.size !== 1 || !variables.has(variable)) return false;
   const origin = githubRepository(boundOriginUrl);
   if (!origin) return false;
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
-  );
+  const env = withoutGitEnvironment(process.env);
   const lookup =
     "query ThreadOwner($threadId: ID!) { node(id: $threadId) { ... on PullRequestReviewThread { pullRequest { number headRefName repository { nameWithOwner } headRepository { nameWithOwner } } } } }";
   const result = spawnSync(
     "gh",
     ["api", "graphql", "-f", `query=${lookup}`, "-F", `threadId=${variables.get(variable)}`],
-    { cwd: cwd, encoding: "utf8", env: env, timeout: 5e3 },
+    { cwd, encoding: "utf8", env, timeout: 5e3 },
   );
   if (result.error || result.status !== 0) return false;
   try {
@@ -491,7 +492,7 @@ export function authorizeGraphql(words, repo, boundOriginUrl, env = process.env)
     !GH_PROGRAMS.has(words[0]) ||
     words[1] !== "api" ||
     words[2] !== "graphql" ||
-    (env.GH_HOST && env.GH_HOST.toLowerCase() !== "github.com")
+    usesOtherGhHost(env)
   )
     return { kind: "defer" };
   let query;
@@ -635,11 +636,7 @@ function selectedGhRepo(words) {
 }
 
 export function authorizeBoundReadOnlyGh(words, repo, boundOriginUrl, env = process.env) {
-  if (
-    !GH_PROGRAMS.has(words[0]) ||
-    !originIsBound(repo, boundOriginUrl) ||
-    (env.GH_HOST && env.GH_HOST.toLowerCase() !== "github.com")
-  )
+  if (!GH_PROGRAMS.has(words[0]) || !originIsBound(repo, boundOriginUrl) || usesOtherGhHost(env))
     return undefined;
   const origin = githubRepository(boundOriginUrl);
   if (!origin) return undefined;
@@ -648,8 +645,8 @@ export function authorizeBoundReadOnlyGh(words, repo, boundOriginUrl, env = proc
     const selected = selectedGhRepo(args);
     const positional = positionalGhRepo(args);
     if (selected === undefined && positional === undefined && env.GH_REPO) return { kind: "defer" };
-    return (selected === undefined || selected?.toLowerCase().replace(/\.git$/, "") === origin) &&
-      (positional === undefined || positional.toLowerCase().replace(/\.git$/, "") === origin)
+    return (selected === undefined || isRepository(selected, origin)) &&
+      (positional === undefined || isRepository(positional, origin))
       ? { kind: "allow" }
       : { kind: "defer" };
   }

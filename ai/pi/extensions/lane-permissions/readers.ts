@@ -15,27 +15,136 @@ import { delimiter, join, relative, resolve } from "node:path";
 import {
   OUTPUT_REDIRECT_TOKEN,
   commandMatches,
+  programName,
   shellWords,
   splitShellChain,
   unwrapRoutineWrapper,
 } from "./shell.ts";
-import { canonicalPath, inside, insideOrEqual } from "./git.ts";
+import { canonicalPath, expandPath, inside, insideOrEqual } from "./git.ts";
 import { authorizeBoundReadOnlyGh, isGhHelp } from "./own-pr.ts";
 
-export function trustedShellProgram(token, cwd) {
-  const trusted = new Set(
-    ["/bin/sh", "/usr/bin/sh", "/bin/bash", "/usr/bin/bash"]
-      .map((path) => canonicalPath(path))
-      .filter((path) => Boolean(path)),
+// These lists differ on purpose: each rule proves something different about its command,
+// so adding a program to one of them must not add it to the others.
+const SINGLE_READERS = new Set([
+  "head",
+  "tail",
+  "wc",
+  "cut",
+  "grep",
+  "which",
+  "realpath",
+  "true",
+  "echo",
+  "test",
+  "[",
+]);
+export const CHAIN_READERS = new Set([
+  "ls",
+  "head",
+  "tail",
+  "wc",
+  "cut",
+  "grep",
+  "which",
+  "realpath",
+  "pwd",
+]);
+const WRAPPED_READERS = new Set([
+  "echo",
+  "printf",
+  "true",
+  "false",
+  "pwd",
+  "date",
+  "ls",
+  "cat",
+  "head",
+  "tail",
+  "wc",
+  "sort",
+  "uniq",
+  "cut",
+  "tr",
+  "basename",
+  "dirname",
+  "readlink",
+  "realpath",
+  "sha256sum",
+  "md5sum",
+  "jq",
+  "grep",
+]);
+const XARGS_READERS = new Set([
+  "sha256sum",
+  "shasum",
+  "md5sum",
+  "ls",
+  "wc",
+  "stat",
+  "file",
+  "head",
+  "cat",
+  "grep",
+  "rg",
+]);
+
+function sortIsReadOnly(words) {
+  const dangerousLong = ["--output", "--compress-program", "--temporary-directory"];
+  return !words.slice(1).some((word) => {
+    if (word.startsWith("--")) {
+      const option = word.split("=", 1)[0];
+      return dangerousLong.some((dangerous) => option.length >= 2 && dangerous.startsWith(option));
+    }
+    return (
+      word === "-o" ||
+      word === "-T" ||
+      (word.length > 2 && word.startsWith("-") && /[oT]/.test(word.slice(1)))
+    );
+  });
+}
+
+function uniqIsReadOnly(words) {
+  // A second operand is an output file.
+  let operands = 0;
+  for (let i = 1; i < words.length; i += 1) {
+    const word = words[i];
+    if (word === "--") {
+      operands += words.length - i - 1;
+      break;
+    }
+    if (!word.startsWith("-")) operands += 1;
+  }
+  return operands <= 1;
+}
+
+function rgRunsNoHelper(words) {
+  return !words.some((word) =>
+    /^(?:--pre(?:-glob)?(?:=|$)|-[^-]*x(?:$|[^a-z])|--exec(?:=|$))/.test(word),
   );
+}
+
+// Readers that some arguments can turn into writers or launchers.
+export const READER_ARGUMENT_CHECKS = {
+  __proto__: null,
+  sort: sortIsReadOnly,
+  uniq: uniqIsReadOnly,
+  rg: rgRunsNoHelper,
+};
+
+function resolvesTo(token, trusted, cwd) {
   const candidates = token.includes("/")
     ? [resolve(cwd, token)]
     : (process.env.PATH ?? "").split(delimiter).map((entry) => resolve(cwd, entry, token));
   for (const candidate of candidates) {
     const canonical = canonicalPath(candidate);
-    if (canonical) return trusted.has(canonical);
+    if (canonical) return trusted.includes(canonical);
   }
   return false;
+}
+
+export function trustedShellProgram(token, cwd) {
+  const shells = ["/bin/sh", "/usr/bin/sh", "/bin/bash", "/usr/bin/bash"];
+  return resolvesTo(token, shells.map((path) => canonicalPath(path)).filter(Boolean), cwd);
 }
 
 export function trustedReadOnlyProgram(token, base, cwd) {
@@ -49,14 +158,7 @@ export function trustedReadOnlyProgram(token, base, cwd) {
     ...(base === "shasum" ? ["/usr/bin/core_perl"] : []),
   ];
   const trusted = directories.map((dir) => canonicalPath(join(dir, base))).filter(Boolean);
-  const candidates = token.includes("/")
-    ? [resolve(cwd, token)]
-    : (process.env.PATH ?? "").split(delimiter).map((entry) => resolve(cwd, entry, token));
-  for (const candidate of candidates) {
-    const canonical = canonicalPath(candidate);
-    if (canonical) return trusted.includes(canonical);
-  }
-  return false;
+  return resolvesTo(token, trusted, cwd);
 }
 
 function laneIdentityVariable(name) {
@@ -68,7 +170,7 @@ function secretLikeIdentityVariable(name) {
 }
 
 function authorizeLaneVariableRead(words, cwd) {
-  const base = words[0]?.replace(/\\/g, "/").split("/").at(-1);
+  const base = programName(words[0]);
   if (!trustedReadOnlyProgram(words[0], base, cwd)) return undefined;
   if (base === "printenv") {
     if (words.length < 2) return undefined;
@@ -98,7 +200,7 @@ function laneReceiptPaths(context) {
   return {
     project: match[1],
     number: Number(match[2]),
-    laneRoot: laneRoot,
+    laneRoot,
     launchPath: join(laneRoot, `${Number(match[2])}-launch.json`),
     promptRoot: join(laneRoot, "prompts"),
   };
@@ -144,7 +246,7 @@ function ownLaneFiles(repo, context, paths) {
       !inside(canonicalLaneRoot, realpathSync(promptPath))
     )
       return undefined;
-    return { launchPath: paths.launchPath, promptPath: promptPath };
+    return { launchPath: paths.launchPath, promptPath };
   } catch {
     return undefined;
   }
@@ -161,7 +263,7 @@ function checksumOperands(base, args) {
 }
 
 export function authorizeChecksum(words, cwd, repo, context) {
-  const base = words[0]?.replace(/\\/g, "/").split("/").at(-1);
+  const base = programName(words[0]);
   if (!["sha256sum", "shasum"].includes(base)) return undefined;
   // Settle the verdict here: a looser wrapper rule must not pick up an untrusted program.
   if (!trustedReadOnlyProgram(words[0], base, cwd)) return { kind: "defer" };
@@ -169,9 +271,7 @@ export function authorizeChecksum(words, cwd, repo, context) {
   if (!operands?.length) return { kind: "defer" };
   const paths = laneReceiptPaths(context);
   if (!paths) return { kind: "defer" };
-  const targets = operands.map((operand) =>
-    operand.startsWith("~/") ? join(homedir(), operand.slice(2)) : resolve(cwd, operand),
-  );
+  const targets = operands.map((operand) => expandPath(operand, cwd));
   for (const target of targets) {
     const promptRelative = relative(paths.promptRoot, target);
     if (target !== paths.launchPath && !/^[0-9a-f]{64}\.md$/.test(promptRelative))
@@ -191,20 +291,6 @@ export function authorizeChecksum(words, cwd, repo, context) {
   }
   return { kind: "allow" };
 }
-
-const XARGS_READERS = new Set([
-  "sha256sum",
-  "shasum",
-  "md5sum",
-  "ls",
-  "wc",
-  "stat",
-  "file",
-  "head",
-  "cat",
-  "grep",
-  "rg",
-]);
 
 export function readOnlyXargs(command, cwd, fromFind = false) {
   const words = shellWords(command);
@@ -247,7 +333,7 @@ export function readOnlyXargs(command, cwd, fromFind = false) {
     return false;
   }
   const program = words[i++];
-  const base = program?.split("/").at(-1);
+  const base = programName(program);
   if (
     !XARGS_READERS.has(base) ||
     !commandMatches(program, [base]) ||
@@ -311,7 +397,7 @@ export function authorizeArchiveListing(command, cwd) {
   const words = shellWords(command);
   if (words?.length !== 3) return undefined;
   const [program, flags, archive] = words;
-  const base = program.replace(/\\/g, "/").split("/").at(-1);
+  const base = programName(program);
   if (
     !["tar", "unzip"].includes(base) ||
     !archive ||
@@ -336,7 +422,7 @@ export function authorizeRoutineWrapped(words, cwd, repo) {
   const wrapped = unwrapRoutineWrapper(words);
   if (!wrapped) return undefined;
   const program = wrapped[0],
-    base = program.replace(/\\/g, "/").split("/").at(-1);
+    base = programName(program);
   if (
     (base === "python" || base === "python3") &&
     (wrapped[1] === "-c" ||
@@ -345,31 +431,7 @@ export function authorizeRoutineWrapped(words, cwd, repo) {
   )
     return { kind: "allow" };
   if (
-    [
-      "echo",
-      "printf",
-      "true",
-      "false",
-      "pwd",
-      "date",
-      "ls",
-      "cat",
-      "head",
-      "tail",
-      "wc",
-      "sort",
-      "uniq",
-      "cut",
-      "tr",
-      "basename",
-      "dirname",
-      "readlink",
-      "realpath",
-      "sha256sum",
-      "md5sum",
-      "jq",
-      "grep",
-    ].includes(base) ||
+    WRAPPED_READERS.has(base) ||
     (base === "rg" && !wrapped.some((word) => word.startsWith("--pre")))
   )
     return { kind: "allow" };
@@ -380,21 +442,6 @@ export function authorizeRoutineWrapped(words, cwd, repo) {
   return undefined;
 }
 
-export function sortIsReadOnly(words) {
-  const dangerousLong = ["--output", "--compress-program", "--temporary-directory"];
-  return !words.slice(1).some((word) => {
-    if (word.startsWith("--")) {
-      const option = word.split("=", 1)[0];
-      return dangerousLong.some((dangerous) => option.length >= 2 && dangerous.startsWith(option));
-    }
-    return (
-      word === "-o" ||
-      word === "-T" ||
-      (word.length > 2 && word.startsWith("-") && /[oT]/.test(word.slice(1)))
-    );
-  });
-}
-
 export function authorizeInstalledSkillScript(words, rawCommand, cwd, repo) {
   if (
     words.length < 2 ||
@@ -403,9 +450,7 @@ export function authorizeInstalledSkillScript(words, rawCommand, cwd, repo) {
     /["'\\]~\//.test(rawCommand)
   )
     return { kind: "defer" };
-  const scriptPath = words[1].startsWith("~/")
-    ? join(homedir(), words[1].slice(2))
-    : resolve(cwd, words[1]);
+  const scriptPath = resolve(cwd, words[1]);
   let canonical;
   try {
     canonical = realpathSync(scriptPath);
@@ -466,7 +511,7 @@ export function authorizeObservedRoutine(command, forms, cwd, repo, context) {
     return { kind: "allow" };
   const words = forms.allowWords ?? forms.shell ?? forms.simple;
   if (!words || words.includes(OUTPUT_REDIRECT_TOKEN)) return undefined;
-  const base = words[0].replace(/\\/g, "/").split("/").at(-1);
+  const base = programName(words[0]);
   if (base === "make" && words[0] === base)
     return words.length === 2 &&
       ["check", "test", "lint", "validate", "build", "ai-check"].includes(words[1])
@@ -491,21 +536,7 @@ export function authorizeObservedRoutine(command, forms, cwd, repo, context) {
     /^(?:HOME|PATH|PWD|USER|SHELL|LANG|LC_[A-Z0-9_]+)$/.test(words[1])
   )
     return { kind: "allow" };
-  if (
-    [
-      "head",
-      "tail",
-      "wc",
-      "cut",
-      "grep",
-      "which",
-      "realpath",
-      "true",
-      "echo",
-      "test",
-      "[",
-    ].includes(base)
-  ) {
+  if (SINGLE_READERS.has(base)) {
     if (
       forms.hasLiteralExpansion ||
       !trustedReadOnlyProgram(words[0], base, cwd) ||
@@ -514,35 +545,17 @@ export function authorizeObservedRoutine(command, forms, cwd, repo, context) {
       return { kind: "defer" };
     return { kind: "allow" };
   }
-  if (base === "sort")
-    return !forms.hasLiteralExpansion &&
+  const argumentCheck = READER_ARGUMENT_CHECKS[base];
+  if (argumentCheck) {
+    if (
+      !forms.hasLiteralExpansion &&
       trustedReadOnlyProgram(words[0], base, cwd) &&
-      sortIsReadOnly(words)
-      ? { kind: "allow" }
-      : { kind: "defer" };
-  if (base === "uniq") {
-    if (forms.hasLiteralExpansion || !trustedReadOnlyProgram(words[0], base, cwd))
-      return { kind: "defer" };
-    let operands = 0;
-    for (let i = 1; i < words.length; i += 1) {
-      const word = words[i];
-      if (word === "--") {
-        operands += words.length - i - 1;
-        break;
-      }
-      if (!word.startsWith("-")) operands += 1;
-    }
-    return operands <= 1 ? { kind: "allow" } : { kind: "defer" };
-  }
-  if (
-    base === "rg" &&
-    !forms.hasLiteralExpansion &&
-    trustedReadOnlyProgram(words[0], base, cwd) &&
-    !words.some((word) =>
-      /^(?:--pre(?:-glob)?(?:=|$)|-[^-]*x(?:$|[^a-z])|--exec(?:=|$))/.test(word),
+      argumentCheck(words)
     )
-  )
-    return { kind: "allow" };
+      return { kind: "allow" };
+    // A refused rg may still match the wrapper rule; sort and uniq are settled here.
+    if (base !== "rg") return { kind: "defer" };
+  }
   const laneVariables = authorizeLaneVariableRead(words, cwd);
   if (laneVariables) return laneVariables;
   const checksum = authorizeChecksum(words, cwd, repo, context);

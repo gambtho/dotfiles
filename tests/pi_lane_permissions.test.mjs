@@ -762,7 +762,7 @@ export function getPermissionsService(id) {
     });
     assert.deepEqual(reviewEvents, [[
       "lane_permission.authorized",
-      { requestId: "request-42" },
+      { requestId: "request-42", rules: ["own-push", "chain"] },
     ]]);
     assert.deepEqual(await registered.authorize({
       requestId: "request-denied",
@@ -832,8 +832,8 @@ export function getPermissionsService(id) {
       payload: { request: { value: "git push origin HEAD:agent/pr4" }, evidence: [] },
     }, undefined, { review() {} }), { kind: "allow" });
     assert.deepEqual(reviewEvents, [
-      ["lane_permission.authorized", { requestId: "request-42" }],
-      ["lane_permission.authorized", { requestId: "command-request" }],
+      ["lane_permission.authorized", { requestId: "request-42", rules: ["own-push", "chain"] }],
+      ["lane_permission.authorized", { requestId: "command-request", rules: ["own-push"] }],
     ]);
     assert.deepEqual(lookups, [LANE_CONTEXT.sessionId]);
   } finally {

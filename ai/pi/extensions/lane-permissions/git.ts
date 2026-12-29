@@ -1,8 +1,10 @@
 // Reads repository, worktree and lane branch facts.
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { homedir } from "node:os";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { isLaneSession, laneSessionBackendKey } from "../lane-native-editor-core.ts";
+import { literalSafeParameterOperations } from "./shell.ts";
 
 export const LANE_SESSION_NAME = /^[a-z0-9][a-z0-9-]*-\d+$/;
 
@@ -11,6 +13,10 @@ const LANE_CREATION_SUFFIX = /^[0-9a-f]{32}$/;
 export const DEFAULT_BRANCHES = new Set(["main", "master", "trunk"]);
 
 export const GIT_PROGRAMS = new Set(["git", "/usr/bin/git", "/bin/git"]);
+
+export function expandPath(value, cwd) {
+  return value.startsWith("~/") ? join(homedir(), value.slice(2)) : resolve(cwd, value);
+}
 
 export function canonicalPath(path) {
   try {
@@ -38,10 +44,12 @@ export function inheritedGitEnvironment(env) {
   return Object.entries(env).some(([name]) => name.startsWith("GIT_") && name !== "GIT_PAGER");
 }
 
+export function withoutGitEnvironment(env) {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith("GIT_")));
+}
+
 export function gitProcess(cwd, ...args) {
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
-  );
+  const env = withoutGitEnvironment(process.env);
   return spawnSync("git", ["-C", cwd, ...args], {
     encoding: "utf8",
     env: { ...env, GIT_PAGER: "cat" },
@@ -119,9 +127,9 @@ export function linkedRepoInfo(cwd, allowDetached = false) {
     );
     const recurseValue = recurseRead.state === "value" ? recurseRead.lines[0] : undefined;
     return {
-      root: root,
+      root,
       branch: branch ?? "",
-      defaultBranch: defaultBranch,
+      defaultBranch,
       followTags: followTagsRead.state === "value" && followTagsRead.lines[0] === "true",
       recurseSubmodules:
         recurseValue === "true" ||
@@ -135,7 +143,7 @@ export function linkedRepoInfo(cwd, allowDetached = false) {
           fsMonitorRead.lines[0] !== "false" &&
           fsMonitorRead.lines[0] !== "0"),
       mirrorOrigin: mirrorRead.state === "value" && mirrorRead.lines[0] === "true",
-      pushConfigReadable: pushConfigReadable,
+      pushConfigReadable,
     };
   } catch {
     return undefined;
@@ -239,6 +247,33 @@ export const SAFE_PRE_PUSH_COMMANDS = new Set([
   "true",
 ]);
 
+export function prePushCommandIsInert(words) {
+  const args = words.slice(1);
+  const expands = args.some(
+    (arg, index) =>
+      /[$`*?{}~]|\[|\]/.test(literalSafeParameterOperations(arg)) &&
+      !(words[0] === "[" && index === args.length - 1 && arg === "]"),
+  );
+  if (expands) return false;
+  // `printf -v`, `printf %n` and `test -v` can set or evaluate shell variables.
+  if (words[0] === "printf")
+    return !args.some(
+      (arg) =>
+        arg.startsWith("-v") || /%[-+ 0#']*(?:\d+|\*)?(?:\.(?:\d+|\*)?)?[hlLjztL]*n/.test(arg),
+    );
+  return !["test", "["].includes(words[0]) || !args.includes("-v");
+}
+
+export function gitArgumentsMayWrite(args) {
+  return args.some(
+    (arg) =>
+      /[$`*?{}~]|\[|\]/.test(arg) ||
+      arg === "--output" ||
+      arg.startsWith("--output=") ||
+      arg.startsWith("-o"),
+  );
+}
+
 export function gitGrepMayExecuteExternal(words) {
   if (
     !GIT_PROGRAMS.has(words[0] ?? "") ||
@@ -305,7 +340,7 @@ export function githubRepository(url) {
 
 export function parseGitC(words, baseCwd, repo) {
   if (!GIT_PROGRAMS.has(words[0])) return undefined;
-  if (words[1] !== "-C") return { words: words, cwd: baseCwd };
+  if (words[1] !== "-C") return { words, cwd: baseCwd };
   if (
     !words[2] ||
     words[2].startsWith("-") ||
@@ -319,7 +354,7 @@ export function parseGitC(words, baseCwd, repo) {
     const selectedRepo = linkedRepoInfo(cwd);
     if (!insideOrEqual(repo.root, cwd) || !selectedRepo || selectedRepo.root !== repo.root)
       return undefined;
-    return { words: [words[0], ...words.slice(3)], cwd: cwd };
+    return { words: [words[0], ...words.slice(3)], cwd };
   } catch {
     return undefined;
   }

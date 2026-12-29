@@ -8,7 +8,7 @@ import {
   OUTPUT_REDIRECT_TOKEN,
   commandMatches,
   hasUnquotedShellExpansion,
-  literalSafeParameterOperations,
+  programName,
   shellAssignment,
   shellTokens,
 } from "./shell.ts";
@@ -20,6 +20,7 @@ import {
   barePushBranchIsSafe,
   configAll,
   configRead,
+  gitArgumentsMayWrite,
   gitGrepMayExecuteExternal,
   gitReadFirst,
   inheritedGitEnvironment,
@@ -28,6 +29,7 @@ import {
   laneDestination,
   linkedRepoInfo,
   ownLaneBranch,
+  prePushCommandIsInert,
   sourceResolvesToBranch,
   validPushBranch,
 } from "./git.ts";
@@ -67,7 +69,7 @@ const SHELL_CONTROL_WORDS = new Set([
 const NESTED_SHELL_PROGRAMS = ["sh", "bash", "zsh", "dash", "ksh"];
 
 function commandProgram(token, basename) {
-  if (token.replace(/\\/g, "/").split("/").at(-1) === basename) return true;
+  if (programName(token) === basename) return true;
   const candidates = token.includes("/")
     ? [resolve(token)]
     : (process.env.PATH ?? "").split(delimiter).map((entry) => join(entry, token));
@@ -85,12 +87,15 @@ function leadingCommand(tokens, cwd) {
   let unsafeGitEnvironment = false;
   let unsafeCommandEnvironment = false;
   let unsafeEnvOption = false;
+  const noteAssignment = (assignment) => {
+    const name = assignment.slice(0, assignment.indexOf("="));
+    unsafeGitEnvironment ||= name.startsWith("GIT_") && name !== "GIT_PAGER";
+    unsafeCommandEnvironment ||=
+      !/^(?:CI(?:_.+)?|TERM|NO_COLOR|FORCE_COLOR|TZ|LANG|LC_.*|PAGER|GIT_PAGER)$/.test(name);
+  };
   for (let wrappers = 0; wrappers < 8; wrappers += 1) {
     while (index < tokens.length && shellAssignment(tokens[index])) {
-      const name = tokens[index].slice(0, tokens[index].indexOf("="));
-      unsafeGitEnvironment ||= name.startsWith("GIT_") && name !== "GIT_PAGER";
-      unsafeCommandEnvironment ||=
-        !/^(?:CI(?:_.+)?|TERM|NO_COLOR|FORCE_COLOR|TZ|LANG|LC_.*|PAGER|GIT_PAGER)$/.test(name);
+      noteAssignment(tokens[index]);
       index += 1;
     }
     const program = tokens[index] ?? "";
@@ -99,10 +104,7 @@ function leadingCommand(tokens, cwd) {
       while (index < tokens.length) {
         const token = tokens[index];
         if (shellAssignment(token)) {
-          const name = token.slice(0, token.indexOf("="));
-          unsafeGitEnvironment ||= name.startsWith("GIT_") && name !== "GIT_PAGER";
-          unsafeCommandEnvironment ||=
-            !/^(?:CI(?:_.+)?|TERM|NO_COLOR|FORCE_COLOR|TZ|LANG|LC_.*|PAGER|GIT_PAGER)$/.test(name);
+          noteAssignment(token);
           index += 1;
         } else if (
           token === "-" ||
@@ -147,10 +149,10 @@ function leadingCommand(tokens, cwd) {
   }
   const remaining = tokens[index] ?? "";
   return {
-    index: index,
+    index,
     cwd: effectiveCwd,
-    unsafeGitEnvironment: unsafeGitEnvironment,
-    unsafeCommandEnvironment: unsafeCommandEnvironment,
+    unsafeGitEnvironment,
+    unsafeCommandEnvironment,
     unsafeTraversal:
       ENV_PROGRAMS.has(remaining) ||
       commandMatches(remaining, SHELL_WRAPPER_PROGRAMS) ||
@@ -176,7 +178,7 @@ function publicationToken(tokens) {
     if (commandProgram(token, "gh") || commandProgram(token, "git")) return true;
     if (!/[?*[{]/.test(token)) return false;
     if (token.includes("[") || token.includes("{")) return true;
-    const basename = token.replace(/\\/g, "/").split("/").at(-1);
+    const basename = programName(token);
     return shellGlobMatches(basename, "gh") || shellGlobMatches(basename, "git");
   });
 }
@@ -199,7 +201,7 @@ function executedShellCommands(command, cwd, depth = 0, inheritedUnsafeGitEnviro
       {
         kind: "opaque",
         publicationRelevant: true,
-        cwd: cwd,
+        cwd,
         unsafeGitEnvironment: inheritedUnsafeGitEnvironment,
       },
     ];
@@ -209,7 +211,7 @@ function executedShellCommands(command, cwd, depth = 0, inheritedUnsafeGitEnviro
       commands.push({
         kind: "opaque",
         publicationRelevant: segment.includes(OPAQUE_HEREDOC_TOKEN) || publicationText(command),
-        cwd: cwd,
+        cwd,
         unsafeGitEnvironment: inheritedUnsafeGitEnvironment,
       });
       continue;
@@ -222,7 +224,7 @@ function executedShellCommands(command, cwd, depth = 0, inheritedUnsafeGitEnviro
         kind: "opaque",
         publicationRelevant: true,
         cwd: leading.cwd,
-        unsafeGitEnvironment: unsafeGitEnvironment,
+        unsafeGitEnvironment,
       });
       continue;
     }
@@ -246,7 +248,7 @@ function executedShellCommands(command, cwd, depth = 0, inheritedUnsafeGitEnviro
             kind: "command",
             tokens: [],
             cwd: leading.cwd,
-            unsafeGitEnvironment: unsafeGitEnvironment,
+            unsafeGitEnvironment,
             outputRedirection: true,
           });
         commands.push(
@@ -257,11 +259,11 @@ function executedShellCommands(command, cwd, depth = 0, inheritedUnsafeGitEnviro
     }
     commands.push({
       kind: "command",
-      tokens: tokens,
+      tokens,
       cwd: leading.cwd,
-      unsafeGitEnvironment: unsafeGitEnvironment,
+      unsafeGitEnvironment,
       unsafeCommandEnvironment: leading.unsafeCommandEnvironment,
-      outputRedirection: outputRedirection,
+      outputRedirection,
     });
   }
   return commands;
@@ -329,9 +331,9 @@ function gitPushInvocation(tokens, cwd, fallbackRepo) {
   return tokens[index] === "push"
     ? {
         args: tokens.slice(index + 1),
-        repo: repo,
-        unsafeImplicit: unsafeImplicit,
-        unsafeRepository: unsafeRepository,
+        repo,
+        unsafeImplicit,
+        unsafeRepository,
       }
     : undefined;
 }
@@ -373,18 +375,13 @@ function remotePushPolicy(repo, remote, laneBranch, sourceRefspec, pushBranch) {
       !laneDestination(destination, laneBranch, pushBranch)
     );
   });
-  return { configured: true, escapes: escapes, failed: false };
+  return { configured: true, escapes, failed: false };
 }
 
 function pushesAwayFromLaneBranch(tokens, cwd, context, fallbackRepo, priorMayChangeState) {
   const invocation = gitPushInvocation(tokens, cwd, fallbackRepo);
   if (!invocation) return false;
-  const {
-    args: args,
-    repo: repo,
-    unsafeImplicit: unsafeImplicit,
-    unsafeRepository: unsafeRepository,
-  } = invocation;
+  const { args, repo, unsafeImplicit, unsafeRepository } = invocation;
   if (unsafeRepository || (fallbackRepo && repo && repo.root !== fallbackRepo.root)) return true;
   const operands = [];
   let selectedRepository;
@@ -652,7 +649,7 @@ function ghApiFacts(args) {
       continue;
     } else if (!token.startsWith("-") && endpoint === undefined) endpoint = token;
   }
-  return { endpoint: endpoint, method: method, values: values };
+  return { endpoint, method, values };
 }
 
 function graphqlPayloadMayMerge(values) {
@@ -697,7 +694,7 @@ function forbiddenGhMutation(tokens) {
   if (!commandProgram(tokens[0] ?? "", "gh")) return false;
   const args = tokens.slice(1);
   if (ghPrSubcommand(args) === "merge") return true;
-  const { endpoint: endpoint, method: method, values: values } = ghApiFacts(args);
+  const { endpoint, method, values } = ghApiFacts(args);
   if (!endpoint) return false;
   let decodedEndpoint = endpoint;
   try {
@@ -721,25 +718,7 @@ function forbiddenGhMutation(tokens) {
 
 function mayChangePushState(tokens, cwd, repo) {
   if (gitGrepMayExecuteExternal(tokens)) return true;
-  if (SAFE_PRE_PUSH_COMMANDS.has(tokens[0])) {
-    const args = tokens.slice(1);
-    if (
-      args.some(
-        (arg, index) =>
-          /[$`*?{}~]|\[|\]/.test(literalSafeParameterOperations(arg)) &&
-          !(tokens[0] === "[" && index === args.length - 1 && arg === "]"),
-      )
-    )
-      return true;
-    return tokens[0] === "printf"
-      ? args.some(
-          (arg) =>
-            arg === "-v" ||
-            arg.startsWith("-v") ||
-            /%[-+ 0#']*(?:\d+|\*)?(?:\.(?:\d+|\*)?)?[hlLjztL]*n/.test(arg),
-        )
-      : ["test", "["].includes(tokens[0]) && args.includes("-v");
-  }
+  if (SAFE_PRE_PUSH_COMMANDS.has(tokens[0])) return !prePushCommandIsInert(tokens);
   if (!GIT_PROGRAMS.has(tokens[0] ?? "")) return true;
   try {
     if (repo && !insideOrEqual(repo.root, realpathSync(cwd))) return true;
@@ -763,19 +742,7 @@ function mayChangePushState(tokens, cwd, repo) {
     if (token === "worktree") return tokens[i + 1] !== "list" || tokens.length !== i + 2;
     if (["status", "diff", "add", "commit"].includes(token) && repo?.externalStatusHelper)
       return true;
-    return (
-      !["add", "commit"].includes(token) &&
-      tokens
-        .slice(i + 1)
-        .some(
-          (arg) =>
-            /[$`*?{}~]|\[|\]/.test(arg) ||
-            arg === "--output" ||
-            arg.startsWith("--output=") ||
-            arg === "-o" ||
-            arg.startsWith("-o"),
-        )
-    );
+    return !["add", "commit"].includes(token) && gitArgumentsMayWrite(tokens.slice(i + 1));
   }
   return true;
 }
@@ -853,5 +820,5 @@ export function laneForbiddenMutationReason(command, cwd, context) {
 
 export function blockLaneForbiddenBash(command, cwd, context = {}) {
   const reason = laneForbiddenMutationReason(command, cwd, context);
-  return reason ? { block: true, reason: reason } : undefined;
+  return reason ? { block: true, reason } : undefined;
 }

@@ -39,6 +39,22 @@ export function permissionServiceModulePath(agentDir) {
   );
 }
 
+function authorizeRequest(details, cwd, context) {
+  const intent = details.accessIntent;
+  if (["path_read", "path_write"].includes(intent?.surface)) {
+    const path = details.path ?? intent.boundaryValue ?? intent.matchValues?.[0];
+    return authorizeLanePathAccess(path, intent.surface, cwd, context);
+  }
+  const fullCommand = details.payload.evidence.find(
+    (entry) => entry.label === "full command" && typeof entry.text === "string",
+  )?.text;
+  const askingUnits = intent?.askingUnits?.map((unit) => unit.command) ?? [];
+  if (askingUnits.length > 0)
+    return authorizeLaneBashUnits(askingUnits, cwd, { ...context, fullCommand });
+  const command = details.command ?? details.value ?? details.payload.request.value;
+  return authorizeLaneBashCommand(command, cwd, { ...context, fullCommand });
+}
+
 export default function installLanePermissions(pi) {
   const sessions = new Map();
   const registered = new Set();
@@ -110,65 +126,19 @@ export default function installLanePermissions(pi) {
         const permissions = loaded.getPermissionsService(sessionId);
         if (!permissions) return;
         permissions.registerAuthorizer(AUTHORIZER_NAME, async (details, _query, log) => {
-          const current = sessions.get(sessionId) ?? session;
-          const surface = details.accessIntent?.surface;
-          const pathVerdict = ["path_read", "path_write"].includes(surface ?? "")
-            ? authorizeLanePathAccess(
-                details.path ??
-                  details.accessIntent?.boundaryValue ??
-                  details.accessIntent?.matchValues?.[0],
-                surface,
-                current.cwd,
-                {
-                  forwarded: details.forwarding !== undefined,
-                  sessionId: sessionId,
-                  sessionName: current.sessionName,
-                  env: current.env,
-                  boundOriginUrl: current.boundOriginUrl,
-                  laneBranch: current.laneBranch,
-                  pushBranch: current.pushBranch,
-                },
-              )
-            : undefined;
-          if (pathVerdict) {
-            if (pathVerdict.kind === "allow")
-              log.review("lane_permission.authorized", { requestId: details.requestId });
-            return pathVerdict;
-          }
-          const fullCommand = details.payload.evidence.find(
-            (entry) => entry.label === "full command" && typeof entry.text === "string",
-          )?.text;
-          const askingUnits = details.accessIntent?.askingUnits?.map((unit) => unit.command);
-          const verdict =
-            askingUnits && askingUnits.length > 0
-              ? authorizeLaneBashUnits(askingUnits, current.cwd, {
-                  forwarded: details.forwarding !== undefined,
-                  sessionId: sessionId,
-                  sessionName: current.sessionName,
-                  env: current.env,
-                  boundOriginUrl: current.boundOriginUrl,
-                  laneBranch: current.laneBranch,
-                  pushBranch: current.pushBranch,
-                  fullCommand: fullCommand,
-                })
-              : authorizeLaneBashCommand(
-                  details.command ?? details.value ?? details.payload.request.value,
-                  current.cwd,
-                  {
-                    forwarded: details.forwarding !== undefined,
-                    sessionId: sessionId,
-                    sessionName: current.sessionName,
-                    env: current.env,
-                    boundOriginUrl: current.boundOriginUrl,
-                    laneBranch: current.laneBranch,
-                    pushBranch: current.pushBranch,
-                    askingUnitCount: details.accessIntent?.askingUnits?.length ?? 1,
-                    fullCommand: fullCommand,
-                  },
-                );
+          const { cwd, ...current } = sessions.get(sessionId) ?? session;
+          const matchedRules = new Set();
+          const context = {
+            ...current,
+            sessionId,
+            forwarded: details.forwarding !== undefined,
+            matchedRules,
+          };
+          const verdict = authorizeRequest(details, cwd, context);
           if (verdict.kind === "allow" || verdict.kind === "allow_units")
             log.review("lane_permission.authorized", {
               requestId: details.requestId,
+              rules: [...matchedRules],
             });
           return verdict;
         });

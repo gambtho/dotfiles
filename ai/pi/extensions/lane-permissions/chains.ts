@@ -7,8 +7,8 @@ import {
   conservativeCaseBlock,
   hasUnquotedShellExpansion,
   hasUnquotedSimpleVariableExpansion,
-  literalSafeParameterOperations,
   literalSafeVariableExpansions,
+  programName,
   shellExpansionNames,
   shellTokens,
   shellWords,
@@ -21,13 +21,20 @@ import {
   GIT_STATE_READ_COMMANDS,
   LANE_SESSION_NAME,
   SAFE_PRE_PUSH_COMMANDS,
+  gitArgumentsMayWrite,
   gitGrepMayExecuteExternal,
   gitSubcommandIs,
   parseGitC,
+  prePushCommandIsInert,
 } from "./git.ts";
 import { GH_PROGRAMS, authorizeReadOnlyGh } from "./own-pr.ts";
 import { RM_PROGRAMS, ownLaneTempPath } from "./own-files.ts";
-import { authorizeChecksum, sortIsReadOnly, trustedReadOnlyProgram } from "./readers.ts";
+import {
+  CHAIN_READERS,
+  READER_ARGUMENT_CHECKS,
+  authorizeChecksum,
+  trustedReadOnlyProgram,
+} from "./readers.ts";
 
 function safeChecksumTest(command, cwd, repo, context) {
   const match = command.match(
@@ -51,52 +58,14 @@ export function safeReadOnlyChainUnit(command, cwd, repo, context) {
     ? (unwrapRoutineWrapper(parsed) ?? stripLiteralEnvironment(parsed))
     : undefined;
   if (!words) return false;
-  const base = words[0]?.replace(/\\/g, "/").split("/").at(-1);
+  const base = programName(words[0]);
   if (words[0] === "lane" && ["-h", "--help"].includes(words.at(-1))) return true;
-  if (base === "sort") return trustedReadOnlyProgram(words[0], base, cwd) && sortIsReadOnly(words);
-  if (base === "uniq") {
-    if (!trustedReadOnlyProgram(words[0], base, cwd)) return false;
-    let operands = 0;
-    for (let i = 1; i < words.length; i += 1) {
-      const word = words[i];
-      if (word === "--") {
-        operands += words.length - i - 1;
-        break;
-      }
-      if (!word.startsWith("-")) operands += 1;
-    }
-    return operands <= 1;
-  }
-  if (["ls", "head", "tail", "wc", "cut", "grep", "which", "realpath", "pwd"].includes(base))
-    return trustedReadOnlyProgram(words[0], base, cwd);
-  if (base === "rg")
-    return (
-      trustedReadOnlyProgram(words[0], base, cwd) &&
-      !words.some((word) =>
-        /^(?:--pre(?:-glob)?(?:=|$)|-[^-]*x(?:$|[^a-z])|--exec(?:=|$))/.test(word),
-      )
-    );
+  const argumentCheck = READER_ARGUMENT_CHECKS[base];
+  if (argumentCheck) return trustedReadOnlyProgram(words[0], base, cwd) && argumentCheck(words);
+  if (CHAIN_READERS.has(base)) return trustedReadOnlyProgram(words[0], base, cwd);
   if (["sha256sum", "shasum"].includes(base))
     return authorizeChecksum(words, cwd, repo, context).kind === "allow";
-  if (SAFE_PRE_PUSH_COMMANDS.has(words[0])) {
-    const args = words.slice(1);
-    if (
-      args.some(
-        (arg, index) =>
-          /[$`*?{}~]|\[|\]/.test(literalSafeParameterOperations(arg)) &&
-          !(words[0] === "[" && index === args.length - 1 && arg === "]"),
-      )
-    )
-      return false;
-    return words[0] === "printf"
-      ? !args.some(
-          (arg) =>
-            arg === "-v" ||
-            arg.startsWith("-v") ||
-            /%[-+ 0#']*(?:\d+|\*)?(?:\.(?:\d+|\*)?)?[hlLjztL]*n/.test(arg),
-        )
-      : !["test", "["].includes(words[0]) || !args.includes("-v");
-  }
+  if (SAFE_PRE_PUSH_COMMANDS.has(words[0])) return prePushCommandIsInert(words);
   if (GH_PROGRAMS.has(words[0])) return false;
   const invocation = GIT_PROGRAMS.has(words[0]) ? parseGitC(words, cwd, repo) : undefined;
   if (!invocation || !GIT_STATE_READ_COMMANDS.has(invocation.words[1])) return false;
@@ -106,16 +75,7 @@ export function safeReadOnlyChainUnit(command, cwd, repo, context) {
   if (subcommand === "worktree") return args.length === 1 && args[0] === "list";
   return (
     !gitGrepMayExecuteExternal(invocation.words) &&
-    (subcommand === "add" ||
-      subcommand === "commit" ||
-      !args.some(
-        (arg) =>
-          /[$`*?{}~]|\[|\]/.test(arg) ||
-          arg === "--output" ||
-          arg.startsWith("--output=") ||
-          arg === "-o" ||
-          arg.startsWith("-o"),
-      )) &&
+    (subcommand === "add" || subcommand === "commit" || !gitArgumentsMayWrite(args)) &&
     (!["status", "diff", "add", "commit"].includes(subcommand) || !repo.externalStatusHelper)
   );
 }
@@ -154,7 +114,7 @@ function conservativeForLoopParts(command, cwd, context) {
   const body = match[3].trim();
   const commands =
     splitShellChain(body) ?? (body && shellTokens(body).length === 1 ? [body] : undefined);
-  return commands ? { variable: match[1], items: items, commands: commands } : undefined;
+  return commands ? { variable: match[1], items, commands } : undefined;
 }
 
 export function conservativeForLoop(command, cwd, context) {
@@ -206,7 +166,7 @@ function commandUnitIsAllowed(command, authorize, cwd, repo, context, loop, comm
   if (
     command === "exit" ||
     /^exit\s+[01]$/.test(command) ||
-    safeVariableAssignment(command, authorize, cwd, repo)
+    safeVariableAssignment(command, authorize)
   )
     return true;
   const validatedLoop = loop
@@ -216,7 +176,7 @@ function commandUnitIsAllowed(command, authorize, cwd, repo, context, loop, comm
   return safeReadOnlyChainUnit(command, cwd, repo, context) || authorize(command).kind === "allow";
 }
 
-function safeVariableAssignment(command, authorize, cwd, repo) {
+function safeVariableAssignment(command, authorize) {
   const simple = command.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
   if (!simple || /[\0\r\n;]/.test(simple[2])) return false;
   const value = simple[2];
@@ -256,7 +216,7 @@ export function chainIsConservative(fullCommand, askingUnits, cwd, repo, context
         ? (unwrapRoutineWrapper(parsed[0]) ?? stripLiteralEnvironment(parsed[0]))
         : undefined;
     if (!words) continue;
-    const base = words[0].replace(/\\/g, "/").split("/").at(-1);
+    const base = programName(words[0]);
     const tempWrite =
       base === "mkdir" ||
       (base === "uv" && (words[1] === "venv" || (words[1] === "pip" && words[2] === "install"))) ||

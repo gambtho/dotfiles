@@ -1,6 +1,8 @@
 // Approves pushes and history changes on the lane's own branch.
 import {
+  DEFAULT_BRANCHES,
   barePushBranchIsSafe,
+  baseRemoteRefIsUnshadowed,
   configAll,
   configRead,
   git,
@@ -156,4 +158,57 @@ export function authorizeUnpushedAmend(words, cwd, repo, context) {
     if (ancestry.error || ancestry.status !== 1) return { kind: "defer" };
   }
   return { kind: "allow" };
+}
+
+export function authorizeBaseUpdate(words, cwd, repo, context) {
+  if (!words) return undefined;
+  const operation = ["merge", "rebase"].find((name) => gitSubcommandIs(words, name));
+  if (!operation) return undefined;
+  const invocation = parseGitC(words, cwd, repo);
+  if (!invocation) return { kind: "defer" };
+  const args = invocation.words.slice(2);
+  if (operation === "merge" && args.length === 1 && args[0] === "--abort") return { kind: "allow" };
+  const isMergeOption = (arg) =>
+    operation === "merge" && ["--ff-only", "--no-edit", "--no-ff"].includes(arg);
+  const options = args.filter(isMergeOption);
+  const targets = args.filter((arg) => !isMergeOption(arg));
+  return repo.defaultBranch &&
+    targets.length === 1 &&
+    targets[0] === `origin/${repo.defaultBranch}` &&
+    new Set(options).size === options.length &&
+    originIsBound(repo, context.boundOriginUrl) &&
+    baseRemoteRefIsUnshadowed(repo)
+    ? { kind: "allow" }
+    : { kind: "defer" };
+}
+
+export function authorizeSwitch(words, cwd, repo, context) {
+  if (!words || !gitSubcommandIs(words, "switch")) return undefined;
+  const invocation = parseGitC(words, cwd, repo);
+  if (!invocation || !repo.defaultBranch) return { kind: "defer" };
+  const args = invocation.words.slice(2);
+  const isDefault = (branch) => DEFAULT_BRANCHES.has(branch) || branch === repo.defaultBranch;
+  const exists = (branch) =>
+    git(repo.root, "rev-parse", "--verify", `refs/heads/${branch}`) !== undefined;
+  if (args.length === 1) {
+    const [target] = args;
+    return target &&
+      !target.startsWith("-") &&
+      !target.includes("~") &&
+      !isDefault(target) &&
+      exists(target)
+      ? { kind: "allow" }
+      : { kind: "defer" };
+  }
+  const [option, branch, start] = args;
+  return args.length === 3 &&
+    option === "-C" &&
+    !isDefault(branch) &&
+    !branch.startsWith("-") &&
+    start === `origin/${repo.defaultBranch}` &&
+    originIsBound(repo, context.boundOriginUrl) &&
+    baseRemoteRefIsUnshadowed(repo) &&
+    !exists(branch)
+    ? { kind: "allow" }
+    : { kind: "defer" };
 }

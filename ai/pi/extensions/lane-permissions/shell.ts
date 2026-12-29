@@ -1,5 +1,8 @@
 // Parses and splits shell commands without running them. Anything unclear returns undefined.
 
+// A name, optionally with a literal replacement or prefix/suffix removal: `${name#prefix}`.
+const SAFE_PARAMETER_EXPRESSION =
+  /^[A-Za-z_][A-Za-z0-9_]*(?:(?:\/[^/$`{}]*\/[^/$`{}]*)|(?:[#%]{1,2}[^/$`{}]*))?$/;
 export const SIMPLE_TOKEN = /^[A-Za-z0-9_./:+,=@~^-]+$/;
 
 export const OPAQUE_SHELL_TOKEN = "\0opaque-shell";
@@ -9,6 +12,10 @@ export const OPAQUE_HEREDOC_TOKEN = "\0opaque-heredoc";
 export const OUTPUT_REDIRECT_TOKEN = "\0output-redirect";
 
 export const ENV_PROGRAMS = new Set(["env", "/usr/bin/env", "/bin/env"]);
+
+export function programName(token) {
+  return token?.replace(/\\/g, "/").split("/").at(-1);
+}
 
 export function shellWords(command) {
   const words = [];
@@ -471,9 +478,7 @@ export function hasUnquotedShellExpansion(
     const end = command.indexOf("}", start + 2);
     if (end < 0) return true;
     const expression = command.slice(start + 2, end);
-    return !/^[A-Za-z_][A-Za-z0-9_]*(?:(?:\/[^/$`{}]*\/[^/$`{}]*)|(?:[#%]{1,2}[^/$`{}]*))?$/.test(
-      expression,
-    );
+    return !SAFE_PARAMETER_EXPRESSION.test(expression);
   };
   for (let i = 0; i < command.length; i += 1) {
     const ch = command[i];
@@ -759,7 +764,7 @@ function singleShellWords(command) {
 }
 
 export function transparentTimeWords(words) {
-  const base = words[0]?.replace(/\\/g, "/").split("/").at(-1);
+  const base = programName(words[0]);
   if (base !== "time" || !["time", "/usr/bin/time", "/bin/time"].includes(words[0]))
     return undefined;
   let index = 1;
@@ -796,13 +801,7 @@ export function hasUnquotedSimpleVariableExpansion(command) {
       if (command[index + 1] !== "{") return true;
       const close = command.indexOf("}", index + 2);
       const expression = close < 0 ? "" : command.slice(index + 2, close);
-      if (
-        close >= 0 &&
-        /^[A-Za-z_][A-Za-z0-9_]*(?:(?:\/[^/$`{}]*\/[^/$`{}]*)|(?:[#%]{1,2}[^/$`{}]*))?$/.test(
-          expression,
-        )
-      )
-        return true;
+      if (close >= 0 && SAFE_PARAMETER_EXPRESSION.test(expression)) return true;
     }
   }
   return false;
@@ -829,12 +828,7 @@ export function literalSafeVariableExpansions(command) {
       if (command[index + 1] === "{") {
         const close = command.indexOf("}", index + 2);
         const expression = close < 0 ? "" : command.slice(index + 2, close);
-        if (
-          close >= 0 &&
-          /^[A-Za-z_][A-Za-z0-9_]*(?:(?:\/[^/$`{}]*\/[^/$`{}]*)|(?:[#%]{1,2}[^/$`{}]*))?$/.test(
-            expression,
-          )
-        ) {
+        if (close >= 0 && SAFE_PARAMETER_EXPRESSION.test(expression)) {
           output += "__PI_LITERAL_VALUE__";
           index = close;
           continue;
@@ -863,12 +857,12 @@ export function parseForms(command) {
     unwrapRoutineWrapper(wrapperShell ?? simple ?? []) ??
     (simple ? stripLiteralEnvironment(simple) : literalized !== command ? strictShell : shell);
   return {
-    simple: simple,
-    simpleWithHome: simpleWithHome,
-    strictShell: strictShell,
-    shell: shell,
-    wrapperShell: wrapperShell,
-    allowWords: allowWords,
+    simple,
+    simpleWithHome,
+    strictShell,
+    shell,
+    wrapperShell,
+    allowWords,
     hasLiteralExpansion: literalized !== command,
     hasUnquotedLiteralExpansion: hasUnquotedSimpleVariableExpansion(command),
   };

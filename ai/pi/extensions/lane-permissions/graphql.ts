@@ -80,7 +80,7 @@ function graphqlTokens(source) {
         text += esc;
       }
       if (source[i - 1] !== '"') return undefined;
-      tokens.push({ kind: "value", text: text });
+      tokens.push({ kind: "value", text });
       continue;
     }
     const name = source.slice(i).match(/^[_A-Za-z][_0-9A-Za-z]*/)?.[0];
@@ -373,22 +373,22 @@ function graphqlCallVariables(source, fieldName, expected) {
           tokens[index + 3]?.kind !== "name" ||
           variables.has(token.text)
         )
-          return { present: present, valid: false };
+          return { present, valid: false };
         variables.set(token.text, tokens[index + 3].text);
         index += 4;
         continue;
       }
-      return { present: present, valid: false };
+      return { present, valid: false };
     }
     if (
       depth !== 0 ||
       variables.size !== expected.size ||
       [...expected].some(([name, variable]) => variables.get(name) !== variable)
     )
-      return { present: present, valid: false };
+      return { present, valid: false };
     i = index - 1;
   }
-  return { present: present, valid: present };
+  return { present, valid: present };
 }
 
 export function graphqlOwnPullRequestScope(source) {
@@ -404,20 +404,25 @@ export function graphqlOwnPullRequestScope(source) {
   return repository.present && repository.valid && pullRequest.present && pullRequest.valid;
 }
 
+// Takes the index just after "(" and returns the one just after its match.
+function afterParentheses(tokens, index) {
+  let depth = 1;
+  while (index < tokens.length && depth > 0) {
+    if (graphqlPunct(tokens[index], "(")) depth += 1;
+    else if (graphqlPunct(tokens[index], ")")) depth -= 1;
+    index += 1;
+  }
+  return depth === 0 ? index : undefined;
+}
+
 export function graphqlOwnPullRequestOperation(source) {
   const tokens = graphqlTokens(source);
   if (!tokens || tokens[0]?.text !== "query") return false;
   let index = 1;
   if (tokens[index]?.kind === "name") index += 1;
   if (graphqlPunct(tokens[index], "(")) {
-    let depth = 1;
-    index += 1;
-    while (index < tokens.length && depth > 0) {
-      if (graphqlPunct(tokens[index], "(")) depth += 1;
-      else if (graphqlPunct(tokens[index], ")")) depth -= 1;
-      index += 1;
-    }
-    if (depth !== 0) return false;
+    index = afterParentheses(tokens, index + 1);
+    if (index === undefined) return false;
   }
   if (
     !graphqlPunct(tokens[index], "{") ||
@@ -425,28 +430,16 @@ export function graphqlOwnPullRequestOperation(source) {
     !graphqlPunct(tokens[index + 2], "(")
   )
     return false;
-  index += 3;
-  let parentheses = 1;
-  while (index < tokens.length && parentheses > 0) {
-    if (graphqlPunct(tokens[index], "(")) parentheses += 1;
-    else if (graphqlPunct(tokens[index], ")")) parentheses -= 1;
-    index += 1;
-  }
+  index = afterParentheses(tokens, index + 3);
   if (
-    parentheses !== 0 ||
+    index === undefined ||
     !graphqlPunct(tokens[index], "{") ||
     tokens[index + 1]?.text !== "pullRequest" ||
     !graphqlPunct(tokens[index + 2], "(")
   )
     return false;
-  index += 3;
-  parentheses = 1;
-  while (index < tokens.length && parentheses > 0) {
-    if (graphqlPunct(tokens[index], "(")) parentheses += 1;
-    else if (graphqlPunct(tokens[index], ")")) parentheses -= 1;
-    index += 1;
-  }
-  if (parentheses !== 0 || !graphqlPunct(tokens[index], "{")) return false;
+  index = afterParentheses(tokens, index + 3);
+  if (index === undefined || !graphqlPunct(tokens[index], "{")) return false;
   const directFields = new Set(["id", "number", "title", "url", "reviewThreads"]);
   const escapingSelections = new Set([
     "repository",
