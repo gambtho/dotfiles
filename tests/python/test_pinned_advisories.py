@@ -1,3 +1,4 @@
+import dataclasses
 import importlib.util
 import io
 import json
@@ -192,18 +193,19 @@ class AdvisoryTests(unittest.TestCase):
         self.assertEqual(findings[0].fixed, "26.12.1")
         self.assertIn("config/mise/config.toml", findings[0].sources)
 
-    def test_clean_scan_has_no_findings_and_makes_no_issue_request(self):
+    def test_clean_scan_has_no_findings_and_opens_no_issue(self):
         pin = advisories.Pin("runtime", "node", "26.12.1", "Bitnami", "node")
         with (
             mock.patch.object(advisories, "post_json", return_value={}),
-            mock.patch.object(advisories, "request_json") as request,
+            mock.patch.object(advisories, "request_json", return_value=[]) as request,
         ):
             findings, exceptions = advisories.scan_pins([pin])
-            advisories.publish_issue(findings, "owner/repo", "token")
+            new = advisories.publish_issue(findings, "owner/repo", "token")
 
         self.assertEqual(findings, [])
         self.assertEqual(exceptions, [])
-        request.assert_not_called()
+        self.assertEqual(new, [])
+        self.assertEqual([call.args[0] for call in request.call_args_list], ["GET"])
 
     def test_cli_reports_exact_exceptions_without_publishing_them(self):
         client = advisories.Pin(
@@ -221,7 +223,9 @@ class AdvisoryTests(unittest.TestCase):
             mock.patch.object(
                 advisories, "post_json", return_value={"vulns": [server, another]}
             ),
-            mock.patch.object(advisories, "publish_issue") as publish,
+            mock.patch.object(
+                advisories, "publish_issue", side_effect=lambda findings, *_: findings
+            ) as publish,
             mock.patch.dict(
                 "os.environ", {"GITHUB_TOKEN": "token", "GITHUB_REPOSITORY": "owner/repo"}
             ),
@@ -382,7 +386,7 @@ class IssuePublicationTests(unittest.TestCase):
         ) as request:
             result = advisories.publish_issue([self.finding], "owner/repo", "token")
 
-        self.assertEqual(result, "https://example.test/42")
+        self.assertEqual(result, [self.finding])
         self.assertEqual(request.call_count, 2)
         update = request.call_args_list[1]
         self.assertEqual(
@@ -392,6 +396,24 @@ class IssuePublicationTests(unittest.TestCase):
         self.assertEqual(body.splitlines()[0], advisories.ISSUE_MARKER)
         self.assertIn("CVE-2026-111497", body)
         self.assertIn("26.12.1", body)
+
+    def test_only_findings_missing_from_the_issue_are_new(self):
+        other = dataclasses.replace(self.finding, advisory="CVE-2026-999999")
+        listed = {**self.owned, "body": advisories.issue_body([self.finding])}
+        for findings, new in (([self.finding], []), ([self.finding, other], [other])):
+            with mock.patch.object(
+                advisories, "request_json", side_effect=[[listed], {}]
+            ):
+                self.assertEqual(
+                    advisories.publish_issue(findings, "owner/repo", "token"), new
+                )
+
+    def test_clean_scan_closes_the_owned_issue(self):
+        with mock.patch.object(
+            advisories, "request_json", side_effect=[[self.owned], {}]
+        ) as request:
+            self.assertEqual(advisories.publish_issue([], "owner/repo", "token"), [])
+        self.assertEqual(request.call_args.kwargs["payload"], {"state": "closed"})
 
     def test_findings_create_a_marked_issue_if_no_owned_issue_exists(self):
         with mock.patch.object(

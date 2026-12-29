@@ -536,6 +536,10 @@ def scan_pins(pins: Iterable[Pin]) -> tuple[list[Finding], list[AdvisoryExceptio
     )
 
 
+def issue_row_key(finding: Finding) -> str:
+    return f"| `{finding.pin_name}` | `{finding.version}` | [{finding.advisory}]"
+
+
 def issue_body(findings: list[Finding]) -> str:
     lines = [
         ISSUE_MARKER,
@@ -549,8 +553,7 @@ def issue_body(findings: list[Finding]) -> str:
         sources = "<br>".join(f"`{source}`" for source in finding.sources)
         summary = finding.summary.replace("|", "\\|").splitlines()[0]
         lines.append(
-            f"| `{finding.pin_name}` | `{finding.version}` | [{finding.advisory}]"
-            f"(https://osv.dev/vulnerability/{finding.advisory}) — {summary} | "
+            f"{issue_row_key(finding)}(https://osv.dev/vulnerability/{finding.advisory}) — {summary} | "
             f"`{finding.fixed}` | {sources} |"
         )
     lines.extend(
@@ -585,27 +588,27 @@ def find_open_issue(issues_url: str, token: str, title: str, marker: str) -> dic
             return owned[0] if owned else None
 
 
-def publish_issue(findings: list[Finding], repository: str, token: str) -> str | None:
-    if not findings:
-        return None
+def publish_issue(findings: list[Finding], repository: str, token: str) -> list[Finding]:
+    """Match the open issue to the findings; return those it didn't list before."""
     issues_url = f"{GITHUB_API}/repos/{repository}/issues"
     owned = find_open_issue(issues_url, token, ISSUE_TITLE, ISSUE_MARKER)
-    body = issue_body(findings)
-    if owned:
-        result = request_json(
-            "PATCH",
-            f"{issues_url}/{owned['number']}",
-            token=token,
-            payload={"body": body},
-        )
-    else:
-        result = request_json(
-            "POST",
-            issues_url,
-            token=token,
-            payload={"title": ISSUE_TITLE, "body": body},
-        )
-    return result.get("html_url")
+    if not owned:
+        if findings:
+            request_json(
+                "POST",
+                issues_url,
+                token=token,
+                payload={"title": ISSUE_TITLE, "body": issue_body(findings)},
+            )
+        return findings
+    request_json(
+        "PATCH",
+        f"{issues_url}/{owned['number']}",
+        token=token,
+        payload={"body": issue_body(findings)} if findings else {"state": "closed"},
+    )
+    listed = owned.get("body") or ""
+    return [finding for finding in findings if issue_row_key(finding) not in listed]
 
 
 def main(arguments: list[str] | None = None) -> int:
@@ -613,7 +616,7 @@ def main(arguments: list[str] | None = None) -> int:
     parser.add_argument(
         "--github-issue",
         action="store_true",
-        help="create or update the one security issue on findings",
+        help="keep the one security issue in step; fail only on findings it didn't list",
     )
     parser.add_argument(
         "--probe",
@@ -631,14 +634,15 @@ def main(arguments: list[str] | None = None) -> int:
         else:
             pins, unchecked = discover_pins()
         findings, exceptions = scan_pins(pins)
-        if args.github_issue and findings:
+        failing = findings
+        if args.github_issue:
             token = os.environ.get("GITHUB_TOKEN", "")
             repository = os.environ.get("GITHUB_REPOSITORY", "")
             if not token or not repository:
                 raise ValueError(
                     "--github-issue requires GITHUB_TOKEN and GITHUB_REPOSITORY"
                 )
-            publish_issue(findings, repository, token)
+            failing = publish_issue(findings, repository, token)
         print(
             json.dumps(
                 {
@@ -651,7 +655,7 @@ def main(arguments: list[str] | None = None) -> int:
                 sort_keys=True,
             )
         )
-        return 1 if findings else 0
+        return 1 if failing else 0
     except (
         OSError,
         TypeError,
