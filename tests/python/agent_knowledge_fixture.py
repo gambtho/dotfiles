@@ -10,7 +10,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTROLLER = ROOT / "libexec/agent-knowledge.d/knowledge_git.py"
-PUBLISHER = CONTROLLER.with_name("private_review_store.py")
 
 
 class KnowledgeFixture(unittest.TestCase):
@@ -71,7 +70,7 @@ else:print(meta.read_text())
         self.git("init", "--initial-branch=main", str(self.seed))
         (self.seed / "owner/repo").mkdir(parents=True)
         (self.seed / "owner/repo/review.md").write_text("old\n")
-        (self.seed / ".gitignore").write_text("**/.review-store.lock\n**/*.backup.*\n**/*.candidate.*\n")
+        (self.seed / ".gitignore").write_text("**/*.backup.*\n")
         self.git("-C", str(self.seed), "add", ".")
         self.git("-C", str(self.seed), "commit", "-m", "initial")
         self.git("init", "--bare", "--initial-branch=main", str(self.remote))
@@ -104,14 +103,3 @@ else:print(meta.read_text())
 
     def offline(self):
         self.meta.with_suffix(".offline").touch()
-
-    def publish(self, text="new\n", store="owner/repo", file="review.md", expected=None, root=None):
-        import hashlib
-        target = self.root / store / file
-        if expected is None:
-            expected = hashlib.sha256(target.read_bytes()).hexdigest() if target.exists() else "absent"
-        scratch = self.base / "scratch"
-        scratch.mkdir(exist_ok=True)
-        candidate = scratch / (store.replace("/", "-") + "-" + file)
-        candidate.write_text(text)
-        return subprocess.run([sys.executable, str(PUBLISHER), "publish", "--root", str(root or self.root), "--store", store, "--file", file, "--expected", expected, "--candidate-root", str(scratch), "--candidate", str(candidate)], env=self.env, text=True, capture_output=True, check=False)

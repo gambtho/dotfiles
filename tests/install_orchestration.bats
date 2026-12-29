@@ -484,7 +484,6 @@ run_install_main_for_lane_worker() {
     install_languages() { return 0; }
     setup_neovim() { return 0; }
     setup_fonts() { return 0; }
-    setup_wt_theme() { return 0; }
     setup_work() { return 0; }
     setup_ai() { return 0; }
     bash() { return 0; }

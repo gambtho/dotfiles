@@ -2,9 +2,10 @@
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 from unittest.mock import patch
-from agent_knowledge_fixture import CONTROLLER, KnowledgeFixture
+from agent_knowledge_fixture import CONTROLLER, ROOT, KnowledgeFixture
 
 
 class KnowledgeLifecycleTests(KnowledgeFixture):
@@ -239,3 +240,44 @@ class KnowledgeLifecycleTests(KnowledgeFixture):
         result = self.cli("sync")
         self.assertEqual(result.returncode, 5, result.stderr + result.stdout)
         self.assertEqual(self.head(), head)
+
+    def test_work_left_by_the_retired_publisher_stops_sync_and_check(self):
+        self.setup_store()
+        pending = self.state / "pending.json"
+        for state, code in (
+            ({"pending_files": {"owner/repo/review.md": "0" * 64}, "authorized_commit": None}, 5),
+            ({"pending_files": {}, "authorized_commit": {"sha": "0" * 40}}, 5),
+            ({"pending_files": {}, "authorized_commit": None}, 0),
+        ):
+            with self.subTest(state=state):
+                pending.write_text(json.dumps(state))
+                pending.chmod(0o600)
+                for action in ("sync", "check"):
+                    result = self.cli(action)
+                    self.assertEqual(result.returncode, code, result.stderr + result.stdout)
+                    if code:
+                        self.assertIn(str(pending), result.stdout)
+
+    def test_sync_refuses_redirected_or_world_readable_storage(self):
+        self.setup_store()
+        self.advance()
+        old = self.head()
+        for setting, value in (("remote.origin.vcs", "unconfigured"), ("remote.origin.pushurl", "https://github.com/unconfigured/public.git"), ("url.https://elsewhere.invalid/.insteadOf", "https://github.com/")):
+            with self.subTest(setting=setting):
+                self.git("-C", str(self.root), "config", "--add", setting, value)
+                self.assertNotEqual(self.cli("sync").returncode, 0)
+                self.git("-C", str(self.root), "config", "--unset-all", setting)
+        self.bare.chmod(0o755)
+        self.assertNotEqual(self.cli("sync").returncode, 0)
+        self.assertEqual(self.head(), old)
+
+    def test_make_sync_uses_the_knowledge_identity_and_ignores_the_callers_git_context(self):
+        self.setup_store()
+        self.advance()
+        self.meta.with_suffix(".cwd").write_text(str(self.root))
+        before = (self.seed / ".git/index").read_bytes()
+        env = dict(self.env, GIT_DIR=str(self.seed / ".git"), GIT_WORK_TREE=str(self.seed), GIT_INDEX_FILE=str(self.seed / ".git/index"), GIT_OBJECT_DIRECTORY=str(self.seed / ".git/objects"))
+        result = subprocess.run(["make", "--no-print-directory", "-C", str(ROOT), "agent-knowledge-sync"], env=env, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual((self.root / "other/repo/review.md").read_text(), "remote change\n")
+        self.assertEqual((self.seed / ".git/index").read_bytes(), before)

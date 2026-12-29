@@ -243,26 +243,6 @@ Gotgenes children inherit permission-system and worktree-guard, with restrictive
 
 Do not put secrets in the agent environment, run Pi against untrusted code, enable unattended approvals or unrestricted mode for interactive work, or describe these controls as a security boundary. Keep extension selection and installed compatibility under review.
 
-### Staging the coordinator file policy
-
-`ai/pi/coordinator/guard.ts` is a standalone library, not a Pi extension that
-loads on startup. The installer does not copy or load it, and worker policy is
-unchanged. For a coordinator deployment, stage the unmodified module from a
-reviewed commit and the reviewed `lane-coordinator` skill bundle (including its
-references) in the locations required by the trusted launcher. Pin and verify
-the module and skill before loading them. Any skill tree exposed to the model's
-file tools must be outside protected runtime directories.
-
-Version 1 requires Linux procfs for directory-relative file access. The launcher
-supplies canonical roots and protected paths; do not derive these from the
-model, its current directory or worker metadata. The tools read text from the
-approved roots and write only named Markdown/text data files or Markdown/text
-files beneath approved, pre-created draft directories. They do not create
-parent directories. The launcher must disable built-in tools, shell input and
-unreviewed resource discovery, and refuse to start if it cannot verify the
-active tool set. The library does not isolate other code running as the same
-user.
-
 ## Deliberate efficiency preferences
 
 Fresh installs enable Pi-native `showCacheMissNotices`, footer
@@ -376,7 +356,7 @@ resources and packages. `make ai` reconciles Pi and bootstraps the standalone Co
 | `make agent-knowledge` | Same ensure operation as install/update; no implicit migration or pull |
 | `make agent-knowledge-check` | Read-only readiness check; no filesystem changes |
 | `make agent-knowledge-adopt` | Explicit stopped-Pi legacy-store migration |
-| `make agent-knowledge-sync` | Explicit stopped-Pi fast-forward and verified pending publication |
+| `make agent-knowledge-sync` | Explicit stopped-Pi fast-forward from GitHub |
 
 A populated existing store is preserved until explicit adoption. Adoption refuses
 differing or local-only curated review/learning/config/source/alias records so they
@@ -388,39 +368,20 @@ local-only research and workflow ledgers remain local. Follow their archived pat
 when a profile references supporting material that is not versioned. Rename aliases
 must be explicitly verified; folder names alone are not identity evidence.
 
-### Profile workflow and retained helper capabilities
+### Updating review profiles
 
-Reviewers now return candidates; only the coordinator writes profiles and commits/pushes
-with plain Git in the existing private checkout. Existing private-store sync stays.
-Standalone polish and batch review do not become writers. Plain Git does not inherit
-the helper's CAS, backup, lock or pending-receipt guarantees. No installer or helper
-implementation is removed by this workflow change.
+Reviewers return candidates; only the coordinator writes profiles, then commits and
+pushes them with plain Git in `~/.pi/pr-reviews`. `make agent-knowledge-sync` only
+fast-forwards: it stops when there are local edits, unpushed commits or diverged
+history, and never forces, resets, stashes or merges Markdown. Exit 5 means something
+needs your attention.
 
-The retained private publication helper, when invoked in configured active mode,
-automatically commits/pushes only verified `OWNER/REPO/review.md` and `learnings.md`
-updates. It is not a required reviewer step. It
-checks effective Git fetch/push destinations (including URL rewriting and alternate
-push URLs) and private visibility, pushes only the owned commit to the bound branch,
-and does not bypass hooks. Repository lock precedes the per-store CAS lock. No
-snapshot/read operation pushes; active publication never checks out remote changes.
-GitHub metadata checks use the knowledge checkout's account context, not the product
-repository's identity.
+An earlier version could publish reviews itself. If it left unpublished work on a
+machine, `sync` and `check` say where. Commit and push it with Git, then delete the
+file they name.
 
-Offline or remote-ahead updates remain saved locally and **uncommitted**, with
-owner-private pending state under `${XDG_STATE_HOME:-~/.local/state}/dotfiles/agent-knowledge`.
-Exit 5 means attention is needed, not remotely backed up; publication JSON distinguishes
-local saved from pushed. Run the indicated explicit sync after stopping Pi. Fast-forward
-may preserve pending edits to unrelated files; same-file collisions or divergent
-committed histories require reconciliation. A failed push retains its authorized
-commit receipt for safe retry; manual edits/commits and unrelated staged files are
-never swept into publication. No force, reset, stash or automatic Markdown merge.
-
-Set the machine-local binding's `auto_publish` to `false` to keep publication local.
-The same ensure operation will not overwrite that preference or retarget the store.
-Broader curated files need deliberate commits; automatic publication excludes reports,
-configs, aliases, imported checklists, backups and locks. Common credential-pattern
-checks are a precaution, not a complete secret scanner: private Git is not secret
-storage. Never commit auth, sessions, raw logs or Superpowers workflow artifacts.
+Never commit auth, sessions, raw logs or Superpowers workflow artifacts: a private
+repository is not secret storage.
 
 ## Worktree policy
 

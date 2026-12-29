@@ -93,45 +93,6 @@ without running the other AI installers. A missing sign-in or Pi version mismatc
 always says `needs owner`. A running Pi turns repair into `deferred` instead of
 risking a live configuration update.
 
-To inventory installed runtime copies without changing or deleting anything, run:
-
-```bash
-make -C ~/.dotfiles runtime-advisories
-ssh worker 'make -C ~/.dotfiles runtime-advisories'
-python3 ~/.dotfiles/tools/lane-worker/runtime-advisories.py --json
-```
-
-The scan covers executable Node and Python binaries under the user's home and
-`/tmp`, including mise, virtualenv, uv, npx, Playwright and `lanes-test` trees.
-It reads each canonical candidate with `--version`, groups symlinks and virtualenv
-aliases under that binary, and queries OSV once per distinct runtime version. It
-reports each canonical path, immediate containing-folder size, alias and virtualenv
-counts, the largest virtualenv locations, advisories and fixed versions. For a
-flagged runtime it also checks the same source's release index for a build at or
-above all listed fixes, within the scan's remaining time budget. Mise and uv
-builds have versioned runtime indexes. When a source such as Playwright does not
-publish the embedded runtime version in its
-release metadata, the report says `unknown` instead of assuming a newer package fixes
-the binary. A binary owned by the distro
-package manager is reported separately as `distro-managed` with its package and
-package version, and is not checked against upstream OSV.
-
-Traversal never follows directory symlinks. To stay within the cap it prunes trees
-that cannot contain runtime binaries: dependency folders (`node_modules`, except
-npx-installed package trees), Git metadata, Rust/Go build trees and caches, package
-archives, mise shims and private service temp folders. Playwright runtime folders
-(including those inside virtualenvs) and installed Python/Node locations remain in
-scope. The scan needs no root
-access. Exit 0 means no findings; exit 1 means published advisories were found; exit
-2 means part of the result is unknown, including a failed network request, version
-read, traversal cap or time limit. Unknown never prints as clean.
-
-The traversal is bounded by `RUNTIME_ADVISORY_MAX_ENTRIES` (default 1000000),
-`RUNTIME_ADVISORY_MAX_RUNTIMES` (default 5000),
-`RUNTIME_ADVISORY_MAX_QUERIES` (default 100), and
-`RUNTIME_ADVISORY_DEADLINE_SECONDS` (default 50). A coordinator running the scan
-over SSH gets both the exact skipped reason and the complete result status.
-
 Opt in to a user timer from the primary `~/.dotfiles` checkout:
 
 ```bash

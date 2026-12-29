@@ -114,7 +114,7 @@ custom units. The installer never performs that migration for you.
   bin/            # Exactly six public commands, exported on PATH
   libexec/        # Private maintenance entrypoints and sourced libraries; never on PATH
   core/           # Always loaded: shell (fish, zsh), git, path, env
-  languages/      # Runtime tooling: go, ruby, python, rust, mise
+  languages/      # Runtime tooling: go, python, rust, mise
   tools/          # Tool configs: docker, kubernetes
   platforms/      # OS-specific: linux/, macos/, windows/
   work/           # Work context: only sourced when work profile is active
@@ -770,38 +770,17 @@ lockfile. To intentionally update Neovim plugins, open Neovim and run
 `config/nvim/lazy-lock.json`, and commit it once you're satisfied with the
 change.
 
-## Terminal Theme (WSL)
+## Terminal theme on Windows
 
-On WSL, `bin/dot-install` applies the Tokyo Night color scheme to Windows Terminal
-(`platforms/windows/wt-color-scheme.sh`), so the terminal matches Neovim's
-`tokyonight-night`. Windows Terminal ships no Tokyo Night
-built-in and otherwise falls back to Campbell.
+Windows Terminal has no built-in Tokyo Night, so add it once per Windows user to match
+Neovim:
 
-The scheme becomes the default for every profile. Profiles that set their own
-`colorScheme` keep it, and the script names them when it finishes. It is
-idempotent — re-runs exit early once applied — and it backs up `settings.json`
-before rewriting it. A `settings.json` containing comments is refused rather
-than mangled, since `jq` cannot round-trip JSONC.
+1. From WSL, copy the scheme: `clip.exe < ~/.dotfiles/platforms/windows/tokyo-night.wt-scheme.json`.
+2. In Windows Terminal, open Settings and choose **Open JSON file**.
+3. Paste the scheme into the `"schemes": [ ]` list, with a comma between entries.
+4. Under `"profiles"` > `"defaults"`, add `"colorScheme": "Tokyo Night"`, then save.
 
-Run it by hand with `--dry-run` to preview the diff, or `--check` to test
-whether it has been applied:
-
-```bash
-platforms/windows/wt-color-scheme.sh --check
-```
-
-Discovery considers only users under `/mnt/c/Users` who have a Windows Terminal
-`settings.json`, so service-account directories are skipped. If several users
-have one, discovery is ambiguous. Pick one with `--win-user NAME`, or set
-`WT_WINDOWS_USER` in `~/.localrc` (sourced by `core/shell/load-custom.zsh`) so
-the install phase resolves it unattended:
-
-```bash
-echo 'export WT_WINDOWS_USER=yourname' >> ~/.localrc
-```
-
-If you run `dot-install` from fish, put `set -gx WT_WINDOWS_USER yourname` in
-`~/.config/fish/local.fish` instead. Without either, the install phase warns and is skipped rather than prompting.
+A profile that sets its own `colorScheme` keeps it.
 
 ## Terminals on an Arch desktop
 
