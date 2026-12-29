@@ -9,7 +9,7 @@ setup() {
   printf 'ID=arch\n' >"$OS_RELEASE_FILE"
   : >"$CALLS"
   # INSTALLED, BROKEN, MASKED and RUNNING describe the pretend machine.
-  export INSTALLED="" BROKEN="" MASKED="" RUNNING="" UPGRADE=ok
+  export INSTALLED="" FLATPAKS="" USER_FLATPAKS="" REMOTES="" BROKEN="" MASKED="" RUNNING="" UPGRADE=ok
   cat >"$TEST_ROOT/fake/pacman" <<'SCRIPT'
 #!/bin/bash
 case "$1" in
@@ -23,7 +23,17 @@ SCRIPT
 printf '%s\n' "$*" >>"$CALLS"
 cat >/dev/null
 [[ "$2" != -Syu || "$UPGRADE" == ok ]] || exit 1
+[[ "$1" != flatpak || "$2" != "${BROKEN_FLATPAK:-}" ]] || exit 1
 [[ -z "$BROKEN" || "${@: -1}" != "$BROKEN" ]]
+SCRIPT
+  cat >"$TEST_ROOT/fake/flatpak" <<'SCRIPT'
+#!/bin/bash
+case "$1 $2" in
+  "remotes --system") printf '%s\n' $REMOTES ;;
+  "info --user") [[ " $USER_FLATPAKS " == *" $3 "* ]] ;;
+  info*) [[ " $FLATPAKS $USER_FLATPAKS " == *" $2 "* ]] ;;
+  *) exit 99 ;;
+esac
 SCRIPT
   cat >"$TEST_ROOT/fake/systemctl" <<'SCRIPT'
 #!/bin/bash
@@ -82,7 +92,7 @@ installs() { sed -n 's/^pacman -S --needed --noconfirm -- //p' "$CALLS" | paste 
   [ "$status" -eq 0 ]
   [ "$(installs)" = "proton-cachyos-slr steam umu-launcher" ]
   [[ "$output" == *"Could not install proton-cachyos-slr"* ]]
-  [[ "$output" == *"nonsense"*"browser, chat, documents, eve, gaming, meetings, printing, video"* ]]
+  [[ "$output" == *"nonsense"*"browser, chat, documents, eve, gaming, meetings, printing, remote, video"* ]]
 }
 
 @test "printing starts its services but leaves masked and running ones alone" {
@@ -95,6 +105,69 @@ installs() { sed -n 's/^pacman -S --needed --noconfirm -- //p' "$CALLS" | paste 
   [ "$status" -eq 0 ]
   run command grep systemctl "$CALLS"
   [ "$status" -eq 1 ]
+}
+
+@test "a Flathub group sets up Flathub, then installs only what is missing" {
+  choose remote browser
+  run bash "$REPO_ROOT/libexec/apps" --install
+  [ "$status" -eq 0 ]
+  [ "$(installs)" = "firefox" ]
+  [[ "$(command grep '^flatpak ' "$CALLS")" == "flatpak remote-add --system --if-not-exists flathub "*$'\n'"flatpak override --system --nofilesystem=~/.ssh --nofilesystem=xdg-desktop --nofilesystem=xdg-music --nofilesystem=xdg-pictures --nofilesystem=xdg-videos com.nomachine.nxplayer"$'\n'"flatpak install --system --noninteractive flathub com.nomachine.nxplayer" ]]
+  : >"$CALLS"
+  FLATPAKS=com.nomachine.nxplayer run bash "$REPO_ROOT/libexec/apps" --install
+  [ "$status" -eq 0 ]
+  command grep -q 'flatpak override' "$CALLS"
+  run command grep 'flatpak install' "$CALLS"
+  [ "$status" -eq 1 ]
+}
+
+@test "NoMachine Player is not installed unless its folder access is limited" {
+  choose remote
+  BROKEN=com.nomachine.nxplayer run bash "$REPO_ROOT/libexec/apps" --install
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Could not limit the folders com.nomachine.nxplayer can open; skipping it."* ]]
+  run command grep 'flatpak install' "$CALLS"
+  [ "$status" -eq 1 ]
+}
+
+@test "an existing Flathub remote is left alone" {
+  choose remote
+  REMOTES="fedora flathub" run bash "$REPO_ROOT/libexec/apps" --install
+  [ "$status" -eq 0 ]
+  command grep -q 'flatpak install' "$CALLS"
+  run command grep 'remote-add' "$CALLS"
+  [ "$status" -eq 1 ]
+}
+
+@test "a NoMachine Player copy the block cannot reach is named" {
+  choose remote
+  USER_FLATPAKS=com.nomachine.nxplayer run bash "$REPO_ROOT/libexec/apps" --install
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Your own copy of com.nomachine.nxplayer can still open ~/.ssh"* ]]
+  run command grep 'flatpak install' "$CALLS"
+  [ "$status" -eq 1 ]
+}
+
+@test "a Flathub app or remote that fails only warns" {
+  choose remote
+  BROKEN_FLATPAK=install run bash "$REPO_ROOT/libexec/apps" --install
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Could not install com.nomachine.nxplayer"* ]]
+  : >"$CALLS"
+  BROKEN=https://dl.flathub.org/repo/flathub.flatpakrepo run bash "$REPO_ROOT/libexec/apps" --install
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Could not set up Flathub; skipping: com.nomachine.nxplayer"* ]]
+  run command grep 'flatpak install' "$CALLS"
+  [ "$status" -eq 1 ]
+}
+
+@test "the check reports Flathub apps" {
+  choose remote
+  run bash "$REPO_ROOT/libexec/apps" --check
+  [[ "$output" == *"remote     chosen, missing: com.nomachine.nxplayer"* ]]
+  FLATPAKS=com.nomachine.nxplayer run bash "$REPO_ROOT/libexec/apps" --check
+  [[ "$output" == *"remote     chosen, installed"* ]]
+  [ ! -s "$CALLS" ]
 }
 
 @test "the check names missing packages and changes nothing" {

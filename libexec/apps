@@ -15,9 +15,15 @@ report() {
       continue
     fi
     missing=""
-    packages=$(app_group_packages "$group")
+    packages=$(app_group_list pacman "$group")
     while IFS= read -r package; do
+      [[ -n "$package" ]] || continue
       pacman -Q -- "$package" >/dev/null 2>&1 || missing+=" $package"
+    done <<<"$packages"
+    packages=$(app_group_list flatpak "$group")
+    while IFS= read -r package; do
+      [[ -n "$package" ]] || continue
+      flatpak info "$package" >/dev/null 2>&1 || missing+=" $package"
     done <<<"$packages"
     if [[ -n "$missing" ]]; then
       printf '%-10s chosen, missing:%s\n' "$group" "$missing"

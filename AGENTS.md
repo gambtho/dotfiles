@@ -75,7 +75,7 @@ fish (`core/fish/`) is the interactive shell and zsh (`core/shell/`) a plugin-fr
 
 ## Optional desktop apps
 
-`profiles/apps/<group>_pacman` lists the packages of each optional group; a machine chooses groups in `~/.dotfiles-apps`, separately from its profile. `libexec/lib/app-groups.sh` installs them, only after a successful full upgrade, and must install nothing when the file is absent. Never add printers, edit `/etc/nsswitch.conf` or uninstall packages there. Keep printer addresses, account names and app data out of the lists and `docs/guides/optional-apps.md`. `tests/app_groups.bats` covers it.
+`profiles/apps/<group>_pacman` lists the packages of each optional group and `<group>_flatpak` its Flathub apps; a group needs only one of them. A machine chooses groups in `~/.dotfiles-apps`, separately from its profile. `libexec/lib/app-groups.sh` installs them, only after a successful full upgrade, and must install nothing when the file is absent. Never add printers, edit `/etc/nsswitch.conf` or uninstall packages there. Keep printer addresses, account names and app data out of the lists and `docs/guides/optional-apps.md`. `tests/app_groups.bats` covers it.
 
 ## Weekly Automations
 
