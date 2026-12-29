@@ -23,6 +23,7 @@ SCRIPT
 printf '%s\n' "$*" >>"$CALLS"
 cat >/dev/null
 [[ "$2" != -Syu || "$UPGRADE" == ok ]] || exit 1
+[[ "$1" != flatpak || "$2" != "${BROKEN_FLATPAK:-}" ]] || exit 1
 [[ -z "$BROKEN" || "${@: -1}" != "$BROKEN" ]]
 SCRIPT
   cat >"$TEST_ROOT/fake/flatpak" <<'SCRIPT'
@@ -106,17 +107,27 @@ installs() { sed -n 's/^pacman -S --needed --noconfirm -- //p' "$CALLS" | paste 
   run bash "$REPO_ROOT/libexec/apps" --install
   [ "$status" -eq 0 ]
   [ "$(installs)" = "firefox" ]
-  [[ "$(command grep '^flatpak ' "$CALLS")" == "flatpak remote-add --system --if-not-exists flathub "*$'\n'"flatpak install --system --noninteractive flathub com.nomachine.nxplayer" ]]
+  [[ "$(command grep '^flatpak ' "$CALLS")" == "flatpak remote-add --system --if-not-exists flathub "*$'\n'"flatpak override --system --nofilesystem=~/.ssh com.nomachine.nxplayer"$'\n'"flatpak install --system --noninteractive flathub com.nomachine.nxplayer" ]]
   : >"$CALLS"
   FLATPAKS=com.nomachine.nxplayer run bash "$REPO_ROOT/libexec/apps" --install
   [ "$status" -eq 0 ]
+  command grep -q 'flatpak override' "$CALLS"
+  run command grep 'flatpak install' "$CALLS"
+  [ "$status" -eq 1 ]
+}
+
+@test "NoMachine Player is not installed unless its SSH key access is blocked" {
+  choose remote
+  BROKEN=com.nomachine.nxplayer run bash "$REPO_ROOT/libexec/apps" --install
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Could not keep com.nomachine.nxplayer out of ~/.ssh; skipping it."* ]]
   run command grep 'flatpak install' "$CALLS"
   [ "$status" -eq 1 ]
 }
 
 @test "a Flathub app or remote that fails only warns" {
   choose remote
-  BROKEN=com.nomachine.nxplayer run bash "$REPO_ROOT/libexec/apps" --install
+  BROKEN_FLATPAK=install run bash "$REPO_ROOT/libexec/apps" --install
   [ "$status" -eq 0 ]
   [[ "$output" == *"Could not install com.nomachine.nxplayer"* ]]
   : >"$CALLS"
