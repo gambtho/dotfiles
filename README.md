@@ -457,7 +457,8 @@ systemctl --user mask gnome-keyring-daemon.socket gnome-keyring-daemon.service
 Passwords saved in GNOME Keyring stay there; they don't move to KWallet.
 
 The D-Bus file applies to every desktop you sign in to. To use GNOME Keyring instead,
-including after moving to GNOME, undo both and restart the computer:
+including after moving to GNOME, undo both and restart the computer. If you set
+`XDG_DATA_HOME`, the file is in that folder instead of `~/.local/share`:
 
 ```bash
 rm ~/.local/share/dbus-1/services/org.freedesktop.secrets.service
