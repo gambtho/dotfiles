@@ -109,6 +109,18 @@ write_fixture_installer() {
   [ "$(git -C "$CHECKOUT" rev-parse HEAD)" = "$(git -C "$UPSTREAM" rev-parse HEAD)" ]
 }
 
+@test "dot-update --help prints usage without pulling or installing" {
+  make_update_fixture
+  local before flag
+  before=$(git -C "$CHECKOUT" rev-parse HEAD)
+  for flag in --help -h; do
+    run bash "$CHECKOUT/bin/dot-update" "$flag"
+    [ "$status" -eq 0 ]
+    [[ "$output" == "Usage: dot-update"* ]]
+  done
+  [ "$(git -C "$CHECKOUT" rev-parse HEAD)" = "$before" ]
+}
+
 @test "dot-update stops before pulling or installing on a dirty tree or another branch" {
   make_update_fixture
   local before

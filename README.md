@@ -858,8 +858,8 @@ Run `make pins-update` to select mise upgrades interactively, refresh Git refs,
 run the full test suite, and display the resulting version diff for review.
 Run `make pins-advisories` to check exact repository-owned versions against
 [OSV](https://osv.dev/). The `pinned advisories` workflow runs this scan weekly
-and by manual dispatch; when it finds a hit, it creates or updates one issue
-without changing a pin. A separate job opens, updates, or closes one **Agent CLI pins behind** issue based on stable releases published at least seven days ago. Preview it locally with `bash libexec/versions check-agent-clis`. Neither job opens PRs; they use only the Actions `GITHUB_TOKEN`.
+and by manual dispatch; it keeps one issue in step with the open advisories,
+closing it when none are left, and fails only when it finds one the issue didn't list. A separate job opens, updates, or closes one **Agent CLI pins behind** issue based on stable releases published at least seven days ago. Preview it locally with `bash libexec/versions check-agent-clis`. Neither job opens PRs; they use only the Actions `GITHUB_TOKEN`.
 Checksum-reviewed artifacts such as Rex still require a manual
 version/digest update. On a Linux lane worker, `dot-update` replaces the pinned
 Rex binary but never restarts the running server.

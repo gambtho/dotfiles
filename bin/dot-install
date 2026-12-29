@@ -34,16 +34,19 @@ update_homebrew() {
 }
 
 compose_apt_packages() {
-  local platform_file profile_file
+  local -a manifests=("$DOTFILES_ROOT/platforms/linux/packages/base_apt")
 
   case "$OS" in
-    Ubuntu | Debian) platform_file="$DOTFILES_ROOT/platforms/linux/packages/ubuntu_apt" ;;
-    WSL) platform_file="$DOTFILES_ROOT/platforms/linux/packages/wsl_apt" ;;
+    Ubuntu | Debian) ;;
+    WSL) manifests+=("$DOTFILES_ROOT/platforms/linux/packages/wsl_apt") ;;
     *) return 2 ;;
   esac
-  profile_file="$DOTFILES_ROOT/profiles/packages/${PROFILE}_apt"
-  [[ -f "$profile_file" ]] || return 2
-  awk 'NF' "$DOTFILES_ROOT/platforms/linux/packages/base_apt" "$platform_file" "$profile_file" | sort -u
+  case "$PROFILE" in
+    personal | work) manifests+=("$DOTFILES_ROOT/profiles/packages/${PROFILE}_apt") ;;
+    server | worker) ;;
+    *) return 2 ;;
+  esac
+  awk 'NF' "${manifests[@]}" | sort -u
 }
 
 compose_keyring_apt_packages() {

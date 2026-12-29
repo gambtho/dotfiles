@@ -79,7 +79,8 @@ The check reports one `ok`, `repaired`, `deferred`, or `needs owner` line for Pi
 its authored links and permission rules, Copilot sign-in shape, `gh` auth, the
 local Rex socket, `node`/`python3`, and disk space. Pi version is checked against
 the release selected in its managed install metadata. Auth checks parse only the
-shape of the local Copilot entry; they never print or copy credential values.
+shape of the local Copilot entry; they never print or copy credential values. A worker
+marked `~/.dotfiles-controller-forge` skips both, because it must have no sign-in.
 Disk must stay above the 10 GiB fleet floor; `WORKER_HEALTH_DISK_FLOOR_GIB` can
 override that value for a deliberately isolated check. Rex must be on the worker
 PATH (including the timer's PATH). Health uses the Rex CLI's local socket lookup
