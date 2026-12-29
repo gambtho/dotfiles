@@ -104,7 +104,8 @@ rm -r ~/.config/systemd/user/nest-alerts.service ~/.config/nest-alerts ~/.local/
 ```
 
 On the server, stop the forwards and containers. The last command also deletes
-all Home Assistant data:
+all Home Assistant data. If a Mac has no `tailscale` command, use
+`/Applications/Tailscale.app/Contents/MacOS/Tailscale` instead:
 
 ```bash
 tailscale serve --tls-terminated-tcp=8443 off

@@ -6,7 +6,7 @@ setup() {
   setup_dotfiles_test
   TOOL="$HOME/.dotfiles/tools/nest-alerts"
   CONFIG="$XDG_CONFIG_HOME/nest-alerts"
-  LAST="$XDG_STATE_HOME/nest-alerts/last"
+  SEEN="$XDG_STATE_HOME/nest-alerts/seen"
   export CALLS="$TEST_ROOT/calls"
   mkdir -p "$HOME/.dotfiles/tools" "$HOME/.dotfiles/config" "$CONFIG"
   cp -R "$REPO_ROOT/tools/nest-alerts" "$TOOL"
@@ -56,7 +56,7 @@ esac'
   [ "$status" -eq 0 ]
   grep -Fq -- '--urgency=critical|--|Doorbell|Someone &lt;b&gt;pressed&lt;/b&gt; it|' "$CALLS"
   grep -Fq -- '--urgency=normal|--|Person at the door|Seen|' "$CALLS"
-  [ "$(cat "$LAST")" = person1 ]
+  [ "$(tail -n 1 "$SEEN")" = person1 ]
   if grep -q 'tk_abc123' "$CALLS"; then return 1; fi
 
   : >"$STREAM"
@@ -76,17 +76,42 @@ esac'
   [ "$status" -eq 0 ]
   [ "$(grep -c 'app-name' "$CALLS")" -eq 1 ]
   grep -Fq "|Missed: Doorbell|$(date -d "@$old" +%H:%M) · Pressed|" "$CALLS"
-  [ "$(cat "$LAST")" = press1 ]
+  [ "$(tail -n 1 "$SEEN")" = press1 ]
+}
+
+@test "nest-alerts shows a message once when ntfy resends it" {
+  stub_listener
+  local now i
+  now="$(date +%s)"
+  {
+    message press1 "$now" 5 Doorbell 'Pressed'
+    message person1 "$now" 3 'Person at the door' 'Seen'
+  } >"$STREAM"
+  run bash "$TOOL/listen"
+  # ntfy leaves out only the last ID itself, so press1 comes again.
+  {
+    message press1 "$now" 5 Doorbell 'Pressed'
+    message press2 "$now" 5 Doorbell 'Again'
+  } >"$STREAM"
+  run bash "$TOOL/listen"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '|Pressed|' "$CALLS")" -eq 1 ]
+  [ "$(grep -c '|Again|' "$CALLS")" -eq 1 ]
+
+  for i in {1..60}; do message "id$i" "$now" 3 Person 'Seen'; done >"$STREAM"
+  run bash "$TOOL/listen"
+  [ "$(wc -l <"$SEEN")" -eq 50 ]
+  [ "$(tail -n 1 "$SEEN")" = id60 ]
 }
 
 @test "nest-alerts keeps a press for later when the popup fails" {
   stub_listener
   message press1 "$(date +%s)" 5 Doorbell 'Pressed' >"$STREAM"
-  mkdir -p "${LAST%/*}"
-  echo before >"$LAST"
+  mkdir -p "${SEEN%/*}"
+  echo before >"$SEEN"
   NOTIFY_FAIL=1 run bash "$TOOL/listen"
   [ "$status" -ne 0 ]
-  [ "$(cat "$LAST")" = before ]
+  [ "$(cat "$SEEN")" = before ]
 }
 
 @test "nest-alerts refuses a missing or plain HTTP server address" {

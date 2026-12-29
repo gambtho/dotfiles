@@ -45,10 +45,13 @@ triggers:
     entity_id: !input events
 
 conditions:
-  # An entity that comes back after a restart repeats its last event.
+  # After a restart or reload, the entity goes from missing or unavailable back
+  # to its last event. A first real event comes from unknown instead.
   - condition: template
     value_template: >-
-      {{ trigger.to_state is not none
+      {{ trigger.from_state is not none
+         and trigger.from_state.state != 'unavailable'
+         and trigger.to_state is not none
          and trigger.to_state.state not in ['unknown', 'unavailable']
          and now() - as_datetime(trigger.to_state.state) < timedelta(minutes=1) }}
   - condition: template

@@ -5,7 +5,8 @@ set -euo pipefail
 
 CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/nest-alerts/desktop.env"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/nest-alerts"
-LAST="$STATE_DIR/last"
+SEEN="$STATE_DIR/seen"
+SEEN_LIMIT=50
 LATE_SECONDS=120
 
 setting() { sed -n "s/^$1=//p" "$CONFIG" | head -n 1; }
@@ -19,10 +20,10 @@ token="$(setting NTFY_TOKEN)"
 
 mkdir -p "$STATE_DIR"
 # ntfy replays what arrived after this message. Without one, start from now.
-last="$(cat "$LAST" 2>/dev/null)" || last=''
+last="$(tail -n 1 "$SEEN" 2>/dev/null)" || last=''
 if [[ ! "$last" =~ ^[A-Za-z0-9]+$ ]]; then
   last="$(date +%s)"
-  printf '%s\n' "$last" >"$LAST"
+  printf '%s\n' "$last" >"$SEEN"
 fi
 
 show() {
@@ -49,8 +50,13 @@ curl --silent --show-error --fail --no-buffer --connect-timeout 20 \
       | [.id, .time, (.priority // 3), (.title // "Doorbell"), (.message // "" | @html)] | @tsv' <<<"$line")"
     [[ -n "$fields" ]] || continue
     IFS=$'\t' read -r id sent priority title body <<<"$fields"
+    # ntfy can resend messages from the same second as the last one.
+    if grep -Fxq -- "$id" "$SEEN"; then continue; fi
     # A failed popup ends the script before the message counts as seen.
     show "$id" "$sent" "$priority" "$title" "$body"
-    printf '%s\n' "$id" >"$LAST.tmp"
-    mv "$LAST.tmp" "$LAST"
+    {
+      tail -n "$((SEEN_LIMIT - 1))" "$SEEN"
+      printf '%s\n' "$id"
+    } >"$SEEN.tmp"
+    mv "$SEEN.tmp" "$SEEN"
   done
