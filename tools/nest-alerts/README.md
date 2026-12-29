@@ -62,6 +62,17 @@ not work. Google charges a one-time US$5.
 3. **Press the doorbell, then stand in front of it.** Under **Developer tools →
    States**, the doorbell's Chime and Motion event entities should both change.
 
+If linking fails:
+
+- **Google says "Something went wrong, please try again in few minutes".** Open
+  <https://nestservices.google.com/partnerconnections> with the same account. If
+  it says "No home found", add a temporary home in the Nest app, wait a few
+  minutes and link again. Delete that home once the doorbell is in Home Assistant.
+- **Home Assistant says "Unknown error talking to Cloud Pub/Sub".** If its log
+  shows `PERMISSION_DENIED`, check that you entered the Cloud project's ID, not
+  its name. Then, under **IAM** in that project, give the account you linked the
+  **Pub/Sub Admin** role, unless it is already Owner.
+
 Stop here if Chime does not change. Some third-generation wired doorbells never
 sent presses through Google's API; one owner
 [fixed it](https://community.home-assistant.io/t/nest-doorbell-wired-3rd-gen-no-chime-press-events-via-sdm-confirmed-google-side-bug-not-ha/1018641)
