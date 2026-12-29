@@ -12,11 +12,12 @@ import { setTimeout as delay } from "node:timers/promises";
 const host = process.env.PI_TEST_HOST_ROOT;
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const publisher = join(repo, "libexec/pi-publish-settings.mjs");
+const refresh = 'refresh_pi_preferences "$PI_AGENT_DIR/settings.json" "$PI_AGENT_DIR/modes.json" "$ROOT/ai/pi/settings.json" "$ROOT/ai/pi/config/modes.json"';
 const migrationScript = [
   "set -euo pipefail", 'installer=$(<"$0")',
   "installer=${installer%$'\\nmain \"$@\"'}", 'eval "$installer"',
   'PI_HOST_ROOT=$1; PI_AGENT_DIR=$2; MODE=apply',
-  'apply_pi_efficiency_preferences "$PI_AGENT_DIR/settings.json"',
+  refresh,
 ].join("\n");
 
 if (!host) {
@@ -34,7 +35,7 @@ if (!host) {
     const candidate = join(root, "candidate.json");
     writeFileSync(candidate, '{"theme":"old","newPreference":true}\n');
     const env = { PATH: process.env.PATH, HOME: root, PI_CODING_AGENT_DIR: agent,
-      NODE_DISABLE_COMPILE_CACHE: "1", JITI_FS_CACHE: "false", PI_AI_APPLY_EFFICIENCY_PREFERENCES: "1" };
+      NODE_DISABLE_COMPILE_CACHE: "1", JITI_FS_CACHE: "false", PI_AI_REFRESH_PREFERENCES: "1" };
     return { root, agent, destination, candidate, env, storage: new FileSettingsStorage(root, agent) };
   }
   function args(f) {
@@ -44,12 +45,12 @@ if (!host) {
   }
   function publish(f, argv = args(f)) { return spawnSync(process.execPath, argv, { env: f.env, encoding: "utf8" }); }
 
-  test("native-held lock prevents the actual efficiency migration from overwriting settings", t => {
+  test("native-held lock prevents the actual preference refresh from overwriting settings", t => {
     const f = fixture(t);
     f.storage.withLock("global", current => {
       const baseline = join(f.root, "baseline.json");
       writeFileSync(baseline, '{"packages":[]}');
-      const reconciliation = migrationScript.replace('apply_pi_efficiency_preferences "$PI_AGENT_DIR/settings.json"', 'reconcile_pi_settings "$3" "$PI_AGENT_DIR/settings.json"');
+      const reconciliation = migrationScript.replace(refresh, 'reconcile_pi_settings "$3" "$PI_AGENT_DIR/settings.json"');
       for (const script of [migrationScript, reconciliation]) {
         const result = spawnSync("bash", ["-c", script, join(repo, "ai/pi/install.sh"), host, f.agent, baseline], { env: f.env, encoding: "utf8" });
         assert.notEqual(result.status, 0, result.stdout + result.stderr);

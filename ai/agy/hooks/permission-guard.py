@@ -4,6 +4,9 @@
 Enforces file-glob rules (*.env, *.pem, *.key, protected credential/profile paths)
 and flag-position-independent shell command rules that cannot be expressed with
 Antigravity's token-prefix settings.json matcher.
+
+It catches mistakes; it is not a sandbox. A command built from variables, a script
+or an interpreter other than a shell is not analyzed.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ import re
 import shlex
 import sys
 from pathlib import Path
+from urllib.parse import unquote
 
 PROTECTED_HOME_PATHS = (
     ".ssh",
@@ -67,6 +71,24 @@ GIT_GLOBAL_VALUE_FLAGS = frozenset(
         "--list-cmds",
     }
 )
+
+GH_GLOBAL_VALUE_FLAGS = frozenset({"-R", "--repo", "--hostname"})
+
+SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish"})
+
+# Commands that run the rest of their arguments, with their options that take a
+# separate value. nice, timeout, env and command have their own parsing below.
+PREFIX_WRAPPERS: dict[str, frozenset[str]] = {
+    "nohup": frozenset(),
+    "setsid": frozenset(),
+    "time": frozenset({"-o", "--output", "-f", "--format"}),
+    "exec": frozenset({"-a"}),
+    "stdbuf": frozenset({"-i", "--input", "-o", "--output", "-e", "--error"}),
+    "ionice": frozenset({"-c", "--class", "-n", "--classdata"}),
+    "xargs": frozenset({"-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"}),
+}
+
+READ_TOOL_PREFIXES = ("view", "read", "list", "grep", "find", "search")
 
 GIT_ASK_SUBCOMMANDS = frozenset(
     {
@@ -260,13 +282,36 @@ def _check_sensitive_filename(
     return "allow", None
 
 
-def _evaluate_file_tool(tool_name: str, args: dict[str, object], cwd: str, home: Path) -> dict[str, str]:
-    raw_path = args.get("Path")
-    if not isinstance(raw_path, str) or not raw_path.strip():
-        return _decision("allow")
+def _path_arguments(args: dict[str, object]) -> list[str]:
+    """Return path-like argument values, whatever a tool calls them.
 
-    is_write = tool_name in {"write_file", "edit_file"}
-    expanded = _expand_user_path(raw_path.strip(), home)
+    Antigravity's tools use Path, AbsolutePath, TargetFile, SearchDirectory and
+    more, and the names have changed between releases.
+    """
+    found: list[str] = []
+    for key, value in args.items():
+        if not any(word in key.lower() for word in ("path", "file", "dir", "uri")):
+            continue
+        for item in value if isinstance(value, list) else [value]:
+            if isinstance(item, str) and item.strip() and "\n" not in item:
+                item = item.strip()
+                found.append(unquote(item[len("file://") :]) if item.startswith("file://") else item)
+    return found
+
+
+def _evaluate_file_tool(tool_name: str, args: dict[str, object], cwd: str, home: Path) -> dict[str, str]:
+    is_write = not tool_name.startswith(READ_TOOL_PREFIXES)
+    results = [_evaluate_path(path, is_write, cwd, home) for path in _path_arguments(args)]
+    return _strictest(results)
+
+
+def _strictest(results: list[dict[str, str]]) -> dict[str, str]:
+    rank = {"allow": 0, "force_ask": 1, "deny": 2}
+    return max(results, key=lambda result: rank[result["decision"]], default=_decision("allow"))
+
+
+def _evaluate_path(raw_path: str, is_write: bool, cwd: str, home: Path) -> dict[str, str]:
+    expanded = _expand_user_path(raw_path, home)
     base_dir = cwd if cwd else os.getcwd()
     joined = expanded if os.path.isabs(expanded) else os.path.join(base_dir, expanded)
     # Resolve symlinks before lexical normalization so `symlink/..` cannot erase the symlink hop.
@@ -679,8 +724,14 @@ def _unwrap_wrappers(tokens: list[str]) -> tuple[list[list[str]], bool]:
     while cur:
         base = os.path.basename(cur[0])
         rest = cur[1:]
-        if base == "nohup":
-            cur = _strip_assignments(rest)
+        if base in PREFIX_WRAPPERS:
+            idx = 0
+            while idx < len(rest) and rest[idx].startswith("-"):
+                if rest[idx] == "--":
+                    idx += 1
+                    break
+                idx += 2 if rest[idx] in PREFIX_WRAPPERS[base] else 1
+            cur = _strip_assignments(rest[idx:])
         elif base == "nice":
             idx = 0
             while idx < len(rest):
@@ -919,7 +970,16 @@ def _check_git_deny(tokens: list[str]) -> str | None:
 
 
 def _gh_extract_positionals(args: list[str]) -> list[str]:
-    return [t for t in args if not t.startswith("-")]
+    positionals: list[str] = []
+    skip_value = False
+    for tok in args:
+        if skip_value:
+            skip_value = False
+        elif tok in GH_GLOBAL_VALUE_FLAGS:
+            skip_value = True
+        elif not tok.startswith("-"):
+            positionals.append(tok)
+    return positionals
 
 
 def _gh_api_method(args: list[str]) -> str | None:
@@ -1322,7 +1382,57 @@ def _check_segment_ask(tokens: list[str]) -> str | None:
     return None
 
 
-def _evaluate_command_line(command_line: str) -> dict[str, str]:
+def _inline_script(tokens: list[str]) -> str | None:
+    """Return the code in `sh -c CODE` or `eval CODE`, or None."""
+    cmd = os.path.basename(tokens[0])
+    args = tokens[1:]
+    if cmd == "eval":
+        return " ".join(args)
+    if cmd not in SHELLS:
+        return None
+    inline = False
+    idx = 0
+    while idx < len(args) and args[idx].startswith(("-", "+")) and args[idx] not in {"-", "--"}:
+        tok = args[idx]
+        if tok.startswith("--command="):
+            return tok.split("=", 1)[1]
+        short_opts = "" if tok.startswith(("--", "++")) else tok[1:]
+        inline = inline or "c" in short_opts or tok == "--command"
+        if "o" in short_opts or "O" in short_opts or tok in {"--rcfile", "--init-file"}:
+            idx += 1
+        idx += 1
+    if idx < len(args) and args[idx] == "--":
+        idx += 1
+    return args[idx] if inline and idx < len(args) else None
+
+
+def _evaluate_command_paths(tokens: list[str], cwd: str, home: Path) -> dict[str, str]:
+    """Apply the file rules to operands that name a file."""
+    results = []
+    for tok in tokens[1:]:
+        # --file=PATH, curl's @PATH and unspaced redirections.
+        path = re.sub(r"^(?:--[\w-]+=|\d*[<>]+&?|@)+", "", tok)
+        if not path or "\n" in path:
+            continue
+        # `rg process.env` is a search, not a file, unless such a file exists.
+        if "/" not in path and not path.startswith((".", "~")):
+            if not os.path.exists(os.path.join(cwd or os.getcwd(), path)):
+                continue
+        result = _evaluate_path(path, False, cwd, home)
+        # A pattern can still look like a file name, so ask instead of refusing,
+        # except for the credential folders.
+        if result["decision"] == "deny" and "protected path" not in result.get("reason", ""):
+            result = _decision("force_ask", f"Command names the sensitive file {os.path.basename(path)}.")
+        results.append(result)
+    return _strictest(results)
+
+
+def _evaluate_command_line(
+    command_line: str, cwd: str = "", home: Path | None = None, depth: int = 0
+) -> dict[str, str]:
+    if depth > 10:
+        return _decision("force_ask", "Deeply nested shell commands require confirmation.")
+    home = home if home is not None else Path.home()
     try:
         segments = _split_shell_segments(command_line)
     except (_ShellParseError, RecursionError):
@@ -1350,6 +1460,18 @@ def _evaluate_command_line(command_line: str) -> dict[str, str]:
             if reason:
                 return _decision("deny", reason)
 
+    nested = []
+    for cmd_lists, _ in tokenized_groups:
+        for tokens in cmd_lists:
+            script = _inline_script(tokens)
+            if script is not None:
+                nested.append(_evaluate_command_line(script, cwd, home, depth + 1))
+        if cmd_lists:
+            nested.append(_evaluate_command_paths(cmd_lists[0], cwd, home))
+    strictest = _strictest(nested)
+    if strictest["decision"] != "allow":
+        return strictest
+
     for cmd_lists, ask_wrapper in tokenized_groups:
         if ask_wrapper:
             return _decision("force_ask", "Wrapper command requires confirmation.")
@@ -1374,15 +1496,10 @@ def evaluate_tool_call(payload: dict[str, object], home: Path | None = None) -> 
     effective_home = home if home is not None else Path.home()
     cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else ""
 
-    if tool_name in {"read_file", "write_file", "edit_file"}:
-        return _evaluate_file_tool(tool_name, args, cwd, effective_home)
-
-    if tool_name == "run_command":
-        cmd_line = args.get("CommandLine")
-        if isinstance(cmd_line, str) and cmd_line.strip():
-            return _evaluate_command_line(cmd_line)
-
-    return _decision("allow")
+    cmd_line = args.get("CommandLine")
+    if isinstance(cmd_line, str) and cmd_line.strip():
+        return _evaluate_command_line(cmd_line, cwd, effective_home)
+    return _evaluate_file_tool(tool_name, args, cwd, effective_home)
 
 
 def main() -> int:
@@ -1396,7 +1513,10 @@ def main() -> int:
         print(json.dumps(_decision("force_ask", "Invalid PreToolUse hook input.")))
         return 0
 
-    print(json.dumps(evaluate_tool_call(payload)))
+    result = evaluate_tool_call(payload)
+    # "allow" would approve the tool outright; an empty object leaves it to
+    # Antigravity's own rules, sandbox and prompts.
+    print(json.dumps({} if result["decision"] == "allow" else result))
     return 0
 
 

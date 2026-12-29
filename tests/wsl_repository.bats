@@ -57,7 +57,7 @@ run_repository() {
 
 @test "every WSL profile includes SSH and Tailscale without changing other platforms" {
   local profile
-  for profile in personal work server; do
+  for profile in personal work server worker; do
     run bash -c 'INSTALL_SOURCE_ONLY=1 source "$1/bin/dot-install"; OS=WSL PROFILE="$2"; compose_apt_packages' _ "$REPO_ROOT" "$profile"
     [ "$status" -eq 0 ]
     [ "$(printf '%s\n' "$output" | grep -c '^openssh-server$')" -eq 1 ]

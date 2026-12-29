@@ -36,9 +36,9 @@ source "$DOTFILES_ROOT/libexec/lib/artifacts.sh"
 # shellcheck source=config/versions.env
 source "$DOTFILES_ROOT/config/versions.env"
 
-# Claude Code runs the coordinator sessions. Full machines no longer install it
-# (ai/README.md); this box exists to run it. Its
-# official installer is unpinned, and Claude Code updates itself afterwards.
+# Claude Code runs the coordinator sessions. Its official installer fetches the
+# current release; ai/claude/install.sh below raises an older copy to the pin and
+# turns off background updates.
 if [[ ! -x "$HOME/.local/bin/claude" ]]; then
   ALLOW_REMOTE_INSTALLERS=1 run_remote_installer https://claude.ai/install.sh bash
   [[ -x "$HOME/.local/bin/claude" ]] || {

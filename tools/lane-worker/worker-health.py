@@ -39,6 +39,9 @@ EXTENSIONS = (
     "lane-permissions.ts",
     "worktree-guard.ts",
 )
+# Marks a worker whose controller supplies GitHub and model access, so it must
+# have no sign-in of its own (tools/worker-vm/README.md).
+CONTROLLER_MODE = HOME / ".dotfiles-controller-forge"
 AGENTS = ("rush", "smart", "inspector", "deep", "review")
 
 
@@ -246,6 +249,8 @@ def repair_pi_if_needed(
 
 
 def check_auth() -> dict[str, str]:
+    if CONTROLLER_MODE.exists():
+        return result("ok", "not needed: the controller supplies model access")
     path = AGENT / "auth.json"
     if path.is_symlink() or not path.is_file():
         return result("needs owner", "GitHub Copilot sign-in is missing")
@@ -274,6 +279,8 @@ def check_auth() -> dict[str, str]:
 
 
 def check_gh() -> dict[str, str]:
+    if CONTROLLER_MODE.exists():
+        return result("ok", "not needed: the controller supplies GitHub access")
     code, _ = run(["gh", "auth", "status"], timeout=30)
     return result("ok", "GitHub CLI is authenticated") if code == 0 else result(
         "needs owner", "GitHub CLI authentication is unavailable"

@@ -23,7 +23,7 @@ Each tool unpacks into `~/.local/share/lane-worker/<tool>-<version>/`, and
 `~/.local/bin/<tool>` links to it. Codex keeps its whole package there, including the
 `bwrap` helper its read-only sandbox uses. Versions and SHA-256 digests live in
 `config/versions.env`, one per OS and architecture; `make pins-check` reports newer
-releases. Every download is checked against its digest before anything is unpacked.
+releases of Codex, CodeRabbit, `agy`, `jq` and Git LFS. Every download is checked against its digest before anything is unpacked.
 The `agy` launcher disables the CLI's background self-updater for normal
 invocations. `lane-worker-check` verifies the extracted binary's recorded
 fingerprint and reports drift; `lane-worker` repairs it from the pinned archive.
@@ -59,8 +59,9 @@ second run with the same pins downloads and changes nothing. Later,
 specific Node version. After that, `node`, `npm`, and `npx` pick up the Node
 installed by `mise install` without another `make lane-worker`.
 
-Do not run `make install`, `make bootstrap` or `make ai` on a worker. They set up a
-whole machine.
+This is enough for a box that only runs lanes. `make bootstrap`, `make install` and
+`make ai` set up a whole machine, so on a worker run them only if you want it managed
+that way, with the `worker` profile.
 
 A full dotfiles machine can also run lanes. There, `dot-install` (and so `dot-update`)
 ends by printing `make -C ~/.dotfiles lane-worker` as the next step when `lane` is
@@ -79,7 +80,8 @@ The check reports one `ok`, `repaired`, `deferred`, or `needs owner` line for Pi
 its authored links and permission rules, Copilot sign-in shape, `gh` auth, the
 local Rex socket, `node`/`python3`, and disk space. Pi version is checked against
 the release selected in its managed install metadata. Auth checks parse only the
-shape of the local Copilot entry; they never print or copy credential values.
+shape of the local Copilot entry; they never print or copy credential values. A worker
+marked `~/.dotfiles-controller-forge` skips both, because it must have no sign-in.
 Disk must stay above the 10 GiB fleet floor; `WORKER_HEALTH_DISK_FLOOR_GIB` can
 override that value for a deliberately isolated check. Rex must be on the worker
 PATH (including the timer's PATH). Health uses the Rex CLI's local socket lookup
@@ -91,45 +93,6 @@ when no Pi process is running. That restores Pi's packages and authored resource
 without running the other AI installers. A missing sign-in or Pi version mismatch
 always says `needs owner`. A running Pi turns repair into `deferred` instead of
 risking a live configuration update.
-
-To inventory installed runtime copies without changing or deleting anything, run:
-
-```bash
-make -C ~/.dotfiles runtime-advisories
-ssh worker 'make -C ~/.dotfiles runtime-advisories'
-python3 ~/.dotfiles/tools/lane-worker/runtime-advisories.py --json
-```
-
-The scan covers executable Node and Python binaries under the user's home and
-`/tmp`, including mise, virtualenv, uv, npx, Playwright and `lanes-test` trees.
-It reads each canonical candidate with `--version`, groups symlinks and virtualenv
-aliases under that binary, and queries OSV once per distinct runtime version. It
-reports each canonical path, immediate containing-folder size, alias and virtualenv
-counts, the largest virtualenv locations, advisories and fixed versions. For a
-flagged runtime it also checks the same source's release index for a build at or
-above all listed fixes, within the scan's remaining time budget. Mise and uv
-builds have versioned runtime indexes. When a source such as Playwright does not
-publish the embedded runtime version in its
-release metadata, the report says `unknown` instead of assuming a newer package fixes
-the binary. A binary owned by the distro
-package manager is reported separately as `distro-managed` with its package and
-package version, and is not checked against upstream OSV.
-
-Traversal never follows directory symlinks. To stay within the cap it prunes trees
-that cannot contain runtime binaries: dependency folders (`node_modules`, except
-npx-installed package trees), Git metadata, Rust/Go build trees and caches, package
-archives, mise shims and private service temp folders. Playwright runtime folders
-(including those inside virtualenvs) and installed Python/Node locations remain in
-scope. The scan needs no root
-access. Exit 0 means no findings; exit 1 means published advisories were found; exit
-2 means part of the result is unknown, including a failed network request, version
-read, traversal cap or time limit. Unknown never prints as clean.
-
-The traversal is bounded by `RUNTIME_ADVISORY_MAX_ENTRIES` (default 1000000),
-`RUNTIME_ADVISORY_MAX_RUNTIMES` (default 5000),
-`RUNTIME_ADVISORY_MAX_QUERIES` (default 100), and
-`RUNTIME_ADVISORY_DEADLINE_SECONDS` (default 50). A coordinator running the scan
-over SSH gets both the exact skipped reason and the complete result status.
 
 Opt in to a user timer from the primary `~/.dotfiles` checkout:
 

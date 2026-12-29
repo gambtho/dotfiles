@@ -5,7 +5,6 @@ cooperating writers, not unrelated editors or hostile processes with the same UI
 """
 import argparse
 import fcntl
-import hashlib
 import json
 import os
 import re
@@ -20,7 +19,6 @@ from urllib.parse import quote
 
 TIMEOUT = 30
 SLUG = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
-HASH = re.compile(r"[a-f0-9]{64}\Z")
 MISSING_WORKTREE = "Registered knowledge worktree is missing; check storage and repair its Git worktree registration manually. No automatic pruning was attempted."
 
 
@@ -133,8 +131,6 @@ def load_config():
     for key in ("branch", "worktree", "git_dir"):
         if not isinstance(cfg.get(key), str) or not cfg[key]:
             raise KnowledgeError("incomplete knowledge configuration")
-    if not isinstance(cfg.get("auto_publish"), bool):
-        raise KnowledgeError("invalid automatic publication setting")
     if Path(cfg["worktree"]) != Path.home() / ".pi/pr-reviews" or not Path(cfg["git_dir"]).is_absolute():
         raise KnowledgeError("unexpected configured knowledge paths")
     command(["git", "check-ref-format", "refs/heads/" + cfg["branch"]])
@@ -247,11 +243,9 @@ def remote_head(cfg):
 def status(cfg):
     validate_managed(cfg)
     verify_remote(cfg)
-    pending = Publication(cfg).state()
-    if pending["pending_files"] or pending["authorized_commit"]:
-        return {"status": "pending", "advice": "Verified publication is pending; run make agent-knowledge-sync after stopping Pi."}
+    refuse_unpublished()
     if profile_changes(cfg) or changed_paths(cfg, cached=True):
-        return {"status": "pending", "advice": "Local edits pending; review or run make agent-knowledge-sync after stopping Pi."}
+        return {"status": "pending", "advice": "Local edits pending; commit and push them with Git."}
     if git(cfg, "rev-parse", "HEAD") != remote_head(cfg):
         return {"status": "pending", "advice": "Knowledge history differs; run make agent-knowledge-sync after stopping Pi."}
     return {"status": "ready"}
@@ -372,199 +366,30 @@ def profile_changes(cfg):
     return changed_paths(cfg) | {p for p in untracked if record_path(p)}
 
 
-def record_bytes(cfg, path):
-    if not record_path(path):
-        raise KnowledgeError("unsafe pending profile path")
-    target = Path(cfg["worktree"])
-    for component in path.split("/"):
-        target = target / component
-        if target.is_symlink():
-            raise KnowledgeError("unsafe pending profile symlink")
-    fd = os.open(target, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-    with os.fdopen(fd, "rb") as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-            raise KnowledgeError("pending profile is not a regular file")
-        return stream.read()
-
-
-def oid(value):
-    return isinstance(value, str) and re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})", value)
-
-
-class Publication:
-    def __init__(self, cfg):
-        self.cfg = cfg
-        self.path = state_dir() / "pending.json"
-
-    def state(self):
-        value = private_json(self.path)
-        if value is None:
-            return {"version": 1, "repository": self.cfg["repository"], "branch": self.cfg["branch"], "pending_files": {}, "authorized_commit": None}
-        if not isinstance(value, dict) or value.get("version") != 1 or value.get("repository") != self.cfg["repository"] or value.get("branch") != self.cfg["branch"]:
-            raise KnowledgeError("pending state binding changed; reconcile explicitly", 5)
-        files = value.get("pending_files")
-        if not isinstance(files, dict) or any(not record_path(p) or not isinstance(h, str) or not HASH.fullmatch(h) for p, h in files.items()):
-            raise KnowledgeError("invalid pending file state")
-        receipt = value.get("authorized_commit")
-        if receipt is not None:
-            if not isinstance(receipt, dict) or not oid(receipt.get("sha")) or not oid(receipt.get("parent")) or not isinstance(receipt.get("files"), dict) or not receipt["files"]:
-                raise KnowledgeError("invalid pending commit receipt")
-            if any(not record_path(p) or not isinstance(h, str) or not HASH.fullmatch(h) for p, h in receipt["files"].items()):
-                raise KnowledgeError("invalid authorized commit paths")
-        return value
-
-    def save(self, state):
-        write_json(self.path, state)
-
-    def check_files(self, state):
-        for path, expected in state["pending_files"].items():
-            if hashlib.sha256(record_bytes(self.cfg, path)).hexdigest() != expected:
-                raise KnowledgeError("pending profile changed outside verified publication", 5)
-        allowed = set(state["pending_files"])
-        if (profile_changes(self.cfg) | changed_paths(self.cfg, cached=True)) - allowed:
-            raise KnowledgeError("unrelated local/staged changes require manual review", 5)
-        for path in changed_paths(self.cfg, cached=True):
-            staged = git(self.cfg, "show", ":" + path, raw=True, binary=True)
-            if hashlib.sha256(staged).hexdigest() != state["pending_files"][path]:
-                raise KnowledgeError("staged content differs from verified pending bytes", 5)
-
-    def check_receipt(self, receipt):
-        cfg = self.cfg
-        sha = receipt["sha"]
-        if git(cfg, "rev-list", "--parents", "-n", "1", sha).split() != [sha, receipt["parent"]]:
-            raise KnowledgeError("commit ancestry differs from recorded authorization", 5)
-        paths = set(git(cfg, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", sha, raw=True).rstrip("\0").split("\0"))
-        if paths != set(receipt["files"]):
-            raise KnowledgeError("commit scope differs from verified authorization", 5)
-        for path, expected in receipt["files"].items():
-            body = git(cfg, "show", sha + ":" + path, raw=True, binary=True)
-            if hashlib.sha256(body).hexdigest() != expected:
-                raise KnowledgeError("committed content differs from verified bytes", 5)
-            mode = git(cfg, "ls-tree", sha, "--", path).split()[0]
-            if mode != "100644":
-                raise KnowledgeError("profile commit is not a plain non-executable file", 5)
-
-    def push(self, receipt):
-        validate_managed(self.cfg)
-        verify_remote(self.cfg)
-        self.check_receipt(receipt)
-        if git(self.cfg, "rev-parse", "HEAD") != receipt["sha"]:
-            raise KnowledgeError("unowned local commit prevents automatic push", 5)
-        git(self.cfg, "-c", "remote.origin.mirror=false", "-c", "push.followTags=false", "push", "--no-follow-tags", "--recurse-submodules=no", "origin", receipt["sha"] + ":refs/heads/" + self.cfg["branch"])
-
-    def clear_receipt(self, state):
-        for path, expected in state["authorized_commit"]["files"].items():
-            if state["pending_files"].get(path) == expected:
-                del state["pending_files"][path]
-        state["authorized_commit"] = None
-        self.save(state)
-
-    def finish(self, state):
-        cfg = self.cfg
-        validate_managed(cfg)
-        self.check_files(state)
-        fetch(cfg)
-        remote = git(cfg, "rev-parse", "refs/remotes/origin/" + cfg["branch"])
-        head = git(cfg, "rev-parse", "HEAD")
-        delivered = None
-        receipt = state["authorized_commit"]
-        if receipt:
-            self.check_receipt(receipt)
-            if head != receipt["sha"] or remote not in (receipt["parent"], receipt["sha"]):
-                raise KnowledgeError("divergent or unowned history; reconcile before publishing", 5)
-            if remote != receipt["sha"]:
-                self.push(receipt)
-            delivered = receipt["sha"]
-            self.clear_receipt(state)
-            remote = delivered
-        if head != remote:
-            raise KnowledgeError("remote ahead or unowned local history; run make agent-knowledge-sync", 5)
-        selected = {}
-        for path, expected in list(state["pending_files"].items()):
-            try:
-                body = git(cfg, "show", "HEAD:" + path, raw=True, binary=True)
-            except KnowledgeError:
-                body = None
-            if body is not None and hashlib.sha256(body).hexdigest() == expected:
-                del state["pending_files"][path]
-            else:
-                selected[path] = expected
-        self.save(state)
-        if not selected:
-            return {"status": "pushed" if delivered else "unchanged", "local_saved": True, "commit": delivered}
-        secret = re.compile(rb"(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{30,}|sk-ant-[A-Za-z0-9_-]{20,}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|https?://[^\s/@]+:[^\s/@]+@)")
-        if any(secret.search(record_bytes(cfg, path)) for path in selected):
-            raise KnowledgeError("possible credential pattern; automatic commit refused", 5)
-        git(cfg, "add", "--", *sorted(selected))
-        git(cfg, "commit", "--only", "-m", "docs: update verified repository learnings", "--", *sorted(selected))
-        receipt = {"sha": git(cfg, "rev-parse", "HEAD"), "parent": remote, "files": selected}
-        self.check_receipt(receipt)
-        state["authorized_commit"] = receipt
-        self.save(state)
-        self.push(receipt)
-        delivered = receipt["sha"]
-        self.clear_receipt(state)
-        return {"status": "pushed", "local_saved": True, "commit": delivered}
-
-    def record(self, path, sha256):
-        try:
-            if not record_path(path) or not HASH.fullmatch(sha256) or hashlib.sha256(record_bytes(self.cfg, path)).hexdigest() != sha256:
-                raise KnowledgeError("publication digest/path mismatch", 5)
-            validate_managed(self.cfg)
-            state = self.state()
-            state["pending_files"][path] = sha256
-            self.save(state)
-            return self.finish(state)
-        except KnowledgeError as error:
-            return {"status": "pending", "local_saved": True, "reason": str(error)}
-        except (OSError, ValueError):
-            return {"status": "pending", "local_saved": True, "reason": "Private sync state could not be saved; reconcile before retrying."}
-
-
-@contextmanager
-def publication(root):
-    cfg = load_config()
-    if cfg is None or not cfg["auto_publish"]:
-        yield None
-        return
-    root = Path(root).expanduser()
-    try:
-        matches = not root.is_symlink() and root.resolve() == Path(cfg["worktree"]).resolve()
-    except (OSError, RuntimeError) as error:
-        raise KnowledgeError("unsafe publication root") from error
-    if not matches:
-        yield None
-        return
-    with repo_lock():
-        if (Path(root) / ".git").exists():
-            validate_managed(cfg)
-        yield Publication(cfg)
+def refuse_unpublished():
+    """Stop if the retired publishing helper left work that never reached GitHub."""
+    path = state_dir() / "pending.json"
+    state = private_json(path)
+    if state is not None and not isinstance(state, dict):
+        raise KnowledgeError(f"unexpected contents in {path}; check it for unpublished reviews before deleting it", 5)
+    if state and (state.get("pending_files") or state.get("authorized_commit")):
+        raise KnowledgeError(f"an earlier version left unpublished reviews; commit and push them with Git in ~/.pi/pr-reviews, then delete {path}", 5)
 
 
 def sync(cfg):
     validate_managed(cfg)
-    actor = Publication(cfg)
-    state = actor.state()
-    actor.check_files(state)
+    refuse_unpublished()
+    if profile_changes(cfg) or changed_paths(cfg, cached=True):
+        raise KnowledgeError("local edits present; commit and push them with Git first", 5)
     fetch(cfg)
     remote = git(cfg, "rev-parse", "refs/remotes/origin/" + cfg["branch"])
     head = git(cfg, "rev-parse", "HEAD")
-    if state["authorized_commit"]:
-        if not cfg["auto_publish"]:
-            raise KnowledgeError("automatic publication disabled; pending commit retained", 5)
-        result = actor.finish(state)
-    else:
-        if head != remote:
-            # merge --ff-only alone also succeeds when local HEAD is ahead. Do
-            # not mistake an unowned local commit for a permitted fast-forward.
-            if git(cfg, "merge-base", head, remote) != head:
-                raise KnowledgeError("divergent or unowned history; reconcile manually", 5)
-            git(cfg, "merge", "--ff-only", "refs/remotes/origin/" + cfg["branch"])
-        actor.check_files(state)
-        result = actor.finish(state) if cfg["auto_publish"] and state["pending_files"] else {"status": "unchanged"}
-    if result["status"] == "pending":
-        raise KnowledgeError(result["reason"], 5)
-    return {**status(cfg), "sync": result}
+    if head != remote:
+        # merge --ff-only alone also succeeds when local HEAD is ahead.
+        if git(cfg, "merge-base", head, remote) != head:
+            raise KnowledgeError("local commits aren't on GitHub, or history diverged; push or reconcile with Git", 5)
+        git(cfg, "merge", "--ff-only", "refs/remotes/origin/" + cfg["branch"])
+    return status(cfg)
 
 
 def run(action):
@@ -575,7 +400,7 @@ def run(action):
             return {"status": "skipped", "advice": "Agent knowledge is not configured on this machine."}
         valid_repository(requested)
         info = metadata(requested)
-        cfg = {"version": 1, "repository": info["full_name"], "branch": info["default_branch"], "worktree": str(Path.home() / ".pi/pr-reviews"), "git_dir": str(home_path("XDG_DATA_HOME", ".local/share") / "agent-knowledge.git"), "auto_publish": True}
+        cfg = {"version": 1, "repository": info["full_name"], "branch": info["default_branch"], "worktree": str(Path.home() / ".pi/pr-reviews"), "git_dir": str(home_path("XDG_DATA_HOME", ".local/share") / "agent-knowledge.git")}
         if action == "check":
             return {"status": "pending", "advice": "Run make agent-knowledge to configure storage."}
         with repo_lock():

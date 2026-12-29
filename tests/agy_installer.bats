@@ -241,7 +241,7 @@ print(format(stat.S_IMODE(st.st_mode), "o") if sys.argv[1] == "mode" else st.st_
   jq -e --arg home "$HOME" '.permissions.deny | index("read_file(" + $home + "/.ssh)") != null' "$AGY_CONFIG_DIR/settings.json"
   jq -e --arg home "$HOME" '.permissions.allow | index("write_file(" + $home + "/.cache/uv)") != null' "$AGY_CONFIG_DIR/settings.json"
   jq -e '(.permissions.allow // []) | index("command(*)") == null' "$AGY_CONFIG_DIR/settings.json"
-  jq -e '."dotfiles-permission-guard".PreToolUse[0].matcher == "run_command|read_file|write_file|edit_file"' "$GEMINI_CONFIG_DIR/hooks.json"
+  jq -e '."dotfiles-permission-guard".PreToolUse[0].matcher == "*"' "$GEMINI_CONFIG_DIR/hooks.json"
 }
 
 @test "install preserves unrelated settings and hooks and backs up modified files privately" {

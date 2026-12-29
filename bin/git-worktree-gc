@@ -9,11 +9,15 @@
 #
 # Merge detection reads two sources, because neither alone is sufficient:
 #   * `git branch --merged` catches branches that landed as a merge or a
-#     fast-forward, where the tip really is an ancestor of the base ref.
+#     fast-forward, where the tip really is an ancestor of the base ref. A
+#     branch nobody has committed to yet looks the same, so its reflog must
+#     also show a commit.
 #   * `gh pr list --state merged` catches squash-merged branches, whose tips
 #     are never ancestors of anything. In a squash-merge repo, ancestry alone
 #     reports almost every shipped branch as unmerged — which is the failure
 #     mode this script exists to avoid, since it looks like a clean result.
+#     Names get reused and branches grow after a merge, so the PR's head commit
+#     must contain the branch tip; a matching name is not enough.
 # Without gh the script still runs, and says plainly what it stopped seeing.
 
 set -euo pipefail
@@ -107,11 +111,33 @@ git rev-parse --verify --quiet "$BASE_REF" >/dev/null ||
 
 # ── Merge evidence ────────────────────────────────────────────────────────────
 
-declare -A MERGED=()
+declare -A MERGED=() PR_HEADS=() KEEP_REASON=()
+
+# True when somebody committed on this branch in this clone.
+has_own_commits() {
+  local subjects
+  subjects=$(git reflog show --format=%gs "refs/heads/$1" -- 2>/dev/null) || return 1
+  grep -Eq '^(commit|cherry-pick|am)' <<<"$subjects"
+}
+
+# True when a merged PR's head is this branch's tip or a descendant of it, so
+# deleting the branch loses nothing. A head this clone never fetched can't be
+# compared and counts as no evidence.
+in_merged_pr() {
+  local head
+  for head in ${PR_HEADS[$1]:-}; do
+    git merge-base --is-ancestor "refs/heads/$1" "$head" 2>/dev/null && return 0
+  done
+  return 1
+}
 
 while IFS= read -r branch; do
   [[ -n "$branch" ]] || continue
-  MERGED["$branch"]=ancestry
+  if has_own_commits "$branch"; then
+    MERGED["$branch"]=ancestry
+  else
+    KEEP_REASON["$branch"]="no commits of its own yet"
+  fi
 done < <(git branch --merged "$BASE_REF" --format='%(refname:short)')
 
 # gh filters on a branch name, so a base given (or resolved) as origin/main has
@@ -122,15 +148,25 @@ PR_BASE=${BASE_REF#origin/}
 if ! command -v gh >/dev/null 2>&1; then
   warn "gh not found — squash-merged branches will look unmerged and be left alone"
 elif ! pr_branches=$(gh pr list --state merged --base "$PR_BASE" --limit "$PR_LIMIT" \
-  --json headRefName --jq '.[].headRefName' 2>&1); then
+  --json headRefName,headRefOid --jq '.[] | [.headRefName, .headRefOid] | @tsv' 2>&1); then
   warn "gh pr list failed, continuing on ancestry alone: ${pr_branches%%$'\n'*}"
 else
   pr_count=0
-  while IFS= read -r branch; do
+  while IFS=$'\t' read -r branch head; do
     [[ -n "$branch" ]] || continue
     pr_count=$((pr_count + 1))
-    [[ -n "${MERGED[$branch]:-}" ]] || MERGED["$branch"]=PR
+    PR_HEADS["$branch"]+=" $head"
   done <<<"$pr_branches"
+  for branch in "${!PR_HEADS[@]}"; do
+    # A branch with nothing of its own is already accounted for: main may just
+    # be behind the PR whose name it reuses.
+    [[ -z "${MERGED[$branch]:-}${KEEP_REASON[$branch]:-}" ]] || continue
+    if in_merged_pr "$branch"; then
+      MERGED["$branch"]=PR
+    else
+      KEEP_REASON["$branch"]="a merged PR used this name, but doesn't contain this branch's tip"
+    fi
+  done
   # Silence here would read as "nothing older was merged" rather than "we
   # stopped looking", and the difference is worktrees that quietly survive.
   if ((pr_count >= PR_LIMIT)); then
@@ -200,6 +236,10 @@ for i in "${!WT_PATH[@]}"; do
 
   why=${MERGED[$wt_branch]:-}
   if [[ -z "$why" ]]; then
+    if [[ -n "${KEEP_REASON[$wt_branch]:-}" ]]; then
+      BLOCKED+=("$wt_branch — ${KEEP_REASON[$wt_branch]}")
+      continue
+    fi
     unmerged=$((unmerged + 1))
     continue
   fi
@@ -243,7 +283,7 @@ for i in "${!PLAN_PATH[@]}"; do
 done
 
 if ((${#BLOCKED[@]} > 0)); then
-  printf '\nmerged but kept:\n'
+  printf '\nkept:\n'
   printf '  %s\n' "${BLOCKED[@]}"
 fi
 
@@ -306,8 +346,8 @@ for i in "${!PLAN_PATH[@]}"; do
 
   # -D, not -d: a squash-merged branch is not an ancestor of the base ref, so
   # -d refuses exactly the branches this script is built to reap. The safety
-  # -d provides is already covered — nothing reaches here without merge
-  # evidence from ancestry or a merged PR.
+  # -d provides is already covered — nothing reaches here unless the base ref or
+  # a merged PR contains the branch tip.
   if ! git branch -D "$wt_branch" >/dev/null; then
     warn "removed the worktree but could not delete branch $wt_branch"
     failures=$((failures + 1))

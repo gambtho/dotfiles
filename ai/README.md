@@ -1,8 +1,8 @@
-# Pi configuration
+# AI setup
 
-This directory contains the repository-managed configuration for Pi and the standalone Copilot CLI bootstrap.
+This directory configures Pi, Claude Code and Antigravity, and installs the standalone Copilot CLI. Most of this page is about Pi; see also [Skills package](#skills-package) for Claude Code and [Antigravity](#antigravity-cli-agy).
 
-`make ai` and the full install bootstrap Copilot CLI to `~/.local/bin/copilot` with the official installer only when missing, on Linux and macOS. First installation requires the existing remote-installer opt-in (`ALLOW_REMOTE_INSTALLERS=1 make ai`) after reviewing the upstream script. Open a fresh terminal afterward so the managed shell PATH includes `~/.local/bin`. Later upgrades belong to the CLI (`copilot update`), not mise or VS Code; Pi authenticates independently.
+`make ai` and the full install put Copilot CLI in `~/.local/bin/copilot` on Linux and macOS, from a checksummed release at the version in `config/versions.env`. They upgrade an older copy, keep a newer one and turn off its background updates, so raise the pin instead of running `copilot update`. The `worker` profile skips it in `dot-install`. It signs in separately from Pi.
 
 ## Provider and models
 
@@ -125,12 +125,6 @@ libexec/review-model resolve --repo-root . --author-family human \
 
 Until Pi's native catalog includes them, hosts need machine-local `mai-code-2` and `mai-code-2-flash` entries under `providers.github-copilot.models` in `~/.pi/agent/models.json`. These owner-managed entries are not installed by `make ai` or versioned here; use verified model definitions, not edits to the generated `models-store.json` catalog. The `review` child uses `github-copilot/mai-code-2`, not Flash. Check `pi --list-models mai-code-2` and a throwaway subagent's actual resolved model before using the role. Start a fresh Pi session after adding entries if the running session's registry does not see them; an unavailable named-child model blocks that workflow rather than silently substituting a different family. The `review-model` helper follows the separate ordered fallback table above, including its route/model completion record.
 
-### Astra override retirement
-
-The tested Pi 1.1.0 catalog provides `github-copilot/gpt-6-astra` natively through `openai-responses` with a 1M context window. The old authored transport override is retired. On the first successful migration, the installer backs up runtime `models.json`, removes only the Copilot `gpt-6-astra` entry, and preserves other models, providers, and root metadata. It removes the file only if the result is empty. An owner-only `dotfiles-migrations.json` receipt prevents later deliberate overrides from being removed again. Invalid JSON, foreign links, and concurrent changes fail without claiming completion.
-
-This migration does not read or rewrite the generated `models-store.json` catalog, credentials, or session history. Restore the matching receipt as well as model configuration during recovery; otherwise a retried migration could retire the restored override again.
-
 ## Capability stack
 
 Generic runtime behavior comes from floating npm and Git declarations, reconciled by Pi's native package CLI. Normal installation may advance packages, including unreleased Git changes according to Pi's tracking/ref behavior. Resource filters remain repository-owned. Personal review and implementation workflows come from `gambtho/gambtho-skills`, pinned to a release tag (see [Skills package](#skills-package)).
@@ -211,7 +205,7 @@ catch-all rule.
 
 The four exact chat model IDs are `github-copilot/gpt-6-luna`, `github-copilot/gpt-6.1-sol`, `github-copilot/gpt-6-astra`, and `github-copilot/claude-opus-5.5`. Each has a `650000` reserve / `60000` recent-token compaction override. Global fallback is `16384` / `20000`, so other models, including 200K/400K-context choices, do not inherit the large reserve. Selected SDK catalog and compaction behavior were checked without paid requests; catalog checks do not prove provider availability or response quality.
 
-The fresh subagent baseline has a hard `defaultMaxTurns: 50` ceiling and `wrapUpTurns: 5`, warning five turns **before** that ceiling. This is not the old `graceTurns: 5` behavior, which allowed five turns **after** soft limit 50 (hard limit 55). In subagents 23.4, the deprecated `graceTurns` was ignored and the default wrap-up was two turns when `wrapUpTurns` was omitted. The installed inventory now reports subagents 27.0.0; recheck turn-budget behavior against the selected runtime after reconciliation. Normal `make ai` privately backs up and removes the ignored top-level `graceTurns` key to stop upstream warnings; `make ai-check` reports pending cleanup without writing. All other subagent settings are preserved: cleanup does not set `wrapUpTurns` or change the turn ceiling, and selective preference refresh does **not** migrate these turn knobs. Choose `wrapUpTurns` deliberately before starting a fresh session; do not assume an existing file acquired the new baseline.
+The fresh subagent baseline has a hard `defaultMaxTurns: 50` ceiling and `wrapUpTurns: 5`, warning five turns **before** that ceiling. Normal `make ai` and selective preference refresh leave existing turn settings alone. Choose `wrapUpTurns` deliberately before starting a fresh session; do not assume an existing file acquired the new baseline.
 
 Superpowers planning is a development process, not a read-only UI/security mode. The entire Shitty clipboard/memory/planner package and caffeinate are no longer selected. Old `--plan` and planning shortcuts are not part of this stack. User plans are untouched, not imported into a replacement planner. Package caches follow native Pi reconciliation. Start a fresh session after rollout rather than resuming legacy planning state.
 
@@ -223,7 +217,7 @@ Superpowers planning is a development process, not a read-only UI/security mode.
 - unknown extension tools and MCP targets, publishing outside the proven lane PR paths (`gh` PR/issue create or edit, explicit-PR edits, comments and mutations), network writes and downloads to files, external copies/moves/extraction, shared/global installs, non-fast-forward pulls, destructive Git state/history operations, PR merges and issue closure, recognizable remote shell/network commands, opaque inline interpreters and bounded destructive deletion through `rm`/`git rm` ask; ordinary non-forced worktree removal retains its existing policy;
 - bounded lexical `curl` tripwires ask for `--data`, `--data-raw`, `--data-binary`, `--data-urlencode`, or separate-token `-d`; `--form`/`-F`; `--upload-file`/`-T`; explicit `POST`, `PUT`, `PATCH`, or `DELETE` through `--request`/`-X`; and recognized authorization, user, cookie, certificate, key, or netrc arguments; uppercase `Authorization:` and lowercase `authorization:` literals are covered, while arbitrary mixed-case header spellings, aliases, interpreters, generated arguments, attached short-option values, and semantically equivalent requests are outside that coverage;
 - policy denies recognized credential and browser-profile path access, persistent Git config writes, Git options that execute subprocesses, catastrophic deletion, force operations, subprocess-capable search flags, and privilege escalation; worktree guard separately denies direct model-facing write, edit, and mutating LSP operations in primary checkouts;
-- common reader/output commands containing unresolved `$` expansion and direct environment-dump commands ask, while named children hard-deny all unresolved shell-variable indirection; direct `NAME=value command` and `env NAME=value command` behave alike for the lane authorizer's allowlisted names, but use the direct form when a different prefix must remain visibly inspectable;
+- direct environment-dump commands and `sha256sum` with an unresolved `$` ask; other readers such as `cat`, `head`, `jq` and `rg` are allowed even with one, so a variable can hide a path from the path rules. Named children hard-deny all unresolved shell-variable indirection; direct `NAME=value command` and `env NAME=value command` behave alike for the lane authorizer's allowlisted names, but use the direct form when a different prefix must remain visibly inspectable;
 - optional metadata inspection allows only the literal queries listed under [Exact runtime metadata queries](#exact-runtime-metadata-queries), with bare or `/usr/bin/printenv`; it is not a startup requirement or permission to add secret operands/dump the environment;
 - the parent allows twenty literal Git HEAD queries: bare and `/usr/bin/git ls-remote https://github.com/OWNER/REPO.git HEAD` for the ten repositories explicitly listed in the policy. Other Git remote queries still ask. Read-oriented children retain their Git-query deny and use existing `gh api` read permissions: query `.default_branch`, then the verified literal branch ref. API mutation flags still ask; selected destructive/DELETE operations and child variable indirection remain denied;
 - only the canonical `~/.dotfiles/config/versions.env` dependency inventory has a narrow read exception, after operator verification; writes stay denied and worktree copies remain denied unless explicitly authorized for that exact temporary file;
@@ -234,7 +228,7 @@ Superpowers planning is a development process, not a read-only UI/security mode.
 
 Parent and child Bash processes are not OS-contained. They retain the invoking user's ambient filesystem, environment, network, and subprocess authority. Path and command rules reduce accidental access and route attention; they do not contain hostile or interpreter-generated behavior.
 
-Gotgenes children inherit permission-system and worktree-guard, with restrictive agent policy and complete tool allowlists providing additional controls. Named children deny unresolved variable indirection, while common parent reader commands ask; neither parent nor child Bash is a safe execution boundary for untrusted commands. The lane authorizer rejects forwarded requests for allow decisions because it cannot prove a child's execution cwd, while the pre-tool lane merge guard still blocks recognizable merges in that forwarded path. Its canonical path check is still a pre-execution attention boundary: a same-user process could replace an ancestor between authorization and the later `rm` process. That is an OS-sandbox/race boundary, not a guarantee this permission layer can provide. Path rules do not recursively constrain operations performed inside an allowed shell command or extension:
+Gotgenes children inherit permission-system and worktree-guard, with restrictive agent policy and complete tool allowlists providing additional controls. Named children deny unresolved variable indirection; the parent mostly allows it; neither parent nor child Bash is a safe execution boundary for untrusted commands. The lane authorizer rejects forwarded requests for allow decisions because it cannot prove a child's execution cwd, while the pre-tool lane merge guard still blocks recognizable merges in that forwarded path. Its canonical path check is still a pre-execution attention boundary: a same-user process could replace an ancestor between authorization and the later `rm` process. That is an OS-sandbox/race boundary, not a guarantee this permission layer can provide. Path rules do not recursively constrain operations performed inside an allowed shell command or extension:
 
 - Codemode scripts run in QuickJS without direct Node/filesystem/network APIs. Nested `tools.*` calls pass through actual tool-call permissions and the worktree guard, including forwarded child decisions. This does not mediate every capability: `models.classify()` and `models.generateImages()` use session credential/model authority separately, may incur cost, and are not nested tool calls. Extension-internal model/network APIs likewise retain ambient authority.
 - `/code run` executes through extension-internal `pi.exec()`.
@@ -242,26 +236,6 @@ Gotgenes children inherit permission-system and worktree-guard, with restrictive
 - `pi-web-access network calls` are extension-internal. The tracked config disables cookie use, remote hosted fetch providers, clone/media/image features, environment proxy trust, and SSRF range exceptions.
 
 Do not put secrets in the agent environment, run Pi against untrusted code, enable unattended approvals or unrestricted mode for interactive work, or describe these controls as a security boundary. Keep extension selection and installed compatibility under review.
-
-### Staging the coordinator file policy
-
-`ai/pi/coordinator/guard.ts` is a standalone library, not a Pi extension that
-loads on startup. The installer does not copy or load it, and worker policy is
-unchanged. For a coordinator deployment, stage the unmodified module from a
-reviewed commit and the reviewed `lane-coordinator` skill bundle (including its
-references) in the locations required by the trusted launcher. Pin and verify
-the module and skill before loading them. Any skill tree exposed to the model's
-file tools must be outside protected runtime directories.
-
-Version 1 requires Linux procfs for directory-relative file access. The launcher
-supplies canonical roots and protected paths; do not derive these from the
-model, its current directory or worker metadata. The tools read text from the
-approved roots and write only named Markdown/text data files or Markdown/text
-files beneath approved, pre-created draft directories. They do not create
-parent directories. The launcher must disable built-in tools, shell input and
-unreviewed resource discovery, and refuse to start if it cannot verify the
-active tool set. The library does not isolate other code running as the same
-user.
 
 ## Deliberate efficiency preferences
 
@@ -279,22 +253,8 @@ during compaction use Pi's native queue and are delivered when compaction ends,
 post-compaction flow. This is an accepted behavior change, not merely a display
 preference. Keep `"queue"` instead if success-only deferred prompting is desired.
 
-Normal `make ai` preserves these runtime preferences. To apply only those three
-approved paths on an existing host, integrate the changes into the canonical
-checkout, stop Pi, then use this separate opt-in (not the older model refresh):
-
-```bash
-PI_AI_APPLY_EFFICIENCY_PREFERENCES=1 make ai-check
-PI_AI_APPLY_EFFICIENCY_PREFERENCES=1 make ai
-```
-
-This privately backs up and merges nested keys, preserving other footer settings,
-legacy string presets, compaction budgets and unrelated preferences. Malformed
-footer objects or detected concurrent changes refuse publication. Reconciliation
-still runs native extension updates, so record the installed graph and rerun the
-compatibility gates before starting a fresh session. Neither this opt-in, normal
-reconciliation nor selective refresh changes `wrapUpTurns` or turn/concurrency
-ceilings. To choose five wrap-up turns globally, separately back up the stopped
+Normal `make ai` preserves existing runtime preferences, so an older host keeps its own
+values unless you set these three yourself. To choose five wrap-up turns globally, separately back up the stopped
 runtime's `subagents.json` and set only `wrapUpTurns: 5` deliberately. Keep project
 `.pi/subagents.json` sparse: duplicated exclusion arrays replace global arrays and
 can mask later global updates. Preserve intentional local differences; do not
@@ -325,8 +285,8 @@ node --test tests/pi_recap_runtime.test.mjs
 
 ### LSP readiness
 
-Mise manages Biome 2.5.15, Ty 0.0.89, Bash Language Server 5.8.1 and YAML Language
-Server 2.0.0 alongside Ruff. npm lifecycle scripts stay disabled. Pi-lsp's default
+Mise manages Biome, Ty, Bash Language Server and YAML Language Server alongside Ruff
+(versions in `config/mise/config.toml`). npm lifecycle scripts stay disabled. Pi-lsp's default
 adapters use `biome lsp-proxy`, `ty server`, `ruff server`,
 `bash-language-server start`, and `yaml-language-server --stdio`; no replacement
 server map is necessary. These provide intermediate diagnostics, not a substitute
@@ -376,7 +336,7 @@ resources and packages. `make ai` reconciles Pi and bootstraps the standalone Co
 | `make agent-knowledge` | Same ensure operation as install/update; no implicit migration or pull |
 | `make agent-knowledge-check` | Read-only readiness check; no filesystem changes |
 | `make agent-knowledge-adopt` | Explicit stopped-Pi legacy-store migration |
-| `make agent-knowledge-sync` | Explicit stopped-Pi fast-forward and verified pending publication |
+| `make agent-knowledge-sync` | Explicit stopped-Pi fast-forward from GitHub |
 
 A populated existing store is preserved until explicit adoption. Adoption refuses
 differing or local-only curated review/learning/config/source/alias records so they
@@ -388,39 +348,20 @@ local-only research and workflow ledgers remain local. Follow their archived pat
 when a profile references supporting material that is not versioned. Rename aliases
 must be explicitly verified; folder names alone are not identity evidence.
 
-### Profile workflow and retained helper capabilities
+### Updating review profiles
 
-Reviewers now return candidates; only the coordinator writes profiles and commits/pushes
-with plain Git in the existing private checkout. Existing private-store sync stays.
-Standalone polish and batch review do not become writers. Plain Git does not inherit
-the helper's CAS, backup, lock or pending-receipt guarantees. No installer or helper
-implementation is removed by this workflow change.
+Reviewers return candidates; only the coordinator writes profiles, then commits and
+pushes them with plain Git in `~/.pi/pr-reviews`. `make agent-knowledge-sync` only
+fast-forwards: it stops when there are local edits, unpushed commits or diverged
+history, and never forces, resets, stashes or merges Markdown. Exit 5 means something
+needs your attention.
 
-The retained private publication helper, when invoked in configured active mode,
-automatically commits/pushes only verified `OWNER/REPO/review.md` and `learnings.md`
-updates. It is not a required reviewer step. It
-checks effective Git fetch/push destinations (including URL rewriting and alternate
-push URLs) and private visibility, pushes only the owned commit to the bound branch,
-and does not bypass hooks. Repository lock precedes the per-store CAS lock. No
-snapshot/read operation pushes; active publication never checks out remote changes.
-GitHub metadata checks use the knowledge checkout's account context, not the product
-repository's identity.
+An earlier version could publish reviews itself. If it left unpublished work on a
+machine, `sync` and `check` say where. Commit and push it with Git, then delete the
+file they name.
 
-Offline or remote-ahead updates remain saved locally and **uncommitted**, with
-owner-private pending state under `${XDG_STATE_HOME:-~/.local/state}/dotfiles/agent-knowledge`.
-Exit 5 means attention is needed, not remotely backed up; publication JSON distinguishes
-local saved from pushed. Run the indicated explicit sync after stopping Pi. Fast-forward
-may preserve pending edits to unrelated files; same-file collisions or divergent
-committed histories require reconciliation. A failed push retains its authorized
-commit receipt for safe retry; manual edits/commits and unrelated staged files are
-never swept into publication. No force, reset, stash or automatic Markdown merge.
-
-Set the machine-local binding's `auto_publish` to `false` to keep publication local.
-The same ensure operation will not overwrite that preference or retarget the store.
-Broader curated files need deliberate commits; automatic publication excludes reports,
-configs, aliases, imported checklists, backups and locks. Common credential-pattern
-checks are a precaution, not a complete secret scanner: private Git is not secret
-storage. Never commit auth, sessions, raw logs or Superpowers workflow artifacts.
+Never commit auth, sessions, raw logs or Superpowers workflow artifacts: a private
+repository is not secret storage.
 
 ## Worktree policy
 
@@ -473,7 +414,7 @@ Immutable guidance, keybindings, named agents, and the six authored extensions a
 | `ai/pi/settings.json` | `~/.pi/agent/settings.json` | owns `.packages` and `.selfUpdateCommand`; preserves other runtime keys |
 | `ai/pi/config/modes.json` | `~/.pi/agent/modes.json` | installs when missing; preserves drift |
 | `ai/pi/config/permission-system.json` | `~/.pi/agent/extensions/pi-permission-system/config.json` | repository-owned permission map and permission-review logging are republished on `make ai`; valid runtime `debugLog` is preserved; normal publication refuses active legacy YOLO |
-| `ai/pi/config/subagents.json` | `~/.pi/agent/subagents.json` | installs when missing; removes ignored top-level `graceTurns`; preserves turn/concurrency preferences; normalizes exact owned child exclusions |
+| `ai/pi/config/subagents.json` | `~/.pi/agent/subagents.json` | installs when missing; preserves turn/concurrency preferences; normalizes exact owned child exclusions |
 | `ai/pi/config/file-context.json` | `~/.pi/agent/pi-file-context.json` | installs when missing; preserves custom shortcuts; explicit refresh changes only the known old Ctrl+Shift+X to F8 |
 | `ai/pi/config/web-search.json` | `$PI_CODING_AGENT_DIR/web-search.json`, `$XDG_CONFIG_HOME/pi/web-search.json`, or `~/.pi/web-search.json` | installs when missing; preserves drift |
 
@@ -483,11 +424,11 @@ Use `/permission-system:settings` and `/subagents:settings` for intentional mach
 PI_AI_RESET_MUTABLE_CONFIG=1 make ai
 ```
 
-`PI_AI_RESET_MUTABLE_CONFIG=1` preserves permission-system `debugLog` and drops inactive legacy `yoloMode`, but authoritative reconciliation restores the repository-owned `permissionReviewLog` setting. During normal authoritative reconciliation, the same active-YOLO refusal applies with or without reset. Authentication, sessions, trust decisions, upstream-generated model catalogs, package caches, permission logs, grants, and runtime credentials remain machine-local and untracked. Runtime `models.json` is user-owned except for the one-time Astra retirement described above.
+`PI_AI_RESET_MUTABLE_CONFIG=1` preserves permission-system `debugLog` and drops inactive legacy `yoloMode`, but authoritative reconciliation restores the repository-owned `permissionReviewLog` setting. During normal authoritative reconciliation, the same active-YOLO refusal applies with or without reset. Authentication, sessions, trust decisions, upstream-generated model catalogs, package caches, permission logs, grants, and runtime credentials remain machine-local and untracked. Runtime `models.json` is user-owned.
 
-For selective preference refresh rather than a full reset, stop Pi and use `PI_AI_REFRESH_PREFERENCES=1` with `make ai`. It advances only known old Copilot role/startup IDs, moves the known old large global compaction values into missing selected-model overrides with safe global fallbacks, adds Codemode without replacing other tools/settings, sets its mode to `on`, and changes only the old file-context copy-key shortcut to F8. Other preferences, custom role choices, existing model overrides, and unrelated config fields survive. It does not translate `graceTurns` into `wrapUpTurns` or change `wrapUpTurns`, concurrency, or custom turn budgets; removal of the ignored `graceTurns` key is part of normal reconciliation, independent of this flag. F8 leaves native message copy on Ctrl+Shift+X and editor copy on Ctrl+C; no replacement clipboard extension is loaded.
+For selective preference refresh rather than a full reset, stop Pi and use `PI_AI_REFRESH_PREFERENCES=1` with `make ai`. It advances only known old Copilot role/startup IDs, moves the known old large global compaction values into missing selected-model overrides with safe global fallbacks, adds Codemode without replacing other tools/settings, sets its mode to `on`, and changes only the old file-context copy-key shortcut to F8. Other preferences, custom role choices, existing model overrides, and unrelated config fields survive. It does not change `wrapUpTurns`, concurrency, or custom turn budgets. F8 leaves native message copy on Ctrl+Shift+X and editor copy on Ctrl+C; no replacement clipboard extension is loaded.
 
-When retiring a legacy `pi-sandbox` installation, the installer backs up and resets the permission policy to the tracked non-YOLO, unmatched-Bash-allows baseline before removing the package declaration. It removes the retired `pi-sandbox` child exclusion after native package reconciliation and installed-runtime validation. This transitional retirement path is the only exception to normal authoritative publication: it refuses active legacy YOLO like normal publication, but publishes the tracked baseline before the package schema is available so a permission layer remains present while the old containment package is retired. Normal reconciliation refuses active YOLO and validates the candidate against the exact installed schema before publication. A previous `~/.pi/agent/sandbox.json` and cached package checkout are preserved as inactive machine-local state; neither is loaded once the package source is absent from `settings.json`. They may be deleted manually after restarting Pi if rollback is not needed.
+Policy publication refuses active YOLO and validates the candidate against the exact installed schema first.
 
 ## Installation and rollout
 
@@ -509,9 +450,9 @@ The installer refuses a production-agent-dir apply—including one reached throu
 
 ### Native package convergence
 
-`make ai` (or `bash ai/pi/install.sh`) validates arguments, the canonical source and owned destinations, installs or reuses managed Pi, performs positively identified legacy cleanup, and reconciles declarations. It then runs exactly one native `pi update --extensions --no-approve` with the selected agent directory from a private empty cwd. Project packages remain unapproved. The selected installed permission schema and evaluator must pass before authoritative policy and authored resources are published. The legacy sandbox reset remains the narrow pre-schema exception described above.
+`make ai` (or `bash ai/pi/install.sh`) validates arguments, the canonical source and owned destinations, installs or reuses managed Pi, and reconciles declarations. It then runs exactly one native `pi update --extensions --no-approve` with the selected agent directory from a private empty cwd. Project packages remain unapproved. The selected installed permission schema and evaluator must pass before authoritative policy and authored resources are published.
 
-Packages may advance during ordinary installation. Pi owns npm installation, Git tracking/ref behavior, dependency locks and cache reconciliation; cached files may be replaced. There is no repository package-health manager, exact tested-graph promotion, custom default-branch tracking or automatic package recovery. Missing or incompatible permission artifacts fail nonzero with native `pi install npm:@gotgenes/pi-permission-system` repair advice. Never weaken a schema gate to make a new package compatible.
+Packages may advance during ordinary installation. Pi owns npm installation, Git tracking/ref behavior, dependency locks and cache reconciliation; cached files may be replaced. There is no repository package-health manager, exact tested-graph promotion, custom default-branch tracking or automatic package recovery. Missing or incompatible permission artifacts fail nonzero with native `pi install npm:@gotgenes/pi-permission-system@<pin>` repair advice. Never weaken a schema gate to make a new package compatible.
 
 Pi installs or upgrades through its official managed installer using `PI_VERSION` from `config/versions.env`. A newer managed Pi is kept with a warning. The managed `selfUpdateCommand` tells `pi update` to use the dotfiles pin instead of replacing the host; `pi update --extensions` still works independently.
 
@@ -523,7 +464,7 @@ pi update --extensions --no-approve
 
 This updates extensions, not Pi itself. Stop-session guidance is an operator responsibility, not automatic process detection. `--check` reports convergence without running package commands, downloading, generating settings locks or writing configuration. Normal apply and native package updates are **not atomic**: a failure can leave partial package/configuration changes. Per-file private configuration backups remain; they are not package rollback orchestration.
 
-Before starting a fresh session, inspect declarations, preserved custom settings, Astra retirement/receipt, deliberately chosen turn knobs, model/compaction/Codemode preferences and F8. Selective refresh does not guarantee every existing preference matches a fresh baseline. Repeat installed schema/evaluator and relevant runtime verification after an update; isolated evidence does not guarantee an identical production package graph or provider availability.
+Before starting a fresh session, inspect declarations, preserved custom settings, deliberately chosen turn knobs, model/compaction/Codemode preferences and F8. Selective refresh does not guarantee every existing preference matches a fresh baseline. Repeat installed schema/evaluator and relevant runtime verification after an update; isolated evidence does not guarantee an identical production package graph or provider availability.
 
 Settings publication coordinates with the selected Pi runtime's `proper-lockfile`
 4 protocol. Both package reconciliation and selective settings migrations stage
@@ -628,15 +569,15 @@ sessions, without auto-approval or unrestricted mode. Confirm these routine call
 - [ ] `deep`: run `make ai-check`.
 - [ ] `deep`: run `bash libexec/validate-ai`.
 - [ ] Main: make an ordinary `curl` GET.
-- [ ] Confirm the [permission-policy tripwire matrix](pi/permissive-permission-policy-design.md#full-gate-pipeline-tests)
-  still produces its expected prompts/denials; decline approvals and avoid real destructive effects.
+- [ ] Confirm that a force push, `rm -rf` outside the checkout and `sudo` still prompt or are
+  denied; decline approvals and avoid real destructive effects.
 - [ ] Record results and the deciding surface/rule for unexpected prompts; investigate before adding exceptions.
 
 ## Configuration backups
 
-Stop Pi before restoring configuration. Preserve failure output and the private per-file backups printed by the installer. Restore only the matching owned configuration and, for Astra retirement, the matching migration receipt. Keep the real extensions directory and unrelated user files intact. Repair packages separately using Pi's supported install commands, then validate the installed policy/schema/evaluator and relevant runtime behavior before starting a fresh session.
+Stop Pi before restoring configuration. Preserve failure output and the private per-file backups printed by the installer. Restore only the matching owned configuration. Keep the real extensions directory and unrelated user files intact. Repair packages separately using Pi's supported install commands, then validate the installed policy/schema/evaluator and relevant runtime behavior before starting a fresh session.
 
-Permission and migration publication use compare-before-publish guards and per-file atomic replacement, not a shared transaction/lock with runtime writers. Restore order matters, particularly the Astra receipt; stop on partial failures rather than treating backups as automatic rollback.
+Permission and migration publication use compare-before-publish guards and per-file atomic replacement, not a shared transaction/lock with runtime writers. Stop on partial failures rather than treating backups as automatic rollback.
 
 ## Permission policy recovery
 
@@ -665,9 +606,9 @@ while read -r n; do ln -s "$HOME/.dotfiles/ai/marketplace/plugins/my/skills/$n" 
   < ~/.local/state/dotfiles/claude-legacy-links.txt
 ```
 
-## Removed scope
+## Host versions
 
-This migration does not restore Claude project overlays, Claude agent teams, devcontainer seeding, the Vekil proxy, or Claude Code/Codex CLI installation on full machines (a lanes worker box gets a pinned Codex CLI from [tools/lane-worker](../tools/lane-worker/README.md), and the coordinator VM recipe installs Claude Code for its own sessions; see [tools/coordinator-vm](../tools/coordinator-vm/README.md)). Existing machine-local authentication, histories, and sessions outside positively identified retired links remain untouched.
+`config/versions.env` pins every agent CLI. On a full machine, `make ai` installs Pi, Claude Code, Antigravity and Copilot CLI. Codex comes only with the [lane worker setup](../tools/lane-worker/README.md). The installers never change your sign-ins, history or sessions.
 
 ## Antigravity CLI (`agy`)
 
@@ -678,7 +619,7 @@ The installer leaves external binaries and launchers untouched. To switch to the
 The installer preserves unrelated settings and hooks while converging three regular files:
 
 - `ai/agy/config/settings.json` merges `enableTerminalSandbox` (`true`) and `permissions` (expanding `__HOME__` to `$HOME`) into `${AGY_CONFIG_DIR:-~/.gemini/antigravity-cli}/settings.json` (`0600`), preserving existing machine-local `deny` and `ask` rules alongside runtime keys such as `model`, `trustedWorkspaces`, and `gcp`. It intentionally omits a blanket `command(*)` allow rule so `agy` `auto` mode continues to gate unsandboxed commands.
-- `ai/agy/hooks/permission-guard.py` installs to `${GEMINI_CONFIG_DIR:-~/.gemini/config}/hooks/dotfiles-permission-guard.py` (`0755`) and enforces flag-position-independent shell command rules and `*.env`/`*.pem`/`*.key` file-glob rules (keeping `*.env.example` and read-only `~/.dotfiles/config/versions.env` exceptions).
-- `${GEMINI_CONFIG_DIR:-~/.gemini/config}/hooks.json` (`0600`) registers the `dotfiles-permission-guard` `PreToolUse` entry for `run_command|read_file|write_file|edit_file`, preserving other hook entries. Because `~/.gemini/config/hooks.json` is shared across Antigravity CLI, Antigravity App, and Antigravity IDE (there is no CLI-only global hooks file), this guard applies across all local Antigravity surfaces; set `"enabled": false` on `"dotfiles-permission-guard"` in `hooks.json` for a durable opt-out preserved across `make ai` and `dot-install` (removing the key outright is restored on the next run).
+- `ai/agy/hooks/permission-guard.py` installs to `${GEMINI_CONFIG_DIR:-~/.gemini/config}/hooks/dotfiles-permission-guard.py` (`0755`) and enforces flag-position-independent shell command rules and `*.env`/`*.pem`/`*.key` file-glob rules (keeping `*.env.example` and read-only `~/.dotfiles/config/versions.env` exceptions). It also checks code passed to `sh -c` or `eval`, and asks when a command names a sensitive file. Anything it has no rule for is left to Antigravity's own checks. It catches mistakes and is not a sandbox: it can't follow scripts or variables.
+- `${GEMINI_CONFIG_DIR:-~/.gemini/config}/hooks.json` (`0600`) registers the `dotfiles-permission-guard` `PreToolUse` entry for every tool (file tools go by different names in different releases), preserving other hook entries. Because `~/.gemini/config/hooks.json` is shared across Antigravity CLI, Antigravity App, and Antigravity IDE (there is no CLI-only global hooks file), this guard applies across all local Antigravity surfaces; set `"enabled": false` on `"dotfiles-permission-guard"` in `hooks.json` for a durable opt-out preserved across `make ai` and `dot-install` (removing the key outright is restored on the next run).
 
 Before applying changes, quit the Antigravity CLI, App, and IDE and stop any editor or automation writing the managed files. Installer runs exclude each other, but Antigravity and other editors do not honor the installer's lock. Snapshot checks detect edits made before the final check; they cannot prevent a write between that check and publication or rollback. Before replacing existing settings or hook registry contents, the installer backs them up in an exclusively allocated `0600` timestamped file under `${XDG_STATE_HOME:-~/.local/state}/dotfiles/agy-backups/`. Relaunch Antigravity after convergence to load the updated settings and hooks.

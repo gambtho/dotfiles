@@ -438,7 +438,7 @@ hook_needs_update = (
 desired_guard_entry = {
     "PreToolUse": [
         {
-            "matcher": "run_command|read_file|write_file|edit_file",
+            "matcher": "*",
             "hooks": [
                 {
                     "type": "command",

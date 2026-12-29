@@ -20,6 +20,7 @@ ai/
     AGENTS.md                 # Global working agreement
     agents/                   # Named gotgenes subagent definitions
     config/
+      reader-permissions.yaml # Rules shared by the read-only agents; run make pi-agents after editing
       modes.json              # Mutable main-session mode baseline
       permission-system.json  # Permissive attention-policy baseline
       subagents.json          # Child runtime defaults/exclusions
@@ -40,7 +41,7 @@ Stop Pi before changing resources. `make ai` converges the Pi, Claude Code, Anti
 `bash ai/agy/install.sh` installs and upgrades managed `agy` on non-worker profiles using `AGY_VERSION` and the release checksums in `config/versions.env`. It disables background updates for managed installs and leaves external installs alone. The weekly agent CLI drift issue covers Antigravity; `worker` machines use the same pin via `make lane-worker`.
 The hook registry in `~/.gemini/config/hooks.json` applies across the Antigravity CLI, App, and IDE. Set `"enabled": false` on `dotfiles-permission-guard` there for a durable opt-out; `make ai` restores a removed entry.
 
-The installer links immutable authored resources, publishes runtime-mutated settings and security configuration as regular machine-local files, and leaves authentication, sessions, trust decisions, package caches, user plans, logs, and generated model catalogs machine-local. Tracked mutable baselines such as `ai/pi/config/modes.json`, `ai/pi/config/subagents.json`, `ai/pi/config/file-context.json`, and `ai/pi/config/web-search.json` remain first-install/reset inputs whose runtime drift is preserved, except removal of the ignored top-level `graceTurns` key, exact owned child-exclusion normalization, and explicit selective preference refresh. `ai/pi/config/permission-system.json` is different: its repository-owned permission map and stable fields are republished on `make ai` while valid runtime `debugLog` is preserved; `permissionReviewLog` is repository-owned because the weekly prompt report depends on it. Active legacy YOLO blocks normal publication. Never translate it into auto-approval. Machine-local `config.local.json` overrides are not managed.
+The installer links immutable authored resources, publishes runtime-mutated settings and security configuration as regular machine-local files, and leaves authentication, sessions, trust decisions, package caches, user plans, logs, and generated model catalogs machine-local. Tracked mutable baselines such as `ai/pi/config/modes.json`, `ai/pi/config/subagents.json`, `ai/pi/config/file-context.json`, and `ai/pi/config/web-search.json` remain first-install/reset inputs whose runtime drift is preserved, except exact owned child-exclusion normalization, and explicit selective preference refresh. `ai/pi/config/permission-system.json` is different: its repository-owned permission map and stable fields are republished on `make ai` while valid runtime `debugLog` is preserved; `permissionReviewLog` is repository-owned because the weekly prompt report depends on it. Active legacy YOLO blocks normal publication. Never translate it into auto-approval. Machine-local `config.local.json` overrides are not managed.
 
 Pi authenticates directly to the GitHub Copilot subscription through `/login`. Select any enabled Copilot model with `/model`; press Ctrl+S in the picker to save it as the startup default.
 
@@ -56,13 +57,16 @@ The package's prompts dispatch the named agents in `ai/pi/agents/`. Renaming or 
 
 - `bin/` is the exact public command surface: `az-remote-login`, `dot-install`, `dot-update`, `gh`, `git-identity`, and `git-worktree-gc`. `tests/repository_hygiene.bats` enforces this inventory; additions require explicit justification and test updates. Repository maintenance tools and sourced libraries belong in `libexec/`, which must never be added to PATH; use the existing Make targets for routine maintenance. Never add standard-command names or compatibility wrappers/symlinks for removed paths. Preserve PATH ordering and the intentional `gh` identity shim's precedence.
 - Keep authored Pi baselines in this repository; use runtime commands for mutable machine-local files under `~/.pi/agent/`.
-- Astra uses the tested Pi 1.1.0 native Responses catalog entry. The one-time runtime `models.json` retirement removes only Copilot `gpt-6-astra`, preserves other models/metadata, and records a private migration receipt; never manage the generated models store as a baseline.
+- `~/.pi/agent/models.json` is the user's file, and the generated `models-store.json` is never a managed baseline.
 - Superpowers planning is a process, not a read-only security/UI mode. Shitty (including clipboard/memory/planner) and caffeinate are retired; user plans remain untouched. Package caches follow native Pi reconciliation. Codemode nested tool calls use permission/worktree tripwires, while classifier/image models and extension-internal execution retain separate ambient authority.
-- Normal `make ai` removes the ignored top-level `graceTurns` key without setting `wrapUpTurns` or changing turn budgets. Selective refresh does not migrate turn-budget preferences: `wrapUpTurns` warns before the hard limit, unlike retired `graceTurns` after a soft limit. Choose existing subagent settings deliberately. File-context uses F8 without taking native copy keys; custom shortcuts survive.
+- Selective refresh never changes turn budgets: `wrapUpTurns` warns before the hard limit, so choose it deliberately. File-context uses F8 without taking native copy keys; custom shortcuts survive.
 - `@gotgenes/pi-permission-system` is pinned to an exact release in `ai/pi/settings.json`, and CI tests that pin. Move it only after `make pi-security-gate` passes on the new release; 44.0.0 changed how agent rules override global rules.
 - Never commit `auth.json`, sessions, trust decisions, generated model catalogs, or package caches.
 - After changing Pi configuration, run `make validate` and the relevant tests.
 - After changing `platforms/macos/brewfile`, run `brew bundle check --verbose --file=platforms/macos/brewfile` on a Mac. Homebrew refuses casks from third-party taps until someone runs `brew trust`, so do not add such taps without that decision.
+
+- Documentation: `README.md` stays a short entry point. Detail belongs in `docs/guides/`, `ai/README.md` or the tool's own README. State each fact in one place, and point to `config/versions.env` or `config/mise/config.toml` instead of writing a version in prose.
+- The `commit-msg` hook strips `Co-authored-by` trailers on purpose.
 
 ## Shells
 

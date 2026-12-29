@@ -139,7 +139,7 @@ EOF
   [[ "$output" != *"Tailscale is running"* ]]
 }
 
-@test "Arch work setup adds the user to the Docker group" {
+@test "Arch work setup adds the user to the Docker group and enables its socket" {
   run env WORK_INSTALL_SOURCE_ONLY=1 bash -c '
     source "$1/work/install.sh"
     detect_os() { OS=Arch; }
@@ -151,7 +151,7 @@ EOF
     work_main
   ' _ "$REPO_ROOT"
   [ "$status" -eq 0 ]
-  [ "$output" = 'usermod -aG docker arch-test' ]
+  [ "$output" = $'usermod -aG docker arch-test\nsystemctl enable --now docker.socket' ]
 }
 
 @test "AUR helper handles new and installed packages only as non-root" {
