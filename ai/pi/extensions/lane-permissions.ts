@@ -715,7 +715,9 @@ function checksumOperands(base, args) {
   return args.some((arg) => arg.startsWith("-")) ? undefined : args;
 }
 function authorizeChecksum(words, cwd, repo, context) {
-  const base = words[0]?.replace(/\\/g, "/").split("/").at(-1); if (!["sha256sum", "shasum"].includes(base) || !trustedReadOnlyProgram(words[0], base, cwd)) return undefined;
+  const base = words[0]?.replace(/\\/g, "/").split("/").at(-1); if (!["sha256sum", "shasum"].includes(base)) return undefined;
+  // Settle the verdict here: a looser wrapper rule must not pick up an untrusted program.
+  if (!trustedReadOnlyProgram(words[0], base, cwd)) return { kind: "defer" };
   const operands = checksumOperands(base, words.slice(1));
   if (!operands?.length) return { kind: "defer" };
   const paths = laneReceiptPaths(context); if (!paths) return { kind: "defer" };

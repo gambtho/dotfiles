@@ -2560,6 +2560,23 @@ test("lane authorizer permits checksums only for the lane's prompt and launch re
   }
 });
 
+test("lane authorizer defers checksum programs outside the trusted locations", (t) => {
+  const { root, worktree } = setupLinkedWorktree(t);
+  const githubOrigin = "https://github.com/example/project.git";
+  git(worktree, "remote", "set-url", "origin", githubOrigin);
+  BOUND_ORIGINS.set(worktree, githubOrigin);
+  const bin = join(root, "untrusted");
+  mkdirSync(bin);
+  for (const name of ["sha256sum", "shasum"]) writeFileSync(join(bin, name), "#!/bin/sh\n", { mode: 0o755 });
+  const edit = "gh pr edit --repo example/project --body Ready";
+  assert.deepEqual(laneUnits([edit], worktree, { fullCommand: `true && ${edit}` }), { kind: "allow_units", units: [edit] });
+  for (const program of ["sha256sum", "shasum -a 256"]) for (const prefix of ["", "command ", "env CI=1 "]) {
+    const checksum = `${prefix}${bin}/${program} tracked.txt`;
+    assert.deepEqual(laneCommand(checksum, worktree), { kind: "defer" }, checksum);
+    assert.deepEqual(laneUnits([edit], worktree, { fullCommand: `${checksum} && ${edit}` }), { kind: "defer" }, checksum);
+  }
+});
+
 test("lane xargs waives asks only for literal invocations of read-only system readers", (t) => {
   const { worktree } = setupLinkedWorktree(t);
   const rgConfig = process.env.RIPGREP_CONFIG_PATH;
