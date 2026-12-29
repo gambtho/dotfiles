@@ -9,7 +9,7 @@ setup() {
   printf 'ID=arch\n' >"$OS_RELEASE_FILE"
   : >"$CALLS"
   # INSTALLED, BROKEN, MASKED and RUNNING describe the pretend machine.
-  export INSTALLED="" FLATPAKS="" BROKEN="" MASKED="" RUNNING="" UPGRADE=ok
+  export INSTALLED="" FLATPAKS="" USER_FLATPAKS="" REMOTES="" BROKEN="" MASKED="" RUNNING="" UPGRADE=ok
   cat >"$TEST_ROOT/fake/pacman" <<'SCRIPT'
 #!/bin/bash
 case "$1" in
@@ -28,7 +28,12 @@ cat >/dev/null
 SCRIPT
   cat >"$TEST_ROOT/fake/flatpak" <<'SCRIPT'
 #!/bin/bash
-[[ "$1" == info && " $FLATPAKS " == *" $2 "* ]]
+case "$1 $2" in
+  "remotes --system") printf '%s\n' $REMOTES ;;
+  "info --user") [[ " $USER_FLATPAKS " == *" $3 "* ]] ;;
+  info*) [[ " $FLATPAKS $USER_FLATPAKS " == *" $2 "* ]] ;;
+  *) exit 99 ;;
+esac
 SCRIPT
   cat >"$TEST_ROOT/fake/systemctl" <<'SCRIPT'
 #!/bin/bash
@@ -121,6 +126,24 @@ installs() { sed -n 's/^pacman -S --needed --noconfirm -- //p' "$CALLS" | paste 
   BROKEN=com.nomachine.nxplayer run bash "$REPO_ROOT/libexec/apps" --install
   [ "$status" -eq 0 ]
   [[ "$output" == *"Could not limit the folders com.nomachine.nxplayer can open; skipping it."* ]]
+  run command grep 'flatpak install' "$CALLS"
+  [ "$status" -eq 1 ]
+}
+
+@test "an existing Flathub remote is left alone" {
+  choose remote
+  REMOTES="fedora flathub" run bash "$REPO_ROOT/libexec/apps" --install
+  [ "$status" -eq 0 ]
+  command grep -q 'flatpak install' "$CALLS"
+  run command grep 'remote-add' "$CALLS"
+  [ "$status" -eq 1 ]
+}
+
+@test "a NoMachine Player copy the block cannot reach is named" {
+  choose remote
+  USER_FLATPAKS=com.nomachine.nxplayer run bash "$REPO_ROOT/libexec/apps" --install
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Your own copy of com.nomachine.nxplayer can still open ~/.ssh"* ]]
   run command grep 'flatpak install' "$CALLS"
   [ "$status" -eq 1 ]
 }

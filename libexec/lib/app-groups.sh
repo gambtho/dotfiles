@@ -58,7 +58,10 @@ install_flathub_apps() {
   if ! command -v flatpak >/dev/null; then
     install_arch_aur_package flatpak </dev/null || return
   fi
-  sudo flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo </dev/null || return
+  # Look first: --if-not-exists would still clear a filter set on the remote.
+  if ! flatpak remotes --system --columns=name | grep -qxF flathub; then
+    sudo flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo </dev/null || return
+  fi
   for app in "$@"; do
     # The player asks for the SSH keys and most home folders. Block what it can
     # do without before it can first run; a person's own --user override still
@@ -67,6 +70,11 @@ install_flathub_apps() {
       ! sudo flatpak override --system --nofilesystem='~/.ssh' --nofilesystem=xdg-desktop \
         --nofilesystem=xdg-music --nofilesystem=xdg-pictures --nofilesystem=xdg-videos "$app" </dev/null; then
       log_warning "Could not limit the folders $app can open; skipping it."
+      continue
+    fi
+    # System overrides don't reach a copy someone installed with --user.
+    if [[ "$app" == com.nomachine.nxplayer ]] && flatpak info --user "$app" >/dev/null 2>&1; then
+      log_warning "Your own copy of $app can still open ~/.ssh and other folders. Run flatpak uninstall --user $app, then make apps."
       continue
     fi
     flatpak info "$app" >/dev/null 2>&1 && continue
