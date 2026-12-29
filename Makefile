@@ -67,6 +67,22 @@ rex-forward: ## Opt-in, WSL: let Rex and NoMachine on Windows reach tailnet host
 rex-forward-check: ## Dry-run: show Rex and NoMachine forwards and what make rex-forward would change
 	bash tools/wsl-rex-forward/install.sh --check
 
+# ── Opt-in doorbell alerts ─────────────────────────────────────────────────────
+
+.PHONY: nest-alerts-server nest-alerts-server-check nest-alerts-desktop nest-alerts-desktop-check
+
+nest-alerts-server: ## Opt-in, always-on machine: run Home Assistant and ntfy for Nest doorbell alerts
+	bash tools/nest-alerts/server.sh --apply
+
+nest-alerts-server-check: ## Report the doorbell alert server without changing it
+	@bash tools/nest-alerts/server.sh --check
+
+nest-alerts-desktop: ## Opt-in, Linux desktop: show doorbell alerts from that server
+	bash tools/nest-alerts/desktop.sh --apply
+
+nest-alerts-desktop-check: ## Report the desktop doorbell alerts without changing them
+	@bash tools/nest-alerts/desktop.sh --check
+
 # ── Linux credential keyring ───────────────────────────────────────────────────
 
 .PHONY: keyring-check keyring-init keyring-unlock keyring-seal keyring-seal-windows

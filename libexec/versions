@@ -60,6 +60,8 @@ list_pins() {
   printf 'artifact jq %s\n' "$JQ_VERSION"
   printf 'artifact git-lfs %s\n' "$GIT_LFS_VERSION"
   printf 'artifact kind %s\n' "$KIND_VERSION"
+  printf 'artifact home-assistant %s\n' "$HOME_ASSISTANT_VERSION"
+  printf 'artifact ntfy %s\n' "$NTFY_VERSION"
   printf 'artifact shellcheck %s\n' "$SHELLCHECK_VERSION"
   printf 'artifact shfmt %s\n' "$SHFMT_VERSION"
   printf 'artifact kubectl %s\n' "$KUBECTL_VERSION"
@@ -172,6 +174,8 @@ check_pins() {
   check_artifact_release jq jqlang/jq "jq-$JQ_VERSION"
   check_artifact_release git-lfs git-lfs/git-lfs "v$GIT_LFS_VERSION"
   check_artifact_release kind kubernetes-sigs/kind "$KIND_VERSION"
+  check_artifact_release home-assistant home-assistant/core "$HOME_ASSISTANT_VERSION"
+  check_artifact_release ntfy binwiederhier/ntfy "$NTFY_VERSION"
   check_artifact_release shellcheck koalaman/shellcheck "$SHELLCHECK_VERSION"
   check_artifact_release shfmt mvdan/sh "$SHFMT_VERSION"
   check_coderabbit_release

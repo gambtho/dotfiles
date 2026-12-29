@@ -93,6 +93,10 @@ fish (`core/fish/`) is the interactive shell and zsh (`core/shell/`) a plugin-fr
 
 `tools/wsl-rex-forward/` (`make rex-forward[-check]`) is the opt-in bridge for Rex and NoMachine on Windows when Tailscale runs only in WSL. The host list is machine-local (`~/.config/rex-forward/hosts`); never commit real tailnet names or addresses. Forwards bind to `127.0.0.1` only, must not depend on `/etc/resolv.conf`, and are never started by `dot-install`. The installer prints the linger and `rex hosts add` commands and runs neither. `tests/wsl_rex_forward.bats` covers it.
 
+## Doorbell alerts
+
+`tools/nest-alerts/` (`make nest-alerts-server[-check]`, `make nest-alerts-desktop[-check]`) is opt-in and never run by `dot-install`. The server half runs Home Assistant and ntfy in Docker on an always-on machine; `server.sh` must work with macOS's bash 3.2. Both ports bind to `127.0.0.1` and only Tailscale Serve exposes them; never use Funnel. Images are pinned by version and digest in `config/versions.env`. Google and ntfy credentials stay machine-local, and tailnet names are never committed. `tests/nest_alerts.bats` covers it.
+
 ## Legacy cleanup
 
 Herdr and Heeler are no longer installed or monitored. The [legacy cleanup](docs/guides/retired-herdr.md) is opt-in; keep it out of normal install and preserve user configuration and state.
