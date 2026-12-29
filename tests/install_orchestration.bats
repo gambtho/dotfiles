@@ -804,6 +804,21 @@ stub_artifact_bsd_publish() {
   [ -z "$output" ]
 }
 
+@test "a CLI is settled at its pin or newer, never older" {
+  settled() {
+    run bash -c 'source "$1/libexec/lib/cli-version.sh"; cli_version_is_settled Tool "$2" "$3"' _ "$REPO_ROOT" "$@"
+  }
+  settled 1.10.0 1.10.0
+  [ "$status" -eq 0 ]
+  [ "$output" = "Tool 1.10.0 is at the pin." ]
+  settled 1.10.0 1.9.9
+  [ "$status" -eq 0 ]
+  [ "$output" = "Leaving Tool 1.10.0 in place; not downgrading to 1.9.9." ]
+  settled 1.9.9 1.10.0
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+}
+
 publish() {
   run bash -c 'set -euo pipefail; source "$1/libexec/lib/artifacts.sh"; shift; publish_file "$@"' _ "$REPO_ROOT" "$@"
 }

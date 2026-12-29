@@ -124,7 +124,6 @@ is_recognized_source_link() {
 }
 
 render_pi_baseline() {
-  local source=$1 output=$2
   jq --arg token '__PI_AGENT_DIR__' --arg replacement "$PI_AGENT_DIR" '
     walk(
       if type == "object" then
@@ -135,28 +134,7 @@ render_pi_baseline() {
         .
       end
     )
-  ' "$source" >"$output"
-  if [[ "$output" != /dev/stdout ]]; then
-    jq empty "$output"
-  fi
-}
-
-rendered_baseline_contents() {
-  local source=$1
-  render_pi_baseline "$source" /dev/stdout
-}
-
-atomic_publish_file() {
-  local source=$1 destination=$2 file_mode=$3 staged
-  staged=$(mktemp "${destination}.tmp.XXXXXX")
-  if ! /usr/bin/install -m "$file_mode" "$source" "$staged"; then
-    rm -f "$staged"
-    return 1
-  fi
-  if ! mv -f "$staged" "$destination"; then
-    rm -f "$staged"
-    return 1
-  fi
+  ' "$1"
 }
 
 publish_pi_settings() {
@@ -170,24 +148,11 @@ publish_pi_settings() {
     "$source" "$destination" "$file_mode" "$@"
 }
 
-publish_rendered_baseline() {
-  local source=$1 destination=$2 file_mode=$3 candidate
-  candidate=$(mktemp "${destination}.candidate.XXXXXX")
-  if ! render_pi_baseline "$source" "$candidate"; then
-    rm -f "$candidate"
-    return 1
-  fi
-  atomic_publish_file "$candidate" "$destination" "$file_mode"
-  rm -f "$candidate"
-}
-
+# Copy a file, or what a managed link points to, to a private backup beside it.
 backup_regular_contents() {
-  local source=$1 destination=$2 backup
+  local destination=$1 backup
   backup=$(next_backup_path "$destination")
-  if ! (umask 077 && cp -L -- "$source" "$backup") || ! chmod 0600 "$backup"; then
-    rm -f "$backup"
-    return 1
-  fi
+  publish_file "$destination" "$backup" 0600 || return 1
   printf '%s\n' "$backup"
 }
 
@@ -203,7 +168,7 @@ permission_runtime_controls_are_valid() {
 
 permission_candidate_contents() {
   local source=$1 destination=$2 rendered
-  rendered=$(rendered_baseline_contents "$source") || return 1
+  rendered=$(render_pi_baseline "$source") || return 1
   if [[ ! -f "$destination" ]] ||
     ! permission_runtime_controls_are_valid "$destination"; then
     printf '%s\n' "$rendered"
@@ -380,7 +345,7 @@ reconcile_permission_policy() {
 
   candidate_hash=$(sha256_file "$candidate")
   if [[ "$kind" != absent && "$snapshot_hash" != absent ]]; then
-    backup=$(backup_regular_contents "$destination" "$destination") || {
+    backup=$(backup_regular_contents "$destination") || {
       rm -f "$candidate"
       return 1
     }
@@ -395,7 +360,7 @@ reconcile_permission_policy() {
     rm -f "$candidate"
     return 1
   fi
-  if ! atomic_publish_file "$candidate" "$destination" 0644; then
+  if ! publish_file "$candidate" "$destination" 0644; then
     rm -f "$candidate"
     return 1
   fi
@@ -405,11 +370,11 @@ reconcile_permission_policy() {
 
 reconcile_mutable_file() {
   local source=$1 destination=$2 label=$3 file_mode=$4 legacy_suffix="${5:-}"
-  local parent rendered backup candidate
+  local parent rendered backup
   parent=$(dirname "$destination")
 
   jq empty "$source" >/dev/null
-  rendered=$(rendered_baseline_contents "$source")
+  rendered=$(render_pi_baseline "$source")
 
   if [[ -L "$destination" ]]; then
     if [[ -z "$legacy_suffix" ]] || ! is_recognized_source_link "$destination" "$legacy_suffix"; then
@@ -427,24 +392,18 @@ reconcile_mutable_file() {
 
     mkdir -p "$parent"
     if [[ -e "$destination" ]]; then
-      backup=$(backup_regular_contents "$destination" "$destination")
+      backup=$(backup_regular_contents "$destination")
       if [[ "$PI_AI_RESET_MUTABLE_CONFIG" == 0 ]]; then
-        candidate=$(mktemp "${destination}.candidate.XXXXXX")
-        cat -- "$destination" >"$candidate"
-        rm -- "$destination"
-        atomic_publish_file "$candidate" "$destination" "$file_mode"
-        rm -f "$candidate"
+        publish_file "$destination" "$destination" "$file_mode"
         log_success "Converted $label to a regular file; preserved legacy contents and backed them up at $backup"
         return 0
       fi
-      rm -- "$destination"
-      publish_rendered_baseline "$source" "$destination" "$file_mode"
+      publish_file - "$destination" "$file_mode" <<<"$rendered"
       log_success "Reset $label from baseline; backup: $backup"
       return 0
     fi
 
-    rm -- "$destination"
-    publish_rendered_baseline "$source" "$destination" "$file_mode"
+    publish_file - "$destination" "$file_mode" <<<"$rendered"
     log_success "Replaced dangling managed $label link with baseline at $destination"
     return 0
   fi
@@ -467,8 +426,8 @@ reconcile_mutable_file() {
       log_info "[dry-run] Would back up and reset $label at $destination"
       return 0
     fi
-    backup=$(backup_regular_contents "$destination" "$destination")
-    publish_rendered_baseline "$source" "$destination" "$file_mode"
+    backup=$(backup_regular_contents "$destination")
+    publish_file - "$destination" "$file_mode" <<<"$rendered"
     log_success "Reset $label from baseline; backup: $backup"
     return 0
   fi
@@ -478,7 +437,7 @@ reconcile_mutable_file() {
     return 0
   fi
   mkdir -p "$parent"
-  publish_rendered_baseline "$source" "$destination" "$file_mode"
+  publish_file - "$destination" "$file_mode" <<<"$rendered"
   log_success "Installed $label baseline at $destination"
 }
 
@@ -542,7 +501,7 @@ reconcile_pi_settings() {
   mkdir -p "$parent"
   pi_migration_snapshot "$destination" 'ai/pi/settings.json' 1 || return 1
   if [[ -e "$destination" && (-L "$destination" || "$PI_AI_RESET_MUTABLE_CONFIG" == 1) ]]; then
-    backup=$(backup_regular_contents "$destination" "$destination")
+    backup=$(backup_regular_contents "$destination")
     log_info "Backed up Pi settings to $backup"
   fi
 

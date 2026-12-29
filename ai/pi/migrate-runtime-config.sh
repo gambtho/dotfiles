@@ -53,7 +53,7 @@ publish_pi_migration_candidate() {
     publish_pi_settings "$candidate" "$destination" "$file_mode" \
       "$kind" "$link_target" "$snapshot_hash" "$identity"
   else
-    atomic_publish_file "$candidate" "$destination" "$file_mode"
+    publish_file "$candidate" "$destination" "$file_mode"
   fi
 }
 
@@ -74,7 +74,7 @@ publish_pi_migration() {
   fi
   mkdir -p "$(dirname "$destination")"
   if [[ "$snapshot_hash" != absent ]]; then
-    backup=$(backup_regular_contents "$destination" "$destination") || return 1
+    backup=$(backup_regular_contents "$destination") || return 1
   fi
   if ! pi_migration_unchanged "$destination"; then
     log_warning "Pi configuration changed during migration at $destination; refusing publication."
