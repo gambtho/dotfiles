@@ -476,7 +476,7 @@ run_login_shell() {
   done
 }
 
-@test "the shell step removes dead links to the zsh files and names local files nothing reads" {
+@test "the shell step removes dead links to the zsh files and names local files it no longer reads" {
   local name
   for name in zshrc zshenv zprofile; do
     ln -s "$REPO_ROOT/core/shell/$name.symlink" "$HOME/.$name"
@@ -487,9 +487,15 @@ run_login_shell() {
   for name in zshrc zshenv zprofile; do
     [ ! -L "$HOME/.$name" ]
   done
-  [[ "$output" == *"Nothing reads $HOME/.zprofile.local now"* ]]
+  [[ "$output" == *"no longer read $HOME/.zprofile.local."* ]]
   [[ "$output" != *.localrc* ]]
   [ "$(cat "$HOME/.zprofile.local")" = 'export MINE=1' ]
+
+  # The file is named even when the links are already gone, as after `make relink`.
+  run_login_shell Arch /usr/bin/fish work
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"no longer read $HOME/.zprofile.local."* ]]
+  mv "$HOME/.zprofile.local" "$HOME/.zprofile.old"
 
   # Your own files and links stay, even a link that points at nothing.
   printf 'mine\n' >"$HOME/.zshrc"
@@ -498,7 +504,7 @@ run_login_shell() {
   [ "$status" -eq 0 ]
   [ "$(cat "$HOME/.zshrc")" = mine ]
   assert_symlink_target "$HOME/.zshenv" "$TEST_ROOT/elsewhere"
-  [[ "$output" != *"Nothing reads"* ]]
+  [[ "$output" != *"no longer read"* ]]
 }
 
 @test "an unattended VM setup makes fish the login shell, but never replaces zsh" {

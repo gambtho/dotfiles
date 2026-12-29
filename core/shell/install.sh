@@ -95,20 +95,23 @@ use_fish_login_shell() {
 
 # These dotfiles used to link zsh's startup files. Remove the links that now
 # point at nothing: an app that appends to ~/.zprofile would write through one
-# into this checkout. Your own files stay, but nothing reads the local ones.
+# into this checkout.
 remove_zsh_links() {
-  local name file removed=false
+  local name file
   for name in zshenv zprofile zshrc; do
     file="$HOME/.$name"
     if [[ -L "$file" && ! -e "$file" && "$(readlink "$file")" == "$ROOT/core/shell/$name.symlink" ]]; then
       rm -- "$file"
-      removed=true
+      log_info "Removed the old link $file."
     fi
   done
-  $removed || return 0
-  log_info "Removed the old links to the managed zsh startup files."
+}
+
+# Checked on every run: `make relink` may have removed the links already.
+name_unread_zsh_files() {
+  local file
   for file in "$HOME/.localrc" "$HOME/.zshenv.local" "$HOME/.zprofile.local" "$ROOT"/work/*.local.zsh; do
-    [[ ! -e "$file" ]] || log_warning "Nothing reads $file now. Move what you still need to ~/.config/fish/local.fish."
+    [[ ! -e "$file" ]] || log_warning "These dotfiles no longer read $file. Move what you still need to ~/.config/fish/local.fish, then rename the file to stop this warning."
   done
 }
 
@@ -119,6 +122,7 @@ main() {
     return
   fi
   remove_zsh_links
+  name_unread_zsh_files
   link_fish_config "$ROOT" "$HOME"
   set_default_login_shell
   log_success "Shell setup complete."
