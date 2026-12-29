@@ -760,8 +760,9 @@ ALLOW_REMOTE_INSTALLERS=1 bin/dot-install
 
 ## Neovim
 
-Neovim config lives in `config/nvim/init.lua` (based on [kickstart.nvim](https://github.com/nvim-lua/kickstart.nvim)),
-symlinked to `~/.config/nvim`. Plugins are bootstrapped via lazy.nvim on first launch.
+Neovim config lives in `config/nvim/init.lua` (originally from [kickstart.nvim](https://github.com/nvim-lua/kickstart.nvim)),
+symlinked to `~/.config/nvim`. Plugins are bootstrapped via lazy.nvim on first launch, and the
+Bash, YAML and Python language servers come from mise.
 
 Routine updates (`bin/dot-install`, `bin/dot-update`) only restore plugins to the
 versions recorded in `config/nvim/lazy-lock.json`; they never advance that
@@ -830,9 +831,7 @@ normal log retention applies.
 ## Dependency Pins
 
 Run `make pins` to list every managed version and Git ref. Run `make pins-check`
-to query upstreams without changing files, including the Neovim and tree-sitter
-CLI and Rex artifact pins. Neovim and
-tree-sitter also have mise pins; review both copies together when updating them.
+to query upstreams without changing files.
 Run `make pins-update` to select mise upgrades interactively, refresh Git refs,
 run the full test suite, and display the resulting version diff for review.
 Run `make pins-advisories` to check exact repository-owned versions against

@@ -25,12 +25,9 @@ setup() {
   [[ "$output" == *"artifact yq $YQ_VERSION"* ]]
   [[ "$output" == *"artifact fish $FISH_VERSION"* ]]
   [[ "$output" == *"artifact starship $STARSHIP_VERSION"* ]]
-  [[ "$output" == *"artifact win32yank v0.1.1"* ]]
   [[ "$output" != *"artifact herdr "* ]]
   [[ "$output" == *"artifact rex 1.0.1"* ]]
   [[ "$output" == *"artifact uv $UV_VERSION"* ]]
-  [[ "$output" == *"artifact neovim $NVIM_VERSION"* ]]
-  [[ "$output" == *"artifact tree-sitter-cli $TREE_SITTER_VERSION"* ]]
   [[ "$output" == *"artifact codex $CODEX_VERSION"* ]]
   [[ "$output" == *"artifact coderabbit $CODERABBIT_CLI_VERSION"* ]]
   [[ "$output" == *"artifact agy $AGY_VERSION"* ]]
@@ -359,14 +356,11 @@ case "$url" in
   *mikefarah/yq*) tag "$YQ_VERSION" ;;
   *fish-shell/fish-shell*) tag "$FISH_VERSION" ;;
   *starship/starship*) tag "$STARSHIP_VERSION" ;;
-  *equalsraf/win32yank*) tag "$WIN32YANK_VERSION" ;;
   *ryanoasis/nerd-fonts*) tag "$NERD_FONTS_VERSION" ;;
   *herdrdev/herdr*) exit 99 ;;
   *blob.superlogical.com/api/releases/rex/stable*) printf '{"version":"%s"}\n' "$REX_VERSION" ;;
   *shuv1337/rex-rune*) tag "$REX_RUNE_VERSION" ;;
   *astral-sh/uv*) tag "$UV_VERSION" ;;
-  *neovim/neovim*) tag "v$NVIM_VERSION" ;;
-  *tree-sitter/tree-sitter*) tag "v$TREE_SITTER_VERSION" ;;
   *openai/codex*) tag "rust-v$CODEX_VERSION" ;;
   *google-antigravity/antigravity-cli*) tag "$AGY_VERSION" ;;
   *jqlang/jq*) tag "jq-$JQ_VERSION" ;;
@@ -388,13 +382,10 @@ SCRIPT
   [[ "$output" == *"current artifact mise $MISE_VERSION"* ]]
   [[ "$output" == *"current artifact krew $KREW_VERSION"* ]]
   [[ "$output" == *"current artifact yq $YQ_VERSION"* ]]
-  [[ "$output" == *"current artifact win32yank $WIN32YANK_VERSION"* ]]
   [[ "$output" != *"artifact herdr "* ]]
   [[ "$output" == *"current artifact rex $REX_VERSION"* ]]
   [[ "$output" == *"current artifact rex-rune $REX_RUNE_VERSION"* ]]
   [[ "$output" == *"current artifact uv $UV_VERSION"* ]]
-  [[ "$output" == *"current artifact neovim v$NVIM_VERSION"* ]]
-  [[ "$output" == *"current artifact tree-sitter-cli v$TREE_SITTER_VERSION"* ]]
   [[ "$output" == *"current artifact codex rust-v$CODEX_VERSION"* ]]
   [[ "$output" == *"current artifact agy $AGY_VERSION"* ]]
   [[ "$output" == *"current artifact jq jq-$JQ_VERSION"* ]]
@@ -451,8 +442,6 @@ SCRIPT
       fi
     done
   done <<PINS
-neovim neovim/neovim artifact v$NVIM_VERSION
-tree-sitter-cli tree-sitter/tree-sitter artifact v$TREE_SITTER_VERSION
 codex openai/codex artifact rust-v$CODEX_VERSION
 agy google-antigravity/antigravity-cli artifact $AGY_VERSION
 jq jqlang/jq artifact jq-$JQ_VERSION
