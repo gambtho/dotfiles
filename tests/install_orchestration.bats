@@ -86,6 +86,7 @@ make_update_fixture() {
   git -C "$UPSTREAM" init -q -b main
   cp "$REPO_ROOT/bin/dot-update" "$UPSTREAM/bin/dot-update"
   cp "$REPO_ROOT/libexec/lib/tool-path.sh" "$UPSTREAM/libexec/lib/tool-path.sh"
+  cp "$REPO_ROOT/libexec/check-zsh-login" "$UPSTREAM/libexec/"
   write_fixture_installer old
   git -C "$UPSTREAM" add bin libexec core/shell
   git -C "$UPSTREAM" commit -qm old
@@ -199,6 +200,48 @@ write_fixture_installer() {
   [[ "$output" == *'new:<marker>'* ]]
   grep -qx '# local edit' "$HOME/.zprofile.local"
   grep -qx '# upstream edit' "$CHECKOUT/$profile"
+}
+
+@test "a zsh login gets every update except the one that removes the zsh configuration" {
+  make_update_fixture
+  printf 'zsh\n' >"$UPSTREAM/core/shell/zshrc.symlink"
+  git -C "$UPSTREAM" add core/shell
+  git -C "$UPSTREAM" commit -qm zsh
+  git -C "$CHECKOUT" pull -q --ff-only
+  printf '# newer\n' >>"$UPSTREAM/core/shell/zshrc.symlink"
+  git -C "$UPSTREAM" commit -qam "ordinary update"
+  stub_command uname 'echo Linux'
+  stub_command getent 'echo "tester:x:1:1::/home/tester:${LOGIN_SHELL:?}"'
+
+  LOGIN_SHELL=/usr/bin/zsh run bash "$CHECKOUT/bin/dot-update"
+  [ "$status" -eq 37 ]
+
+  git -C "$UPSTREAM" rm -q core/shell/zshrc.symlink
+  git -C "$UPSTREAM" commit -qm "remove zsh"
+  local before
+  before=$(git -C "$CHECKOUT" rev-parse HEAD)
+  LOGIN_SHELL=/usr/bin/zsh run bash "$CHECKOUT/bin/dot-update"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Nothing changed."* && "$output" == *"make -C \"$CHECKOUT\" fish-shell"* ]]
+  [ "$(git -C "$CHECKOUT" rev-parse HEAD)" = "$before" ]
+  [ -e "$CHECKOUT/core/shell/zshrc.symlink" ]
+
+  # macOS keeps the login shell in its own directory service.
+  stub_command uname 'echo Darwin'
+  stub_command dscl 'echo "UserShell: ${LOGIN_SHELL:?}"'
+  LOGIN_SHELL=/bin/zsh run bash "$CHECKOUT/bin/dot-update"
+  [ "$status" -eq 1 ]
+  [ "$(git -C "$CHECKOUT" rev-parse HEAD)" = "$before" ]
+
+  LOGIN_SHELL=/opt/homebrew/bin/fish run bash "$CHECKOUT/bin/dot-update"
+  [ "$status" -eq 37 ]
+  [ ! -e "$CHECKOUT/core/shell/zshrc.symlink" ]
+}
+
+@test "make skills-update checks for a zsh login before it pulls" {
+  run make -n -C "$REPO_ROOT" skills-update
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"libexec/check-zsh-login"*"git pull --ff-only"* ]]
 }
 
 # The bad order seen over plain SSH: the pull removes the files old Claude skill
