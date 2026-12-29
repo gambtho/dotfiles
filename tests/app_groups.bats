@@ -82,7 +82,7 @@ installs() { sed -n 's/^pacman -S --needed --noconfirm -- //p' "$CALLS" | paste 
   [ "$status" -eq 0 ]
   [ "$(installs)" = "proton-cachyos-slr steam umu-launcher" ]
   [[ "$output" == *"Could not install proton-cachyos-slr"* ]]
-  [[ "$output" == *"nonsense"*"browser, chat, documents, eve, gaming, meetings, printing, video"* ]]
+  [[ "$output" == *"nonsense"*"browser, chat, documents, eve, gaming, meetings, printing, slack, video"* ]]
 }
 
 @test "printing starts its services but leaves masked and running ones alone" {
