@@ -436,18 +436,34 @@ configuration is left alone. GNOME Keyring still requires some GTK libraries;
 a graphical display, Seahorse, and a desktop session are not required by these
 commands. macOS continues to use its native Keychain.
 
-On Arch, the `gnome-keyring` package also turns on a user socket that would take
-over from KWallet at the next login, so sign-ins saved in KWallet look missing. On
-Plasma, `dot-install` masks it while KWallet is handling passwords. If GNOME
-Keyring already is, the installer changes nothing and prints this command, since
-GNOME Keyring may hold passwords you need. Log out and back in after running it:
+On Arch, the `gnome-keyring` package can take over from KWallet, so sign-ins saved
+in KWallet look missing. It has two ways in: a user socket that is on by default, and
+a D-Bus file that starts it for the first program to ask for a password. With lingering
+on, that program can be a service running before you log in. On Plasma, while KWallet is
+handling passwords, `dot-install` masks the socket and its service and adds
+`~/.local/share/dbus-1/services/org.freedesktop.secrets.service`, which makes such an
+early request fail instead. A different file already there is left alone. Services that
+need a password from KWallet still have to wait until you log in.
+
+If GNOME Keyring is already in charge and its socket isn't masked, the installer changes
+nothing, since GNOME Keyring may hold passwords you need. To switch to KWallet, mask it,
+rerun `dot-install`, then restart the computer. Logging out isn't enough when lingering
+is on:
 
 ```bash
-systemctl --user mask --now gnome-keyring-daemon.socket gnome-keyring-daemon.service
+systemctl --user mask gnome-keyring-daemon.socket gnome-keyring-daemon.service
 ```
 
-To use GNOME Keyring on Plasma on purpose, keep it running: the installer only
-masks it while KWallet is in charge.
+Passwords saved in GNOME Keyring stay there; they don't move to KWallet.
+
+The D-Bus file applies to every desktop you sign in to. To use GNOME Keyring instead,
+including after moving to GNOME, undo both and restart the computer. If you set
+`XDG_DATA_HOME`, the file is in that folder instead of `~/.local/share`:
+
+```bash
+rm ~/.local/share/dbus-1/services/org.freedesktop.secrets.service
+systemctl --user unmask gnome-keyring-daemon.socket gnome-keyring-daemon.service
+```
 
 From the dotfiles checkout, explicitly unlock an **existing Login keyring**:
 

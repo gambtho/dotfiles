@@ -363,27 +363,52 @@ setup_work() {
 
 # ── Phase 8: Platform-specific extras ────────────────────────────────────────
 
+# The packaged D-Bus file starts GNOME Keyring for whoever first asks for a
+# password, even with its units masked. With lingering on, that can be a service
+# running before login, and KWallet then can't take over. A file with the same
+# name in the user's folder comes first; this one makes the request fail instead.
+block_keyring_activation() {
+  local file="${XDG_DATA_HOME:-$HOME/.local/share}/dbus-1/services/org.freedesktop.secrets.service"
+  local content=$'[D-BUS Service]\nName=org.freedesktop.secrets\nExec=/usr/bin/false'
+  if [[ -e "$file" || -L "$file" ]]; then
+    [[ -f "$file" && "$(<"$file")" == "$content" ]] ||
+      log_warning "Left $file as it is, so GNOME Keyring may still replace KWallet. See the README's credential keyring section."
+    return 0
+  fi
+  mkdir -p -- "${file%/*}" && printf '%s\n' "$content" >"$file"
+}
+
 # Arch turns on a user socket with the gnome-keyring package. At the next login
 # its service takes the password service from KWallet, and everything saved in
-# KWallet looks missing. Mask it on Plasma, but only while KWallet has the
-# service: if GNOME Keyring already does, it may hold passwords someone needs.
+# KWallet looks missing. Keep it off on Plasma, but only where KWallet is the
+# choice: it has the service, or the socket is already masked. Otherwise GNOME
+# Keyring may hold passwords someone needs.
 keep_kwallet() {
-  local desktop="${XDG_CURRENT_DESKTOP:-}" names owner
+  local desktop="${XDG_CURRENT_DESKTOP:-}" names owner masked=false status=0
   local -a units=(gnome-keyring-daemon.socket gnome-keyring-daemon.service)
   # Over SSH the variable is unset here, but the user manager has the desktop's.
   [[ -n "$desktop" ]] ||
     desktop=$(systemctl --user show-environment 2>/dev/null | sed -n 's/^XDG_CURRENT_DESKTOP=//p') || true
   [[ ":$desktop:" == *:KDE:* ]] || return 0
-  [[ "$(systemctl --user is-enabled "${units[0]}" 2>/dev/null)" != masked ]] || return 0
   names=$(busctl --user --acquired list 2>/dev/null) || return
   owner=$(awk '$1 == "org.freedesktop.secrets" { print $3 }' <<<"$names")
+  [[ "$(systemctl --user is-enabled "${units[0]}" 2>/dev/null)" != masked ]] || masked=true
   case "$owner" in
-    ksecretd | kwalletd*) systemctl --user mask "${units[@]}" ;;
+    ksecretd | kwalletd*)
+      $masked || systemctl --user mask "${units[@]}" || status=1
+      block_keyring_activation || status=1
+      ;;
     gnome-keyring*)
       log_warning "GNOME Keyring is handling saved passwords instead of KWallet, so sign-ins saved in KWallet look missing."
-      log_warning "If you didn't choose that, run this, then log out and back in: systemctl --user mask --now ${units[*]}"
+      if $masked; then
+        block_keyring_activation || return
+        log_warning "Restart the computer to give them back to KWallet. Logging out isn't enough when lingering is on. Passwords saved since login stay in GNOME Keyring."
+      else
+        log_warning "If you didn't choose that, run this, rerun dot-install, then restart the computer: systemctl --user mask ${units[*]}"
+      fi
       ;;
   esac
+  return "$status"
 }
 
 setup_flatpak() {
