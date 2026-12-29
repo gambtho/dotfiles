@@ -621,6 +621,8 @@ def main(arguments: list[str] | None = None) -> int:
         help="scan one supported runtime without publishing an issue",
     )
     args = parser.parse_args(arguments)
+    if args.probe and args.github_issue:
+        parser.error("--probe scans one version, so it can't update the issue")
     try:
         if args.probe:
             name, separator, version = args.probe.partition("=")

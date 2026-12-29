@@ -44,7 +44,8 @@ vim.keymap.set('n', '<C-h>', '<C-w><C-h>', { desc = 'Move focus to the left wind
 vim.keymap.set('n', '<C-l>', '<C-w><C-l>', { desc = 'Move focus to the right window' })
 vim.keymap.set('n', '<C-j>', '<C-w><C-j>', { desc = 'Move focus to the lower window' })
 vim.keymap.set('n', '<C-k>', '<C-w><C-k>', { desc = 'Move focus to the upper window' })
-vim.keymap.set('', '<leader>f', function() vim.lsp.buf.format { async = true } end, { desc = '[F]ormat buffer' })
+-- Waits for the server: Neovim applies a late async result even over newer typing.
+vim.keymap.set('', '<leader>f', function() vim.lsp.buf.format { timeout_ms = 2000 } end, { desc = '[F]ormat buffer' })
 
 vim.api.nvim_create_autocmd('TextYankPost', {
   desc = 'Highlight when yanking (copying) text',
@@ -76,7 +77,19 @@ vim.api.nvim_create_autocmd('LspAttach', {
     if client and client:supports_method('textDocument/documentHighlight', buf) then
       local group = vim.api.nvim_create_augroup('lsp-highlight-' .. buf, { clear = true })
       vim.api.nvim_create_autocmd({ 'CursorHold', 'CursorHoldI' }, { buffer = buf, group = group, callback = vim.lsp.buf.document_highlight })
-      vim.api.nvim_create_autocmd({ 'CursorMoved', 'CursorMovedI', 'LspDetach' }, { buffer = buf, group = group, callback = vim.lsp.buf.clear_references })
+      vim.api.nvim_create_autocmd({ 'CursorMoved', 'CursorMovedI' }, { buffer = buf, group = group, callback = vim.lsp.buf.clear_references })
+      -- Stop asking once the last server that can answer has gone.
+      vim.api.nvim_create_autocmd('LspDetach', {
+        buffer = buf,
+        group = group,
+        callback = function(detach)
+          vim.lsp.buf.clear_references()
+          for _, other in ipairs(vim.lsp.get_clients { bufnr = buf, method = 'textDocument/documentHighlight' }) do
+            if other.id ~= detach.data.client_id then return end
+          end
+          vim.api.nvim_clear_autocmds { group = group, buffer = buf }
+        end,
+      })
     end
   end,
 })

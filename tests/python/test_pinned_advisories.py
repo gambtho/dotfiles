@@ -207,6 +207,18 @@ class AdvisoryTests(unittest.TestCase):
         self.assertEqual(new, [])
         self.assertEqual([call.args[0] for call in request.call_args_list], ["GET"])
 
+    def test_a_probe_cannot_update_the_issue(self) -> None:
+        with (
+            mock.patch.object(advisories, "scan_pins") as scan,
+            mock.patch.object(advisories, "publish_issue") as publish,
+            mock.patch("sys.stderr", new_callable=io.StringIO),
+            self.assertRaises(SystemExit) as stopped,
+        ):
+            advisories.main(["--probe", "node=24.0.0", "--github-issue"])
+        self.assertEqual(stopped.exception.code, 2)
+        scan.assert_not_called()
+        publish.assert_not_called()
+
     def test_cli_reports_exact_exceptions_without_publishing_them(self):
         client = advisories.Pin(
             "artifact", "kubernetes", "v1.37.4", "Go", "k8s.io/kubernetes"

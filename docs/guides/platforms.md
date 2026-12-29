@@ -50,8 +50,10 @@ The `work` package list includes ffmpeg, asciinema and rustup.
 
 ## Ubuntu, Debian and WSL
 
-The `work` package list includes ffmpeg, asciinema and rustup. APT package provisioning installs `/etc/apt/preferences.d/dotfiles-asciinema` to keep asciinema
-on upstream **2.4.0**, allowing newer distro revisions of that release. It fails
+The `work` package list includes ffmpeg, asciinema and rustup. APT package
+provisioning installs `work/apt-preferences/asciinema` as
+`/etc/apt/preferences.d/dotfiles-asciinema`. It keeps asciinema on the release named
+there, allowing newer distro revisions of it. It fails
 before installing or upgrading packages if no compatible APT candidate is
 available, including when a newer asciinema is already installed; it never
 silently downgrades. Other packages continue to receive normal distro upgrades.

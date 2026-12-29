@@ -370,6 +370,8 @@ def refuse_unpublished():
     """Stop if the retired publishing helper left work that never reached GitHub."""
     path = state_dir() / "pending.json"
     state = private_json(path)
+    if state is not None and not isinstance(state, dict):
+        raise KnowledgeError(f"unexpected contents in {path}; check it for unpublished reviews before deleting it", 5)
     if state and (state.get("pending_files") or state.get("authorized_commit")):
         raise KnowledgeError(f"an earlier version left unpublished reviews; commit and push them with Git in ~/.pi/pr-reviews, then delete {path}", 5)
 

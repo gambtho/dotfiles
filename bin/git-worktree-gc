@@ -158,7 +158,9 @@ else
     PR_HEADS["$branch"]+=" $head"
   done <<<"$pr_branches"
   for branch in "${!PR_HEADS[@]}"; do
-    [[ -z "${MERGED[$branch]:-}" ]] || continue
+    # A branch with nothing of its own is already accounted for: main may just
+    # be behind the PR whose name it reuses.
+    [[ -z "${MERGED[$branch]:-}${KEEP_REASON[$branch]:-}" ]] || continue
     if in_merged_pr "$branch"; then
       MERGED["$branch"]=PR
     else

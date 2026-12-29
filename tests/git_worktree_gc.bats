@@ -145,6 +145,20 @@ stub_gh_merged() {
   [[ "$output" == *"fresh — no commits of its own yet"* ]]
 }
 
+@test "a fresh worktree reusing a merged PR's name is kept while main is behind" {
+  add_worktree shipped
+  stub_gh_merged shipped
+  git -C "$REPO" worktree remove "$TEST_ROOT/wt-shipped"
+  git -C "$REPO" branch -qD shipped
+  git -C "$REPO" worktree add -q -b shipped "$TEST_ROOT/wt-shipped" main
+
+  run "$GC" --base main --yes --delete-branches
+  [ "$status" -eq 0 ]
+  [ -d "$TEST_ROOT/wt-shipped" ]
+  git -C "$REPO" show-ref --verify --quiet refs/heads/shipped
+  [[ "$output" == *"shipped — no commits of its own yet"* ]]
+}
+
 @test "commits made after the PR merged keep the worktree and branch" {
   add_worktree shipped
   stub_gh_merged shipped

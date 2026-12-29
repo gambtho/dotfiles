@@ -247,6 +247,7 @@ class KnowledgeLifecycleTests(KnowledgeFixture):
         for state, code in (
             ({"pending_files": {"owner/repo/review.md": "0" * 64}, "authorized_commit": None}, 5),
             ({"pending_files": {}, "authorized_commit": {"sha": "0" * 40}}, 5),
+            (["pending"], 5),
             ({"pending_files": {}, "authorized_commit": None}, 0),
         ):
             with self.subTest(state=state):
