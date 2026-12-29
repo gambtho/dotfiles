@@ -14,30 +14,50 @@
 # their own copies, which tests/path_order.bats checks.
 
 # Put each existing managed tool directory on PATH. mise's shims and
-# ~/.local/bin go in front unless already there. Then a ~/.dotfiles/bin already
-# on PATH moves to the front, so its gh identity shim wins over them, and
-# ~/.pi/agent/bin (only Pi's launcher) goes first. Every call gives the same
-# order.
+# ~/.local/bin go in front unless already there, and ~/.local/bin moves just
+# ahead of the shims if it was behind them; anything else, such as a virtualenv,
+# keeps its place. Then a ~/.dotfiles/bin already on PATH moves to the front, so
+# its gh identity shim wins over them, and ~/.pi/agent/bin (only Pi's launcher)
+# goes first. Every call gives the same order.
 prepend_managed_tool_path() {
-  local mise_data=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}
-  local pi_bin="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/bin" dir
-  for dir in "$mise_data/shims" "$HOME/.local/bin"; do
+  local shims="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims"
+  local user_bin="$HOME/.local/bin" pi_bin="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/bin" dir
+  for dir in "$shims" "$user_bin"; do
     [[ -d "$dir" && ":$PATH:" != *":$dir:"* ]] || continue
     PATH="$dir${PATH:+:$PATH}"
   done
-  # macOS's path_helper can list ~/.local/bin after the system directories.
-  [[ "$OSTYPE" != darwin* || ! -d "$HOME/.local/bin" ]] || move_to_path_front "$HOME/.local/bin"
+  if [[ -d "$user_bin" ]]; then
+    _move_ahead_on_path "$user_bin" "$shims"
+    # macOS's path_helper can list ~/.local/bin after the system directories.
+    [[ "$OSTYPE" != darwin* ]] || move_to_path_front "$user_bin"
+  fi
   [[ ":$PATH:" != *":$HOME/.dotfiles/bin:"* ]] || move_to_path_front "$HOME/.dotfiles/bin"
   [[ ! -d "$pi_bin" ]] || move_to_path_front "$pi_bin"
   export PATH
 }
 
-move_to_path_front() {
+_remove_from_path() {
   PATH=":$PATH:"
   PATH=${PATH//":$1:"/:}
   PATH=${PATH#:}
   PATH=${PATH%:}
+}
+
+move_to_path_front() {
+  _remove_from_path "$1"
   PATH="$1${PATH:+:$PATH}"
+}
+
+# Move $1, which is on PATH, to just before $2 unless it already comes earlier.
+_move_ahead_on_path() {
+  local before=":$PATH:" after
+  before=${before%%":$2:"*}
+  [[ "$before:" != *":$1:"* ]] || return 0
+  _remove_from_path "$1"
+  after=":$PATH:"
+  after=${after#"$before"}
+  PATH="$before:$1${after%:}"
+  PATH=${PATH#:}
 }
 
 # A harness counts as set up on this machine when its config exists. There,

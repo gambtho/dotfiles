@@ -56,6 +56,47 @@ assert_shared_order() {
   assert_shared_order "$output" "$HOME"
 }
 
+managed_path() {
+  run env -i HOME="$HOME" PATH="$1" bash -c '
+    . "$HOME/.dotfiles/libexec/lib/tool-path.sh"
+    prepend_managed_tool_path
+    first=$PATH
+    prepend_managed_tool_path
+    [[ "$PATH" == "$first" ]] || echo "SECOND CALL CHANGED PATH"
+    printf "%s\n" "$PATH"'
+}
+
+@test "the order holds whichever managed directories were already on PATH" {
+  local pi="$HOME/.pi/agent/bin" bin="$HOME/.local/bin" shims="$HOME/.local/share/mise/shims" start
+  for start in "$bin" "$shims" "$bin:$shims" "$shims:$bin" "$shims:/usr/local/bin:$bin"; do
+    managed_path "$start:/usr/bin:/bin"
+    [ "$status" -eq 0 ]
+    [[ "$output" == "$pi:$bin:$shims:"*/usr/bin:/bin ]] || {
+      printf 'from %s: %s\n' "$start" "$output"
+      return 1
+    }
+  done
+}
+
+@test "a directory put ahead of the managed ones stays ahead of the shims" {
+  local pi="$HOME/.pi/agent/bin" bin="$HOME/.local/bin" shims="$HOME/.local/share/mise/shims"
+  managed_path "$HOME/venv/bin:$shims:/usr/bin:/bin:$bin"
+  [ "$output" = "$pi:$HOME/venv/bin:$bin:$shims:/usr/bin:/bin" ]
+  managed_path "$bin:$HOME/venv/bin:$shims:/usr/bin:/bin"
+  [ "$output" = "$pi:$bin:$HOME/venv/bin:$shims:/usr/bin:/bin" ]
+}
+
+@test "a bash login keeps the order when ~/.profile and mise add their directories" {
+  local bin="$HOME/.local/bin" shims="$HOME/.local/share/mise/shims"
+  ln -s "$REPO_ROOT/core/shell/bash_profile.symlink" "$HOME/.bash_profile"
+  printf 'PATH="$HOME/.local/bin:$PATH"\n' >"$HOME/.profile"
+  printf '#!/bin/sh\necho "export PATH=\\"%s:\\$PATH\\""\n' "$shims" >"$bin/mise"
+  chmod +x "$bin/mise"
+  run env -i HOME="$HOME" PATH=/usr/bin:/bin bash -lc 'printf "%s\n" "$PATH"'
+  [ "$status" -eq 0 ]
+  [[ "$output" == "$HOME/.pi/agent/bin:$HOME/.dotfiles/bin:$bin:$shims:"* ]]
+}
+
 @test "every systemd unit's PATH uses the shared order" {
   local file line count=0
   while IFS=: read -r file line; do

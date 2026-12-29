@@ -842,7 +842,11 @@ publish() {
   [ "$(stat -c %a "$dir/file")" = 600 ]
 
   # A new file without a mode is private, whatever the umask.
-  (umask 022 && publish "$TEST_ROOT/source" "$dir/new")
+  (
+    umask 022
+    publish "$TEST_ROOT/source" "$dir/new"
+    [ "$status" -eq 0 ]
+  )
   [ "$(stat -c %a "$dir/new")" = 600 ]
   [ "$(ls -A "$dir")" = $'file\nnew' ]
 }
