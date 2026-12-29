@@ -6,13 +6,18 @@
 # A plain `ssh host cmd` starts a non-login, non-interactive shell that never
 # reads ~/.zprofile or ~/.bash_profile, so mise shims, ~/.local/bin (mise,
 # claude, copilot) and ~/.pi/agent/bin are not on PATH. This adds the ones that
-# exist, in the order the login profiles use, without reading any rc file.
+# exist without reading any rc file.
+#
+# This is also the shared PATH order: ~/.pi/agent/bin and ~/.dotfiles/bin (the
+# gh identity shim), then ~/.local/bin, then mise's shims, then the system.
+# bash_profile calls it. fish (core/fish/path.fish) and the systemd units keep
+# their own copies, which tests/path_order.bats checks.
 
 # Put each existing managed tool directory on PATH. mise's shims and
-# ~/.local/bin go in front unless already there. Then, as in the login
-# profiles, a ~/.dotfiles/bin already on PATH moves to the front, so its gh
-# identity shim wins over them, and ~/.pi/agent/bin (only Pi's launcher) goes
-# first. Every call gives the same order.
+# ~/.local/bin go in front unless already there. Then a ~/.dotfiles/bin already
+# on PATH moves to the front, so its gh identity shim wins over them, and
+# ~/.pi/agent/bin (only Pi's launcher) goes first. Every call gives the same
+# order.
 prepend_managed_tool_path() {
   local mise_data=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}
   local pi_bin="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/bin" dir
@@ -20,12 +25,14 @@ prepend_managed_tool_path() {
     [[ -d "$dir" && ":$PATH:" != *":$dir:"* ]] || continue
     PATH="$dir${PATH:+:$PATH}"
   done
-  [[ ":$PATH:" != *":$HOME/.dotfiles/bin:"* ]] || _move_to_path_front "$HOME/.dotfiles/bin"
-  [[ ! -d "$pi_bin" ]] || _move_to_path_front "$pi_bin"
+  # macOS's path_helper can list ~/.local/bin after the system directories.
+  [[ "$OSTYPE" != darwin* || ! -d "$HOME/.local/bin" ]] || move_to_path_front "$HOME/.local/bin"
+  [[ ":$PATH:" != *":$HOME/.dotfiles/bin:"* ]] || move_to_path_front "$HOME/.dotfiles/bin"
+  [[ ! -d "$pi_bin" ]] || move_to_path_front "$pi_bin"
   export PATH
 }
 
-_move_to_path_front() {
+move_to_path_front() {
   PATH=":$PATH:"
   PATH=${PATH//":$1:"/:}
   PATH=${PATH#:}

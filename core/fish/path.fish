@@ -1,4 +1,4 @@
-# PATH, in the order the zsh and bash startup files use.
+# PATH, in the shared order that libexec/lib/tool-path.sh describes.
 
 # Move the given directories to the front of PATH, keeping their order and
 # dropping any that do not exist. Entries for the current directory are removed.

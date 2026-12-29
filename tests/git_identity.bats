@@ -541,6 +541,7 @@ EOF
   local profile="$REPO_ROOT/core/shell/bash_profile.symlink"
   [ -f "$profile" ]
   mkdir -p "$HOME/.dotfiles/bin"
+  ln -s "$REPO_ROOT/libexec" "$HOME/.dotfiles/libexec"
   cp "$profile" "$HOME/.bash_profile"
   run env -i HOME="$HOME" /bin/bash -lc 'printf "%s\n" "$PATH"'
   [ "$status" -eq 0 ]
@@ -553,6 +554,7 @@ EOF
 
 @test "bash_profile preserves an existing real ~/.profile" {
   mkdir -p "$HOME/.dotfiles/bin"
+  ln -s "$REPO_ROOT/libexec" "$HOME/.dotfiles/libexec"
   cp "$REPO_ROOT/core/shell/bash_profile.symlink" "$HOME/.bash_profile"
   cat >"$HOME/.profile" <<'EOF'
 export EXISTING_PROFILE_RAN=yes

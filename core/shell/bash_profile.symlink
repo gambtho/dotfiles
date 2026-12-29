@@ -27,25 +27,15 @@ if [ -f "$HOME/.bash_profile.local" ]; then
   . "$HOME/.bash_profile.local"
 fi
 
-# On macOS, put the user bin ahead of system tools even when path_helper
-# has already added it later on PATH.
-if [[ "$OSTYPE" == darwin* && -d "$HOME/.local/bin" ]]; then
-  PATH=":$PATH:"
-  PATH="${PATH//":$HOME/.local/bin:"/:}"
-  PATH="${PATH#:}"
-  PATH="${PATH%:}"
-  PATH="$HOME/.local/bin${PATH:+:$PATH}"
-fi
-
-# Move the dotfiles bin to the front even when ~/.profile already added it, so
-# the gh identity shim also wins over a mise shim.
-PATH=":$PATH:"
-PATH="${PATH//":$HOME/.dotfiles/bin:"/:}"
-PATH="${PATH#:}"
-PATH="${PATH%:}"
-PATH="$HOME/.dotfiles/bin${PATH:+:$PATH}"
-# A managed Pi must win over an npm copy (including one supplied by mise).
-if [ -d "$HOME/.pi/agent/bin" ]; then
-  PATH="$HOME/.pi/agent/bin:$PATH"
+# Put the managed directories first, in the shared order. The dotfiles bin goes
+# on PATH even when nothing added it, so the gh identity shim also wins over a
+# mise shim. The subshell keeps the library's functions out of this shell.
+if [ -r "$HOME/.dotfiles/libexec/lib/tool-path.sh" ]; then
+  PATH="$(
+    . "$HOME/.dotfiles/libexec/lib/tool-path.sh"
+    move_to_path_front "$HOME/.dotfiles/bin"
+    prepend_managed_tool_path
+    printf '%s' "$PATH"
+  )"
 fi
 export PATH

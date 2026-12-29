@@ -259,7 +259,7 @@ EOF
   grep -Fxq 'RuntimeMaxUse=100M' "$journal"
   printf 'SystemMaxUse=512M\n' >>"$journal"
   [ -f "$home/.config/systemd/user/worker-vm-maintenance.timer" ]
-  grep -Fq 'Environment=PATH=%h/.local/share/mise/shims' "$home/.config/systemd/user/worker-vm-maintenance.service"
+  grep -Fq 'Environment=PATH=%h/.local/bin:%h/.local/share/mise/shims:' "$home/.config/systemd/user/worker-vm-maintenance.service"
   [ ! -e "$root/etc/systemd/system/worker-heavy.slice" ]
   bash "$SRC/configure-system.sh" --root "$root" --home "$home" --user worker --profile heavy
   [ -f "$root/etc/systemd/system/worker-heavy.slice" ]
