@@ -59,6 +59,26 @@ To give your user a folder back, name it, such as `xdg-pictures`, or `~/.ssh:ro`
 flatpak override --user --filesystem='~/.ssh:ro' com.nomachine.nxplayer
 ```
 
+## Dropbox
+
+Choose the `sync` group. It installs Dropbox from the AUR, which often trails Dropbox's own releases, and `dolphin-plugins`, which brings in Dolphin itself on a desktop without it. The Flathub app is newer, but when this was written its start-at-login setting didn't work and it sometimes stopped syncing after a restart.
+
+1. Before you first open Dropbox, stop it from updating itself outside pacman. This replaces its download folder with one it can't write to:
+
+   ```bash
+   rm -rf ~/.dropbox-dist && install -dm0 ~/.dropbox-dist
+   ```
+
+2. Open Dropbox from the app menu and sign in. If it warns about an unsupported location, choose **Don't ask again**.
+3. In its preferences, turn on **Start Dropbox on system startup**. Leave the package's systemd services off, or Dropbox can start twice.
+4. For sync status and Dropbox actions in Dolphin, tick **Dropbox** under **Configure Dolphin → Context Menu**, then restart Dolphin.
+
+Dropbox syncs through its servers without any firewall change. To also sync directly between your own machines, allow its port. With `ufw` and the `ufw-extras` package, this accepts connections from every network the machine joins:
+
+```bash
+sudo ufw allow Dropbox
+```
+
 ## Menu entries
 
 Save a file like this as `~/.local/share/applications/pyfa.desktop`, with the full path to your home folder. Make one each for EVE and jEveAssets the same way; for EVE, put `env WINEPREFIX=... PROTONPATH=...` before `umu-run`.
