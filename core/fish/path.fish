@@ -18,7 +18,7 @@ end
 # moving what is there. Each goes after $DOTFILES/bin, ahead of the directories
 # that follow it in the order and of the system's.
 function __dotfiles_path_fill
-    set -l system /opt/homebrew/bin /opt/homebrew/sbin /usr/local/bin /usr/local/sbin /usr/bin /usr/sbin /bin /sbin
+    set -l system /opt/homebrew/bin /opt/homebrew/sbin /usr/local/bin /usr/local/sbin /usr/bin /usr/sbin /bin /sbin /snap/bin
     while set -q argv[1]
         set -l dir $argv[1]
         set -e argv[1]

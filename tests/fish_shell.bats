@@ -52,6 +52,7 @@ run_fish() {
   done <<CASES
 $REPO_ROOT/bin:/usr/bin:/bin $REPO_ROOT/bin:$pi:$bin:$shims:/usr/bin:/bin
 $REPO_ROOT/bin $REPO_ROOT/bin:$pi:$bin:$shims
+$REPO_ROOT/bin:/snap/bin $REPO_ROOT/bin:$pi:$bin:$shims:/snap/bin
 $venv:$REPO_ROOT/bin:/usr/bin:/bin $venv:$REPO_ROOT/bin:$pi:$bin:$shims:/usr/bin:/bin
 $REPO_ROOT/bin:$bin:/usr/bin:/bin $REPO_ROOT/bin:$pi:$bin:$shims:/usr/bin:/bin
 $REPO_ROOT/bin:$venv:$bin:/usr/bin $REPO_ROOT/bin:$venv:$pi:$bin:$shims:/usr/bin
