@@ -29,11 +29,34 @@ run_fish() {
   [[ ":$output:" != *":.:"* ]]
 }
 
-@test "a child fish keeps the PATH order it inherits" {
-  mkdir -p "$HOME/.local/bin" "$HOME/venv/bin"
-  FISH_PATH="$HOME/venv/bin:$REPO_ROOT/bin:/usr/bin:/bin" run_fish -c 'string join : $PATH'
-  [ "$status" -eq 0 ]
-  [[ "$output:" == "$HOME/venv/bin:$REPO_ROOT/bin:/usr/bin:/bin:"* ]]
+@test "a child fish keeps the PATH order it inherits and adds only what is missing" {
+  local pi="$HOME/.pi/agent/bin" bin="$HOME/.local/bin" shims="$HOME/.local/share/mise/shims" venv="$HOME/venv/bin"
+  local given expected dir
+  mkdir -p "$pi" "$bin" "$shims" "$venv"
+  printf '#!/bin/sh\n' | tee "$pi/pi" >"$shims/node"
+  chmod +x "$pi/pi" "$shims/node"
+  while read -r given expected; do
+    FISH_PATH="$given" run_fish -c 'string join : $PATH; command -s pi node'
+    [ "$status" -eq 0 ]
+    [[ "${lines[0]}:" == "$expected:"* ]] || {
+      printf 'from %s: %s\n' "$given" "$output"
+      return 1
+    }
+    [ "${lines[1]}" = "$pi/pi" ]
+    [ "${lines[2]}" = "$shims/node" ]
+    # Only existing directories, each once.
+    for dir in /usr/local/bin /usr/local/sbin; do
+      [[ ! -d "$dir" || ":${lines[0]}:" == *":$dir:"* ]]
+    done
+    [ -z "$(tr : '\n' <<<"${lines[0]}" | sort | uniq -d)" ]
+  done <<CASES
+$REPO_ROOT/bin:/usr/bin:/bin $REPO_ROOT/bin:$pi:$bin:$shims:/usr/bin:/bin
+$REPO_ROOT/bin $REPO_ROOT/bin:$pi:$bin:$shims
+$venv:$REPO_ROOT/bin:/usr/bin:/bin $venv:$REPO_ROOT/bin:$pi:$bin:$shims:/usr/bin:/bin
+$REPO_ROOT/bin:$bin:/usr/bin:/bin $REPO_ROOT/bin:$pi:$bin:$shims:/usr/bin:/bin
+$REPO_ROOT/bin:$venv:$bin:/usr/bin $REPO_ROOT/bin:$venv:$pi:$bin:$shims:/usr/bin
+$venv:$REPO_ROOT/bin:$pi:$bin:$shims:/usr/bin:/bin $venv:$REPO_ROOT/bin:$pi:$bin:$shims:/usr/bin:/bin
+CASES
 }
 
 # An SSH command runs `fish -c`, with neither a login shell nor a prompt.
@@ -474,6 +497,40 @@ run_login_shell() {
       [ "$(cat "$TEST_ROOT/etc-shells")" = /bin/bash ]
     done
   done
+}
+
+@test "the shell step fails on a fish login while the managed config isn't linked" {
+  local directory="$HOME/.config/fish"
+  mkdir -p "$directory"
+  printf 'one\n' >"$directory/config.fish"
+  printf 'two\n' >"$directory/local.fish"
+  run_login_shell Arch /usr/bin/fish work
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"managed config isn't linked"* ]]
+  [ "$(cat "$directory/config.fish")" = one ]
+  [ "$(cat "$directory/local.fish")" = two ]
+
+  # On its own, an existing config.fish becomes local.fish and the link is made.
+  rm "$directory/local.fish"
+  run_login_shell Arch /usr/bin/fish work
+  [ "$status" -eq 0 ]
+  assert_symlink_target "$directory/config.fish" "$REPO_ROOT/core/fish/config.fish"
+  [ "$(cat "$directory/local.fish")" = one ]
+
+  # fish would read another directory than the one that is linked.
+  XDG_CONFIG_HOME="$HOME/elsewhere" run_login_shell Arch /usr/bin/fish work
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"XDG_CONFIG_HOME is $HOME/elsewhere"* ]]
+}
+
+@test "relink names leftover zsh files too, since it removes the same dead links" {
+  ln -s "$REPO_ROOT/core/shell/zshrc.symlink" "$HOME/.zshrc"
+  printf 'export MINE=1\n' >"$HOME/.localrc"
+  run env HOME="$HOME" bash "$REPO_ROOT/libexec/relink"
+  [ "$status" -eq 0 ]
+  [ ! -L "$HOME/.zshrc" ]
+  [[ "$output" == *"no longer read $HOME/.localrc."* ]]
+  [ "$(cat "$HOME/.localrc")" = 'export MINE=1' ]
 }
 
 @test "the shell step removes dead links to the zsh files and names local files it no longer reads" {

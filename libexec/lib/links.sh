@@ -264,6 +264,15 @@ link_fish_config() {
   fi
 }
 
+# Name local zsh files that these dotfiles used to load. They are the person's
+# own, so nothing removes them.
+name_unread_zsh_files() {
+  local root=$1 home=$2 file
+  for file in "$home/.localrc" "$home/.zshenv.local" "$home/.zprofile.local" "$root"/work/*.local.zsh; do
+    [[ ! -e "$file" ]] || log_warning "These dotfiles no longer read $file. Move what you still need to ~/.config/fish/local.fish, then rename the file to stop this warning."
+  done
+}
+
 # Whether config.fish holds settings to keep: not a link to a managed config, in
 # this checkout or another, and not one to the local.fish that loads anyway.
 fish_config_is_yours() {

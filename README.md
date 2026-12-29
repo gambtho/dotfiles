@@ -132,7 +132,9 @@ Put settings for one machine in these files, which Git doesn't track:
 | `~/.config/starship.toml` | Starship, in place of `config/starship.toml` |
 
 Only `~/.config/fish/config.fish` is linked. If you already had one, it became
-`local.fish`; an untouched distro default is backed up instead.
+`local.fish`; an untouched distro default is backed up instead. `local.fish` also loads
+for commands over SSH, so put anything that prints inside `if status is-interactive`:
+other output breaks `scp`, `rsync` and Git.
 
 Git and kubectl shortcuts expand as you type. They live in
 `core/fish/abbreviations.fish`. CI tests against Ubuntu's fish, which is older than the
