@@ -2560,6 +2560,25 @@ test("lane authorizer permits checksums only for the lane's prompt and launch re
   }
 });
 
+test("lane authorizer permits gh help only after plain subcommand names", (t) => {
+  const { worktree } = setupLinkedWorktree(t);
+  for (const command of ["gh --help", "gh pr --help", "gh pr ready --help", "gh pr review -h", "command gh pr close --help"]) {
+    assert.deepEqual(laneCommand(command, worktree), { kind: "allow" }, command);
+  }
+  for (const command of [
+    "gh pr close 99 --comment --help",
+    "gh pr close 99 -c -h",
+    "gh issue close 5 -R other/repo --comment --help",
+    "gh pr comment 99 -R other/repo --body --help",
+    "gh pr review 99 --approve --body --help",
+    "gh api -X DELETE repos/other/repo/git/refs/heads/x -t --help",
+    "command gh pr close 99 --comment --help",
+  ]) {
+    assert.deepEqual(laneCommand(command, worktree), { kind: "defer" }, command);
+    assert.deepEqual(laneUnits([command], worktree, { fullCommand: `true && ${command}` }), { kind: "defer" }, command);
+  }
+});
+
 test("lane authorizer defers checksum programs outside the trusted locations", (t) => {
   const { root, worktree } = setupLinkedWorktree(t);
   const githubOrigin = "https://github.com/example/project.git";
