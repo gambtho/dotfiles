@@ -471,7 +471,7 @@ assert data == {
   [ "$status" -eq 0 ]
   # Its own files, its pins and its library name it; nothing else does.
   [ "$(LC_ALL=C sort <<<"$output" | tr '\n' ' ')" = \
-    "AGENTS.md Makefile config/versions.env libexec/lib/apt-repositories.sh tests/cluster_tools_install.bats tools/lane-worker/README.md tools/lane-worker/cluster-tools.sh " ]
+    "AGENTS.md Makefile README.md config/versions.env libexec/lib/apt-repositories.sh tests/cluster_tools_install.bats tools/lane-worker/README.md tools/lane-worker/cluster-tools.sh " ]
   run grep -n 'cluster-tools' "$REPO_ROOT/Makefile"
   [[ "$output" == *"cluster-tools: ##"* ]]
   [[ "$output" != *"install: "*"cluster-tools"* ]]
