@@ -107,7 +107,7 @@ installs() { sed -n 's/^pacman -S --needed --noconfirm -- //p' "$CALLS" | paste 
   run bash "$REPO_ROOT/libexec/apps" --install
   [ "$status" -eq 0 ]
   [ "$(installs)" = "firefox" ]
-  [[ "$(command grep '^flatpak ' "$CALLS")" == "flatpak remote-add --system --if-not-exists flathub "*$'\n'"flatpak override --system --nofilesystem=~/.ssh com.nomachine.nxplayer"$'\n'"flatpak install --system --noninteractive flathub com.nomachine.nxplayer" ]]
+  [[ "$(command grep '^flatpak ' "$CALLS")" == "flatpak remote-add --system --if-not-exists flathub "*$'\n'"flatpak override --system --nofilesystem=~/.ssh --nofilesystem=xdg-desktop --nofilesystem=xdg-music --nofilesystem=xdg-pictures --nofilesystem=xdg-videos com.nomachine.nxplayer"$'\n'"flatpak install --system --noninteractive flathub com.nomachine.nxplayer" ]]
   : >"$CALLS"
   FLATPAKS=com.nomachine.nxplayer run bash "$REPO_ROOT/libexec/apps" --install
   [ "$status" -eq 0 ]
@@ -116,11 +116,11 @@ installs() { sed -n 's/^pacman -S --needed --noconfirm -- //p' "$CALLS" | paste 
   [ "$status" -eq 1 ]
 }
 
-@test "NoMachine Player is not installed unless its SSH key access is blocked" {
+@test "NoMachine Player is not installed unless its folder access is limited" {
   choose remote
   BROKEN=com.nomachine.nxplayer run bash "$REPO_ROOT/libexec/apps" --install
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Could not keep com.nomachine.nxplayer out of ~/.ssh; skipping it."* ]]
+  [[ "$output" == *"Could not limit the folders com.nomachine.nxplayer can open; skipping it."* ]]
   run command grep 'flatpak install' "$CALLS"
   [ "$status" -eq 1 ]
 }

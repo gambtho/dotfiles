@@ -60,11 +60,13 @@ install_flathub_apps() {
   fi
   sudo flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo </dev/null || return
   for app in "$@"; do
-    # The player asks for the SSH keys. Block that before it can first run; a
-    # person's own --user override still wins.
+    # The player asks for the SSH keys and most home folders. Block what it can
+    # do without before it can first run; a person's own --user override still
+    # wins. Documents stays: the player may keep recordings or connections there.
     if [[ "$app" == com.nomachine.nxplayer ]] &&
-      ! sudo flatpak override --system --nofilesystem='~/.ssh' "$app" </dev/null; then
-      log_warning "Could not keep $app out of ~/.ssh; skipping it."
+      ! sudo flatpak override --system --nofilesystem='~/.ssh' --nofilesystem=xdg-desktop \
+        --nofilesystem=xdg-music --nofilesystem=xdg-pictures --nofilesystem=xdg-videos "$app" </dev/null; then
+      log_warning "Could not limit the folders $app can open; skipping it."
       continue
     fi
     flatpak info "$app" >/dev/null 2>&1 && continue
