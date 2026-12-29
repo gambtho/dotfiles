@@ -45,7 +45,7 @@ setup() {
   UNKNOWN_FILE="$CHECKOUT/bin/probe-unknown-$BATS_TEST_NUMBER"
   EMPTY_FILE="$CHECKOUT/bin/probe-empty-$BATS_TEST_NUMBER"
   printf '#!/bin/sh\ntrue\n' >"$DIRECT_SH_FILE"
-  printf '#!  /usr/bin/zsh -f\ntrue\n' >"$SPACED_SHELL_FILE"
+  printf '#!  /bin/bash -e\ntrue\n' >"$SPACED_SHELL_FILE"
   printf '#!/usr/bin/env -S bash -e\ntrue\n' >"$ENV_SPLIT_SHELL_FILE"
   printf '#!/usr/bin/custom-shell\n' >"$CUSTOM_SHELL_FILE"
   printf '#!/usr/bin/env custom-shell\n' >"$ENV_CUSTOM_SHELL_FILE"
@@ -63,7 +63,6 @@ setup() {
   TOOL_INSTALL_FILE="$TOOL_PROBE_DIR/probe-install-$BATS_TEST_NUMBER.sh"
   TOOL_EXEC_FILE="$TOOL_PROBE_DIR/probe-exec-$BATS_TEST_NUMBER"
   TOOL_SUB_FILE="$TOOL_SUB_DIR/probe-$BATS_TEST_NUMBER.sh"
-  TOOL_ZSH_FILE="$TOOL_PROBE_DIR/probe-$BATS_TEST_NUMBER.zsh"
   TOOL_YAML_FILE="$TOOL_PROBE_DIR/probe-$BATS_TEST_NUMBER.yaml"
   TOOL_CONF_FILE="$TOOL_PROBE_DIR/probe-$BATS_TEST_NUMBER.tmux.conf"
   TOOL_UNIT_FILE="$TOOL_PROBE_DIR/probe-$BATS_TEST_NUMBER.service"
@@ -71,7 +70,6 @@ setup() {
   printf '#!/usr/bin/env bash\ntrue\n' >"$TOOL_INSTALL_FILE"
   printf '#!/usr/bin/env bash\ntrue\n' >"$TOOL_EXEC_FILE"
   printf 'probe_lib() { :; }\n' >"$TOOL_SUB_FILE"
-  printf 'export PROBE=1\n' >"$TOOL_ZSH_FILE"
   printf 'defaults: {}\n' >"$TOOL_YAML_FILE"
   printf 'set -g status on\n' >"$TOOL_CONF_FILE"
   printf '[Unit]\nDescription=probe\n' >"$TOOL_UNIT_FILE"
@@ -90,7 +88,7 @@ list_files() {
   [[ "$output" == *"libexec/common.sh"* ]]
   [[ "$output" == *"${UNTRACKED_FILE#"$CHECKOUT/"}"* ]]
   [[ "$output" != *"${IGNORED_FILE#"$CHECKOUT/"}"* ]]
-  [[ "$output" != *"core/shell/zshrc.symlink"* ]]
+  [[ "$output" != *"core/shell/bash_profile.symlink"* ]]
 }
 
 @test "all shipped private shell sources remain in the shell gates" {
@@ -143,24 +141,15 @@ list_files() {
   done
 }
 
-@test "zsh discovery includes shell symlinks and zsh sources" {
-  list_files zsh
-
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"core/shell/zshrc.symlink"* ]]
-  [[ "$output" == *"core/path.zsh"* ]]
-  [[ "$output" != *"bin/dot-install"* ]]
-}
-
 @test "fish discovery covers every fish source and stays out of the other gates" {
   mkdir -p "$CHECKOUT/core/fish/functions"
   printf 'function probe\nend\n' >"$CHECKOUT/core/fish/functions/probe.fish"
   list_files fish
   [ "$status" -eq 0 ]
   [[ "$output" == *"core/fish/functions/probe.fish"* ]]
-  [[ "$output" != *".zsh"* ]]
+  [[ "$output" != *"bin/dot-install"* ]]
   local class
-  for class in bash zsh shellcheck shfmt; do
+  for class in bash shellcheck shfmt; do
     list_files "$class"
     [ "$status" -eq 0 ]
     [[ "$output" != *".fish"* ]]
@@ -252,7 +241,7 @@ list_files() {
   [[ "$output" == *"tests/pi_worktree_guard.bats"* ]]
 
   local class
-  for class in bash shellcheck zsh; do
+  for class in bash shellcheck; do
     list_files "$class"
     [ "$status" -eq 0 ]
     [[ "$output" != *".bats"* ]]
@@ -309,7 +298,7 @@ list_files() {
 @test "tools non-shell assets stay out of the bash gates" {
   # Guard against over-widening: this passes both before and after the
   # predicate change, and its job is to fail if the new prefix starts
-  # swallowing .zsh plugins or config data that other consumers own.
+  # swallowing config data that other consumers own.
   #
   # .conf and .service are asserted here because tools/ still ships both
   # kinds; the assertions moved from the retired tools/dev probes.
@@ -317,15 +306,9 @@ list_files() {
   for class in bash shellcheck shfmt; do
     list_files "$class"
     [ "$status" -eq 0 ]
-    [[ "$output" != *"${TOOL_ZSH_FILE#"$CHECKOUT/"}"* ]]
     [[ "$output" != *"${TOOL_YAML_FILE#"$CHECKOUT/"}"* ]]
     [[ "$output" != *"${TOOL_CONF_FILE#"$CHECKOUT/"}"* ]]
     [[ "$output" != *"${TOOL_UNIT_FILE#"$CHECKOUT/"}"* ]]
     [[ "$output" != *"tools/commit.msg.example"* ]]
   done
-
-  list_files zsh
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"${TOOL_ZSH_FILE#"$CHECKOUT/"}"* ]]
-  [[ "$output" != *"${TOOL_SUB_FILE#"$CHECKOUT/"}"* ]]
 }

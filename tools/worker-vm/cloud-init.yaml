@@ -43,7 +43,7 @@ runcmd:
       sudo -H -u "$user" git config --file "$provision_identity" user.name 'Worker Provisioning'
       sudo -H -u "$user" git config --file "$provision_identity" user.email 'worker@localhost'
       sudo -H -u "$user" env GIT_CONFIG_GLOBAL="$provision_identity" bash -c 'cd "$HOME/.dotfiles" && bash libexec/bootstrap --non-interactive --profile server'
-      sudo -H -u "$user" env GIT_CONFIG_GLOBAL="$provision_identity" bash -c 'cd "$HOME/.dotfiles" && bash bin/dot-install'
+      sudo -H -u "$user" env GIT_CONFIG_GLOBAL="$provision_identity" DOTFILES_SET_LOGIN_SHELL=1 bash -c 'cd "$HOME/.dotfiles" && bash bin/dot-install'
       rm -f "$provision_identity" "$home/.gitconfig.local" "$home/.dotfiles/core/git/gitconfig.local.symlink"
       sudo -H -u "$user" bash "$home/.dotfiles/tools/worker-vm/install-claude.sh"
       sudo -H -u "$user" env PATH="$home/.local/bin:/usr/local/bin:/usr/bin:/bin" bash "$home/.dotfiles/tools/lane-worker/install.sh" --apply

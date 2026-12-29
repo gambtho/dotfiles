@@ -82,7 +82,7 @@ make_update_fixture() {
   UPSTREAM="$TEST_ROOT/upstream"
   CHECKOUT="$TEST_ROOT/checkout"
   mkdir -p "$UPSTREAM/bin" "$UPSTREAM/libexec/lib" "$UPSTREAM/core/shell"
-  cp "$REPO_ROOT/core/shell/"{zprofile,bash_profile}.symlink "$UPSTREAM/core/shell/"
+  cp "$REPO_ROOT/core/shell/bash_profile.symlink" "$UPSTREAM/core/shell/"
   git -C "$UPSTREAM" init -q -b main
   cp "$REPO_ROOT/bin/dot-update" "$UPSTREAM/bin/dot-update"
   cp "$REPO_ROOT/libexec/lib/tool-path.sh" "$UPSTREAM/libexec/lib/tool-path.sh"
@@ -149,26 +149,21 @@ write_fixture_installer() {
 
 @test "dot-update tells where to move profile edits and leaves them in place on a non-overlapping update" {
   make_update_fixture
-  local profile
-  for profile in zprofile bash_profile; do
-    ln -s "$CHECKOUT/core/shell/$profile.symlink" "$HOME/.$profile"
-    printf 'export APP_PATH=app\n' >>"$HOME/.$profile"
-  done
+  ln -s "$CHECKOUT/core/shell/bash_profile.symlink" "$HOME/.bash_profile"
+  printf 'export APP_PATH=app\n' >>"$HOME/.bash_profile"
 
   run bash "$CHECKOUT/bin/dot-update" marker
   [ "$status" -eq 37 ]
   [[ "$output" == *'new:<marker>'* ]]
   [ "$(git -C "$CHECKOUT" rev-parse HEAD)" = "$(git -C "$UPSTREAM" rev-parse HEAD)" ]
-  for profile in zprofile bash_profile; do
-    [[ "$output" == *"Move your local lines from ~/.$profile to ~/.$profile.local"* ]]
-    grep -qx 'export APP_PATH=app' "$HOME/.$profile"
-    [ ! -e "$HOME/.$profile.local" ]
-  done
+  [[ "$output" == *"Move your local lines from ~/.bash_profile to ~/.bash_profile.local"* ]]
+  grep -qx 'export APP_PATH=app' "$HOME/.bash_profile"
+  [ ! -e "$HOME/.bash_profile.local" ]
 }
 
 @test "dot-update refuses to pull over an overlapping profile edit or with a staged profile" {
   make_update_fixture
-  local profile=core/shell/zprofile.symlink before
+  local profile=core/shell/bash_profile.symlink before
   before=$(git -C "$CHECKOUT" rev-parse HEAD)
   printf '# upstream edit\n' >>"$UPSTREAM/$profile"
   git -C "$UPSTREAM" commit -qam profile
@@ -178,7 +173,7 @@ write_fixture_installer() {
 
   run bash "$CHECKOUT/bin/dot-update" marker
   [ "$status" -ne 0 ]
-  [[ "$output" == *'Move your local lines from ~/.zprofile to ~/.zprofile.local'* ]]
+  [[ "$output" == *'Move your local lines from ~/.bash_profile to ~/.bash_profile.local'* ]]
   [[ "$output" == *'would be overwritten'* ]]
   [[ "$output" != *'old:<marker>'* && "$output" != *'new:<marker>'* ]]
   [ "$(git -C "$CHECKOUT" rev-parse HEAD)" = "$before" ]
@@ -187,18 +182,18 @@ write_fixture_installer() {
   git -C "$CHECKOUT" add "$profile"
   run bash "$CHECKOUT/bin/dot-update" marker
   [ "$status" -eq 1 ]
-  [[ "$output" == *'Move your local lines from ~/.zprofile to ~/.zprofile.local'* ]]
+  [[ "$output" == *'Move your local lines from ~/.bash_profile to ~/.bash_profile.local'* ]]
   [[ "$output" == *'uncommitted changes'* ]]
   [[ "$output" != *'old:<marker>'* && "$output" != *'new:<marker>'* ]]
   [ "$(git -C "$CHECKOUT" rev-parse HEAD)" = "$before" ]
   [ "$(git -C "$CHECKOUT" diff --cached --name-only)" = "$profile" ]
 
-  tail -n 1 "$CHECKOUT/$profile" >"$HOME/.zprofile.local"
+  tail -n 1 "$CHECKOUT/$profile" >"$HOME/.bash_profile.local"
   git -C "$CHECKOUT" restore --source=HEAD --staged --worktree -- "$profile"
   run bash "$CHECKOUT/bin/dot-update" marker
   [ "$status" -eq 37 ]
   [[ "$output" == *'new:<marker>'* ]]
-  grep -qx '# local edit' "$HOME/.zprofile.local"
+  grep -qx '# local edit' "$HOME/.bash_profile.local"
   grep -qx '# upstream edit' "$CHECKOUT/$profile"
 }
 
@@ -1027,7 +1022,7 @@ CASES
     source "$1/libexec/bootstrap"
     OS=Ubuntu
     sudo() { :; }
-    command_exists() { [[ "$1" == zsh ]]; }
+    command_exists() { false; }
     install_pinned_mise() { return 42; }
     if linux_prep; then
       result=0
@@ -1064,7 +1059,6 @@ CASES
   [[ "$output" == *"$prefix/bin/brew"* ]]
   # Appended, so commands already on PATH (the gh identity shim) keep precedence.
   [[ "$output" == *"PATH=/usr/bin:/bin:$prefix/bin:$prefix/sbin"* ]]
-  grep -Fxq 'install zsh' "$brew_log"
   grep -Fxq 'install mise' "$brew_log"
 }
 
@@ -1110,7 +1104,6 @@ CASES
   export NODES="$XDG_DATA_HOME/mise/installs/node"
   local pin version
   pin=$(awk -F '"' '/^node = / {print $2}' "$REPO_ROOT/config/mise/config.toml")
-  grep -Fq "mise exec node@$pin -- pi" "$REPO_ROOT/core/aliases.zsh"
   grep -Fq "mise exec node@$pin -- pi" "$REPO_ROOT/core/fish/abbreviations.fish"
   mkdir -p "$NODES/$pin/bin" "$HOME/.local/bin"
   touch "$NODES/$pin/bin/node"
@@ -1207,11 +1200,6 @@ CASES
   [ "$status" -ne 0 ]
   [[ "$output" != *"downloaded"* ]]
   [[ "$output" == *"No reviewed Krew artifact for ppc64le"* ]]
-}
-
-@test "work profile puts the Krew bin directory on PATH for interactive shells" {
-  run rg -n 'KREW_ROOT:-\$HOME/\.krew' "$REPO_ROOT/work/path.zsh"
-  [ "$status" -eq 0 ]
 }
 
 @test "runtimes installed by mise are visible to later install phases" {

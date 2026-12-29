@@ -165,21 +165,21 @@ CASES
 }
 
 @test "relink replaces a different symlink" {
-  ln -s "$TEST_ROOT/old" "$HOME/.zshrc"
+  ln -s "$TEST_ROOT/old" "$HOME/.bash_profile"
 
   run env HOME="$HOME" bash "$REPO_ROOT/libexec/relink"
 
   [ "$status" -eq 0 ]
-  assert_symlink_target "$HOME/.zshrc" "$REPO_ROOT/core/shell/zshrc.symlink"
+  assert_symlink_target "$HOME/.bash_profile" "$REPO_ROOT/core/shell/bash_profile.symlink"
 }
 
 @test "relink preserves and reports a real-file conflict" {
-  printf 'local\n' >"$HOME/.zshrc"
+  printf 'local\n' >"$HOME/.bash_profile"
 
   run env HOME="$HOME" bash "$REPO_ROOT/libexec/relink"
 
   [ "$status" -ne 0 ]
-  [ "$(cat "$HOME/.zshrc")" = local ]
+  [ "$(cat "$HOME/.bash_profile")" = local ]
   [[ "$output" == *"left UNLINKED"* ]]
 }
 
@@ -192,7 +192,7 @@ CASES
   mkdir -p "$fixture/archived/core"
   mkdir -p "$fixture/.git/core"
 
-  printf 'zshrc\n' >"$fixture/core/shell/zshrc.symlink"
+  printf 'bash_profile\n' >"$fixture/core/shell/bash_profile.symlink"
   printf 'spaced\n' >"$fixture/dir with spaces/tool.symlink"
   printf 'archived\n' >"$fixture/archived/core/should-not-appear.symlink"
   printf 'git\n' >"$fixture/.git/core/should-not-appear.symlink"
@@ -205,7 +205,7 @@ CASES
   local joined
   joined=$(printf '%s\n' "${pairs[@]}")
 
-  [[ "$joined" == *"$fixture/core/shell/zshrc.symlink"$'\t'"$HOME/.zshrc"* ]]
+  [[ "$joined" == *"$fixture/core/shell/bash_profile.symlink"$'\t'"$HOME/.bash_profile"* ]]
   [[ "$joined" == *"$fixture/dir with spaces/tool.symlink"$'\t'"$HOME/.tool"* ]]
   [[ "$joined" == *"$fixture/config/nvim"$'\t'"$HOME/.config/nvim"* ]]
   [[ "$joined" == *"$fixture/config/tool with spaces"$'\t'"$HOME/.config/tool with spaces"* ]]
@@ -217,22 +217,22 @@ CASES
   local fixture="$TEST_ROOT/fixture" nested
   mkdir -p "$fixture/core" "$fixture/.git"
   cp -R "$REPO_ROOT/libexec" "$fixture/"
-  printf 'main\n' >"$fixture/core/zshrc.symlink"
+  printf 'main\n' >"$fixture/core/bash_profile.symlink"
   # A worktree has a .git file, a clone a .git directory; neither place is special.
   for nested in .claude/worktrees/one "other place/two"; do
     mkdir -p "$fixture/$nested/core"
-    printf 'nested\n' | tee "$fixture/$nested/core/zshrc.symlink" >"$fixture/$nested/core/retired.symlink"
+    printf 'nested\n' | tee "$fixture/$nested/core/bash_profile.symlink" >"$fixture/$nested/core/retired.symlink"
   done
   printf 'gitdir: elsewhere\n' >"$fixture/.claude/worktrees/one/.git"
   mkdir "$fixture/other place/two/.git"
-  ln -s "$fixture/.claude/worktrees/one/core/zshrc.symlink" "$HOME/.zshrc"
+  ln -s "$fixture/.claude/worktrees/one/core/bash_profile.symlink" "$HOME/.bash_profile"
   # Only the worktree has this one, so there is nothing to repair it with.
   ln -s "$fixture/.claude/worktrees/one/core/retired.symlink" "$HOME/.retired"
   ln -s "$TEST_ROOT/elsewhere" "$HOME/.unrelated"
   mkdir -p "$fixture/config/app" "$fixture/config/clone/.git"
 
   run env HOME="$HOME" bash "$fixture/libexec/relink"
-  assert_symlink_target "$HOME/.zshrc" "$fixture/core/zshrc.symlink"
+  assert_symlink_target "$HOME/.bash_profile" "$fixture/core/bash_profile.symlink"
   [ ! -L "$HOME/.retired" ]
   [ -L "$HOME/.unrelated" ]
   assert_symlink_target "$HOME/.config/app" "$fixture/config/app"

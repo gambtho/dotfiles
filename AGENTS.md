@@ -1,6 +1,6 @@
 # Dotfiles Repository
 
-Personal dotfiles for Linux, macOS, and WSL. Built around fish + Starship + mise, with a small zsh setup for servers and workers.
+Personal dotfiles for Linux, macOS, and WSL. Built around fish + Starship + mise.
 
 ## AI Tool Configuration
 
@@ -71,7 +71,7 @@ The package's prompts dispatch the named agents in `ai/pi/agents/`. Renaming or 
 
 ## Shells
 
-fish (`core/fish/`) is the interactive shell and zsh (`core/shell/`) a plugin-free fallback for servers and workers; both use `config/starship.toml`. Link only `~/.config/fish/config.fish`, never the directory: fish writes its state there. `dot-install` must never change an existing fish or zsh login shell; `make fish-shell` is the explicit switch. CI runs Ubuntu's older fish, so avoid newer-only syntax. Keep the zsh aliases and fish abbreviations in step; `tests/fish_shell.bats` checks both the policy and the names.
+fish (`core/fish/`) is the only configured interactive shell, with the prompt in `config/starship.toml`; `core/shell/bash_profile.symlink` is the login fallback for Bash. Do not add zsh configuration. Link only `~/.config/fish/config.fish`, never the directory: fish writes its state there. `dot-install` must not change the login shell: its shell step fails and names `make fish-shell`, the explicit switch. Only the unattended VM setups pass `DOTFILES_SET_LOGIN_SHELL=1`, which never replaces zsh. CI runs Ubuntu's older fish, so avoid newer-only syntax. `tests/fish_shell.bats` checks the policy.
 
 ## Optional desktop apps
 

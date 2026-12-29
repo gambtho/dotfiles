@@ -289,7 +289,7 @@ link_managed_pairs() {
   converge_github_credentials "$root" "$home" || return
   link_fish_config "$root" "$home" || return
   while IFS= read -r -d '' src && IFS= read -r -d '' dst; do
-    link_managed_file "$src" "$dst" "$mode"
+    link_managed_file "$src" "$dst" "$mode" || return
   done < <(managed_link_pairs "$root" "$home")
 }
 

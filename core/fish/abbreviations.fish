@@ -1,5 +1,5 @@
 # Abbreviations expand in place as you type, so history and the screen show the
-# real command. Names match the zsh aliases.
+# real command.
 
 alias ll='ls -lah'
 type -q nvim; and alias vi=nvim

@@ -1,6 +1,6 @@
 # Unmerged branches, the main branch and any branch checked out in a worktree
 # are kept. Squash-merged branches look unmerged here; git-worktree-gc handles
-# those. Keep in step with gclean in tools/git.plugin.zsh.
+# those.
 function gclean --description 'Prune stale remote branches and delete local branches already merged into main'
     set -l main (git_main_branch)
     test -n "$main"; or return 1

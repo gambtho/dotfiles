@@ -33,7 +33,6 @@ brew "stern"
 brew "watch"
 brew "wget"
 brew "yq"
-brew "zsh"
 # azure-cli was a formula. A Mac that still has it keeps the formula's az until
 # a one-time: brew uninstall --formula azure-cli && brew install --cask azure-cli
 cask "azure-cli"

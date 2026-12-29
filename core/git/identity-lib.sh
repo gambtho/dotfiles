@@ -15,7 +15,7 @@ IDENTITY_DOTFILES_ROOT="${DOTFILES:-$HOME/.dotfiles}"
 
 # The profile recorded by libexec/bootstrap. Read the file directly rather than
 # relying on a shell variable: the pre-push hook and the gh shim run outside
-# any zsh startup, so profiles/*.zsh has not been sourced for them.
+# any interactive shell, whose startup files have not been sourced for them.
 identity_profile() {
   local p=""
   [ -r "$HOME/.dotfiles-profile" ] || return 1

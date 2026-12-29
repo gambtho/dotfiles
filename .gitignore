@@ -45,6 +45,7 @@ config/ghostty/local
 core/git/identity-owners.local
 
 # Machine-local work aliases and environment — employer-specific identifiers
-# never live in tracked files (see work/aliases.local.zsh.example).
+# never live in tracked files (see work/aliases.local.fish.example).
+# Nothing reads the .zsh ones any more, but old copies still hold those values.
 work/*.local.zsh
 work/*.local.fish

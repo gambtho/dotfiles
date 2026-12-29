@@ -401,32 +401,8 @@ install_dotfiles() {
   # shellcheck disable=SC2034  # consumed by the dynamically scoped callee
   local overwrite_all=false backup_all=false skip_all="$NON_INTERACTIVE"
   local -a SKIPPED_DESTINATIONS=()
-  local migrated_zshenv=false
 
-  # Migrate before the generic linker sees .zshenv. Otherwise choosing its
-  # backup policy strands the old file at an arbitrary backup name that the
-  # managed startup file cannot load.
-  if [[ -f "$HOME/.zshenv" && ! -L "$HOME/.zshenv" ]]; then
-    if [[ -e "$HOME/.zshenv.local" || -L "$HOME/.zshenv.local" ]]; then
-      log_error "Cannot migrate $HOME/.zshenv: $HOME/.zshenv.local already exists."
-    fi
-    mv -- "$HOME/.zshenv" "$HOME/.zshenv.local"
-    migrated_zshenv=true
-  fi
-
-  if ! link_managed_pairs "$DOTFILES_ROOT" "$HOME" interactive; then
-    if [[ "$migrated_zshenv" == true && ! -e "$HOME/.zshenv" && ! -L "$HOME/.zshenv" ]]; then
-      mv -- "$HOME/.zshenv.local" "$HOME/.zshenv"
-    fi
-    return 1
-  fi
-  if [[ "$(readlink "$HOME/.zshenv" 2>/dev/null || true)" != "$DOTFILES_ROOT/core/shell/zshenv.symlink" ]]; then
-    if [[ ! -e "$HOME/.zshenv" && ! -L "$HOME/.zshenv" ]]; then
-      mv -- "$HOME/.zshenv.local" "$HOME/.zshenv"
-    fi
-    log_warning "$HOME/.zshenv could not be linked."
-    return 1
-  fi
+  link_managed_pairs "$DOTFILES_ROOT" "$HOME" interactive || return
 
   if [ ${#SKIPPED_DESTINATIONS[@]} -gt 0 ]; then
     log_warning "${#SKIPPED_DESTINATIONS[@]} destination(s) left UNLINKED because a real file or directory occupies them:"
@@ -449,14 +425,6 @@ apt_bootstrap() {
     libssl-dev libreadline-dev zlib1g-dev libyaml-dev || return
 
   sudo install -m 0755 -d /etc/apt/keyrings || return
-
-  if ! command_exists zsh; then
-    log_info "Installing zsh"
-    sudo_apt apt install -y zsh || return
-    log_success "zsh installed"
-  else
-    log_info "zsh already installed"
-  fi
 }
 
 linux_prep() {
@@ -466,11 +434,11 @@ linux_prep() {
     pacman)
       log_info "Skipping APT locale and keyring setup and WSL provisioning on Arch."
       # curl pulls in a zlib provider; don't replace CachyOS's zlib-ng-compat.
-      install_pacman_packages base-devel ca-certificates curl gnupg openssl readline libyaml zsh || return
+      install_pacman_packages base-devel ca-certificates curl gnupg openssl readline libyaml || return
       ;;
     tdnf)
       log_info "Skipping APT locale and keyring setup and WSL provisioning on Azure Linux."
-      install_tdnf_packages ca-certificates curl gawk gzip tar zsh || return
+      install_tdnf_packages ca-certificates curl gawk gzip tar || return
       ;;
     *) return 1 ;;
   esac
@@ -510,14 +478,6 @@ mac_prep() {
     log_success "Homebrew installed"
   else
     log_info "Homebrew already installed"
-  fi
-
-  if ! command_exists zsh; then
-    log_info "Installing zsh"
-    brew install zsh
-    log_success "zsh installed"
-  else
-    log_info "zsh already installed"
   fi
 
   if ! command_exists mise; then

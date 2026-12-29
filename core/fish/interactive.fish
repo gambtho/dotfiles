@@ -29,6 +29,8 @@ if test (uname) = Linux; and isatty stdin; and isatty stderr
     and test -r $DOTFILES/libexec/keyring; and test -x /usr/bin/python3
     function __dotfiles_keyring_startup --on-event fish_prompt
         functions -e __dotfiles_keyring_startup
+        # fish switches Ctrl-Z off for itself; the helper needs it to cancel.
+        stty susp ^Z 2>/dev/null
         /usr/bin/python3 $DOTFILES/libexec/keyring startup
     end
 end

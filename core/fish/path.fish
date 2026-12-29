@@ -43,7 +43,7 @@ if status is-login; or status is-interactive; or not contains -- $DOTFILES/bin $
     __dotfiles_path_prepend $dirs $HOME/.cargo/bin $PNPM_HOME \
         $HOME/.bun/bin $HOME/.opencode/bin $HOME/.fly/bin
 
-    for dir in /usr/local/go/bin $GOPATH/bin
+    for dir in /usr/local/bin /usr/local/sbin /usr/local/go/bin $GOPATH/bin
         test -d $dir; and not contains -- $dir $PATH; and set -gxa PATH $dir
     end
 end

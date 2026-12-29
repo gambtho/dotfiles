@@ -16,7 +16,7 @@ setup() {
     linux_prep
   ' _ "$REPO_ROOT"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"tdnf install -y ca-certificates curl gawk gzip tar zsh"* ]]
+  [[ "$output" == *"tdnf install -y ca-certificates curl gawk gzip tar"* ]]
   [[ "$output" == *"mise: $HOME/.local/bin/mise"* ]]
   [[ "$output" != *apt-get* && "$output" != *pacman* ]]
 }
