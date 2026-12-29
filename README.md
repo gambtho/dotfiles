@@ -94,7 +94,7 @@ printf '%s\n' gaming printing > ~/.dotfiles-apps
 | Group | Installs |
 |---|---|
 | `browser` | Firefox |
-| `chat` | Telegram |
+| `chat` | Slack and Telegram |
 | `documents` | Pandoc and XeLaTeX for building PDFs, with a fallback font for Chinese and Japanese |
 | `eve` | What EVE Online, pyfa and jEveAssets need to run; see [the guide](docs/guides/optional-apps.md) |
 | `gaming` | Steam, CachyOS's Proton and `umu-launcher` |
@@ -107,7 +107,7 @@ printf '%s\n' gaming printing > ~/.dotfiles-apps
 installed, the installer warns and carries on. Removing a group from the file doesn't
 uninstall it.
 
-Zoom comes from the AUR. Plain Arch needs its `multilib` repository for Steam and has no
+Zoom and Slack come from the AUR. Plain Arch needs its `multilib` repository for Steam and has no
 `proton-cachyos-slr` of its own. The `printing` group also starts `cups` and
 `avahi-daemon`; to keep one off, mask it.
 
