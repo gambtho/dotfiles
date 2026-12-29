@@ -744,6 +744,28 @@ SCRIPT
   [[ "$output" == *"$TEST_ROOT/default-xdg/pi/web-search.json"* ]]
 }
 
+@test "installed lane permissions load their modules from the repository" {
+  stub_existing_pi
+  run env HOME="$HOME" PATH="$PATH" PI_VERSION="$PI_VERSION" bash "$REPO_ROOT/ai/pi/install.sh"
+  [ "$status" -eq 0 ]
+
+  # Pi loads every linked file as an extension, so the modules must stay unlinked.
+  [ ! -e "$HOME/.pi/agent/extensions/lane-permissions" ]
+  for module in "$REPO_ROOT"/ai/pi/extensions/lane-permissions/*.ts; do
+    [ ! -e "$HOME/.pi/agent/extensions/${module##*/}" ]
+  done
+
+  run "$REAL_NODE" --input-type=module -e '
+    const [loader, cwd, agentDir] = process.argv.slice(1);
+    const { discoverAndLoadExtensions } = await import(loader);
+    const { extensions, errors } = await discoverAndLoadExtensions([], cwd, agentDir);
+    console.log(JSON.stringify(errors));
+    const loaded = extensions.filter(({ path }) => path.endsWith("/lane-permissions.ts"));
+    process.exit(errors.length === 0 && loaded.length === 1 && loaded[0].handlers.has("tool_call") ? 0 : 1);
+  ' "$HOST_ROOT/dist/core/extensions/loader.js" "$TEST_ROOT" "$HOME/.pi/agent"
+  [ "$status" -eq 0 ]
+}
+
 @test "Pi installer publishes mutable files and individual authored links" {
   export PI_VERSION
   stub_existing_pi
