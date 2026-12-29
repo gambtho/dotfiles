@@ -31,43 +31,20 @@ fi
 # Provisioning handles its own drop-in and checks for an active service below.
 DOTFILES_REX_PROVISIONING=1 bash "$DOTFILES_ROOT/bin/dot-install"
 
-# shellcheck source=libexec/lib/artifacts.sh
-source "$DOTFILES_ROOT/libexec/lib/artifacts.sh"
-# shellcheck source=config/versions.env
-source "$DOTFILES_ROOT/config/versions.env"
+# shellcheck source=libexec/lib/vm-setup.sh
+source "$DOTFILES_ROOT/libexec/lib/vm-setup.sh"
 
-# Claude Code runs the coordinator sessions. Full machines no longer install it
-# (ai/README.md); this box exists to run it. Its
-# official installer is unpinned, and Claude Code updates itself afterwards.
-if [[ ! -x "$HOME/.local/bin/claude" ]]; then
-  ALLOW_REMOTE_INSTALLERS=1 run_remote_installer https://claude.ai/install.sh bash
-  [[ -x "$HOME/.local/bin/claude" ]] || {
-    printf '%s\n' 'provision.sh: the Claude Code installer did not leave ~/.local/bin/claude.' >&2
-    exit 1
-  }
-fi
-
-# dot-install runs before Claude exists on a first boot, so revisit the Claude
-# phase after the native installer has made it available.
-bash "$DOTFILES_ROOT/ai/claude/install.sh"
+# Claude Code runs the coordinator sessions. dot-install ran before it existed
+# on a first boot, so this also covers dot-install's Claude phase.
+install_claude_code
 
 # uv installs lanes later (make coordinator-lanes), once GitHub is signed in.
-# Pinned and digest-checked, like the other release downloads.
 if [[ ! -x "$HOME/.local/bin/uv" ]]; then
-  case "$(uname -m)" in
-    x86_64) uv_target=x86_64-unknown-linux-gnu uv_sha256=$UV_LINUX_X86_64_SHA256 ;;
-    aarch64 | arm64) uv_target=aarch64-unknown-linux-gnu uv_sha256=$UV_LINUX_AARCH64_SHA256 ;;
-    *)
-      printf 'provision.sh: no uv build for %s.\n' "$(uname -m)" >&2
-      exit 1
-      ;;
-  esac
   uv_stage=$(mktemp -d)
-  download_verified_artifact "$UV_RELEASE_BASE/uv-$uv_target.tar.gz" "$uv_sha256" "$uv_stage/uv.tar.gz"
-  tar -xzf "$uv_stage/uv.tar.gz" -C "$uv_stage"
+  unpack_pinned_uv "$uv_stage"
   mkdir -p "$HOME/.local/bin"
   for uv_tool in uvx uv; do
-    publish_staged_file "$uv_stage/uv-$uv_target/$uv_tool" "$HOME/.local/bin/$uv_tool"
+    publish_staged_file "$uv_stage/$uv_tool" "$HOME/.local/bin/$uv_tool"
   done
   rm -rf -- "$uv_stage"
 fi
@@ -75,23 +52,17 @@ fi
 # The shared installer replaces only the pinned binary. A running service keeps
 # its old process and is restarted later through make rex-restart.
 # cloud-init has already enabled lingering for the user manager.
-unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 bash "$DOTFILES_ROOT/libexec/rex" install
 rex_service_active=false
 if systemctl --user is-active --quiet rex.service; then
   rex_service_active=true
 fi
 
-# Put coordinator options in place before Rex writes and loads its generated
-# unit, so even the first socket activation sees the reviewed configuration.
-mkdir -p "$unit_dir/rex.service.d"
-rex_dropin="$unit_dir/rex.service.d/50-coordinator-vm.conf"
-if [[ "$rex_service_active" == true ]] &&
-  ! cmp -s "$DOTFILES_ROOT/tools/coordinator-vm/rex.service.conf" "$rex_dropin"; then
+if [[ "$rex_service_active" == true ]] && ! rex_drop_in_is_current coordinator-vm; then
   printf '%s\n' 'provision.sh: Rex is active and its drop-in changed; stop or move its coordinators before updating it.' >&2
   exit 1
 fi
-install -m 0644 "$DOTFILES_ROOT/tools/coordinator-vm/rex.service.conf" "$rex_dropin"
+install_rex_drop_in coordinator-vm
 if [[ "$rex_service_active" != true ]]; then
   "$HOME/.local/bin/rex" server install
 fi

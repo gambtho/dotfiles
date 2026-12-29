@@ -650,6 +650,27 @@ class LaneEvidenceTests(unittest.TestCase):
         self.assertEqual([path.name for path in automation.recent_activity(self.home, now)], ['new.md'])
 
 
+class PackageChangeTests(unittest.TestCase):
+    def test_pinned_packages_are_found_without_their_version(self):
+        with tempfile.TemporaryDirectory() as temp:
+            agent = Path(temp) / 'agent'
+            evidence = Path(temp) / 'evidence'
+            evidence.mkdir()
+            for name in ('@scope/pinned', 'plain'):
+                root = agent / 'npm/node_modules' / name
+                root.mkdir(parents=True)
+                (root / 'package.json').write_text('{"version": "9.8.7"}')
+            (agent / 'settings.json').write_text(
+                json.dumps({'packages': ['npm:@scope/pinned@9.8.7', 'npm:plain']}))
+            with (mock.patch.object(automation, 'PI_AGENT', agent),
+                  mock.patch.object(automation, 'observe', return_value='9.9.9\n') as observe):
+                automation.gather_package_changes(evidence)
+            report = (evidence / 'pi-packages.md').read_text()
+        self.assertIn('## @scope/pinned\nInstalled 9.8.7; registry 9.9.9', report)
+        self.assertIn('## plain\nInstalled 9.8.7; registry 9.9.9', report)
+        self.assertEqual(observe.call_args_list[0].args[0], ['npm', 'view', '@scope/pinned', 'version'])
+
+
 class RepositoryTests(unittest.TestCase):
     def test_public_reports_are_not_gitignored(self):
         for profile in (HEALTH, automation.PROFILES['tooling-radar']):

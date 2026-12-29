@@ -8,6 +8,6 @@
 # The default slug uses the stock ~/.config/gh and ~/.gitconfig.local. Any other
 # slug requires ~/.gitconfig.<slug> and ~/.gh-<slug>.
 #
-# Adding an owner here also requires an includeIf block in gitconfig.symlink;
-# tests/git_identity.bats asserts the two agree as owner+slug pairs.
+# After adding an owner, run `make relink`: it writes the matching includeIf
+# blocks to ~/.gitconfig.identity-routes.
 gambtho default

@@ -19,6 +19,17 @@ install_pacman_packages() {
   sudo pacman -Syu --needed --noconfirm -- "$@"
 }
 
+arch_aur_helper() {
+  local helper
+  for helper in paru yay; do
+    if command -v "$helper" >/dev/null; then
+      printf '%s\n' "$helper"
+      return
+    fi
+  done
+  return 1
+}
+
 install_arch_aur_package() {
   local package="$1" helper
   if pacman -Si -- "$package" >/dev/null 2>&1; then
@@ -28,12 +39,17 @@ install_arch_aur_package() {
     return
   fi
   if ((EUID != 0)); then
-    for helper in paru yay; do
-      if command -v "$helper" >/dev/null; then
-        "$helper" -S --needed --noconfirm -- "$package"
-        return
-      fi
-    done
+    # CachyOS has paru in its repositories; Arch itself doesn't. Upgrade with it:
+    # work setup can get here after a failed upgrade, or without one.
+    if ! arch_aur_helper >/dev/null && ! pacman -Q -- "$package" >/dev/null 2>&1 &&
+      pacman -Si -- paru >/dev/null 2>&1; then
+      log_info "Upgrading the system and installing paru to build AUR packages."
+      install_pacman_packages paru || log_warning "Could not install paru."
+    fi
+    if helper=$(arch_aur_helper); then
+      "$helper" -S --needed --noconfirm -- "$package"
+      return
+    fi
   fi
   pacman -Q -- "$package" >/dev/null 2>&1 && return 0
   log_warning "Skipping $package (AUR): as a non-root user, run paru -S $package or yay -S $package with an installed helper."

@@ -11,7 +11,7 @@ setup() {
   : >"$CALLS"
 
   cp "$REPO_ROOT/libexec/rex" "$FIXTURE/libexec/rex" 2>/dev/null || true
-  cp "$REPO_ROOT/libexec/lib/artifacts.sh" "$FIXTURE/libexec/lib/"
+  cp "$REPO_ROOT/libexec/lib/"{artifacts,vm-setup}.sh "$FIXTURE/libexec/lib/"
   cat >"$FIXTURE/config/versions.env" <<'EOF'
 REX_VERSION=1.0.1
 REX_COMMIT=fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0
@@ -168,7 +168,7 @@ run_rex_update_phase() {
   mkdir -p "$FIXTURE/bin"
   cp "$REPO_ROOT/bin/dot-install" "$FIXTURE/bin/"
   : >"$FIXTURE/libexec/common.sh" # No other provisioning phases run in this fixture.
-  cp "$REPO_ROOT/libexec/lib/"{wsl-packages,tool-path}.sh "$FIXTURE/libexec/lib/"
+  cp "$REPO_ROOT/libexec/lib/"{wsl-packages,tool-path,app-groups}.sh "$FIXTURE/libexec/lib/"
   for role in worker-vm coordinator-vm; do
     mkdir -p "$FIXTURE/tools/$role"
     cp "$REPO_ROOT/tools/$role/rex.service.conf" "$FIXTURE/tools/$role/"

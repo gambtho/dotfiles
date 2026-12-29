@@ -67,7 +67,7 @@ Description=Prune age-qualified worker cache and test data
 [Service]
 Type=oneshot
 Nice=10
-Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=%h/.local/bin:%h/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
 ExecStart=%h/.dotfiles/tools/worker-vm/prune.sh --apply
 EOF
 cat >"$unit_home/worker-vm-maintenance.timer" <<'EOF'

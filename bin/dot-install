@@ -8,6 +8,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 DOTFILES_ROOT=$(pwd -P)
 source "$DOTFILES_ROOT/libexec/lib/wsl-packages.sh"
 source "$DOTFILES_ROOT/libexec/lib/tool-path.sh"
+source "$DOTFILES_ROOT/libexec/lib/app-groups.sh"
 
 # ── Phase 1: OS packages ──────────────────────────────────────────────────────
 
@@ -33,16 +34,19 @@ update_homebrew() {
 }
 
 compose_apt_packages() {
-  local platform_file profile_file
+  local -a manifests=("$DOTFILES_ROOT/platforms/linux/packages/base_apt")
 
   case "$OS" in
-    Ubuntu | Debian) platform_file="$DOTFILES_ROOT/platforms/linux/packages/ubuntu_apt" ;;
-    WSL) platform_file="$DOTFILES_ROOT/platforms/linux/packages/wsl_apt" ;;
+    Ubuntu | Debian) ;;
+    WSL) manifests+=("$DOTFILES_ROOT/platforms/linux/packages/wsl_apt") ;;
     *) return 2 ;;
   esac
-  profile_file="$DOTFILES_ROOT/profiles/packages/${PROFILE}_apt"
-  [[ -f "$profile_file" ]] || return 2
-  awk 'NF' "$DOTFILES_ROOT/platforms/linux/packages/base_apt" "$platform_file" "$profile_file" | sort -u
+  case "$PROFILE" in
+    personal | work) manifests+=("$DOTFILES_ROOT/profiles/packages/${PROFILE}_apt") ;;
+    server | worker) ;;
+    *) return 2 ;;
+  esac
+  awk 'NF' "${manifests[@]}" | sort -u
 }
 
 compose_keyring_apt_packages() {
@@ -123,10 +127,11 @@ install_arch_packages() {
   fi
   if [[ "$PROFILE" == personal || "$PROFILE" == work ]]; then
     # A failed AUR build of a desktop app must not stop the rest of the install.
-    for package in 1password claude-desktop; do
+    for package in 1password claude-desktop chatgpt-desktop discord; do
       install_arch_aur_package "$package" || log_warning "Could not install $package; continuing."
     done
   fi
+  install_app_groups
 }
 
 install_azure_linux_packages() {
@@ -211,6 +216,9 @@ setup_package_repositories() {
 }
 
 install_platform_packages() {
+  if [[ "$OS" != Arch && -e "$(app_groups_file)" ]]; then
+    log_info "Skipping app groups: they are only for Arch and CachyOS."
+  fi
   if [[ "$OS" == macOS ]]; then
     update_homebrew
     return
@@ -325,26 +333,6 @@ setup_fonts() {
   fi
 }
 
-# Install the Tokyo Night scheme into Windows Terminal so the terminal matches
-# Neovim's tokyonight-night. WSL only: the script writes
-# settings.json under /mnt/c, which exists nowhere else.
-#
-# The script is idempotent and exits early when the scheme is already applied,
-# so running it on every install is cheap. It is an optional phase because a
-# cosmetic failure -- no Windows Terminal installed, an ambiguous Windows user,
-# a JSONC settings.json it refuses to rewrite -- must not fail the install.
-#
-setup_wt_theme() {
-  local script="$DOTFILES_ROOT/platforms/windows/wt-color-scheme.sh"
-  [ -f "$script" ] || return 0
-  # stdin from /dev/null on purpose. An ambiguous Windows user would otherwise
-  # stop a long install on an interactive menu for a cosmetic choice; closing
-  # stdin takes the script's non-interactive path, which warns and names
-  # $WT_WINDOWS_USER instead. Set that (or run the script by hand) to resolve
-  # it. Single-user machines -- the common case -- never reach this.
-  bash "$script" </dev/null
-}
-
 # ── Phase 7: Work tools (if work profile) ────────────────────────────────────
 
 setup_work() {
@@ -358,27 +346,52 @@ setup_work() {
 
 # ── Phase 8: Platform-specific extras ────────────────────────────────────────
 
+# The packaged D-Bus file starts GNOME Keyring for whoever first asks for a
+# password, even with its units masked. With lingering on, that can be a service
+# running before login, and KWallet then can't take over. A file with the same
+# name in the user's folder comes first; this one makes the request fail instead.
+block_keyring_activation() {
+  local file="${XDG_DATA_HOME:-$HOME/.local/share}/dbus-1/services/org.freedesktop.secrets.service"
+  local content=$'[D-BUS Service]\nName=org.freedesktop.secrets\nExec=/usr/bin/false'
+  if [[ -e "$file" || -L "$file" ]]; then
+    [[ -f "$file" && "$(<"$file")" == "$content" ]] ||
+      log_warning "Left $file as it is, so GNOME Keyring may still replace KWallet. See docs/guides/keyring.md."
+    return 0
+  fi
+  mkdir -p -- "${file%/*}" && printf '%s\n' "$content" >"$file"
+}
+
 # Arch turns on a user socket with the gnome-keyring package. At the next login
 # its service takes the password service from KWallet, and everything saved in
-# KWallet looks missing. Mask it on Plasma, but only while KWallet has the
-# service: if GNOME Keyring already does, it may hold passwords someone needs.
+# KWallet looks missing. Keep it off on Plasma, but only where KWallet is the
+# choice: it has the service, or the socket is already masked. Otherwise GNOME
+# Keyring may hold passwords someone needs.
 keep_kwallet() {
-  local desktop="${XDG_CURRENT_DESKTOP:-}" names owner
+  local desktop="${XDG_CURRENT_DESKTOP:-}" names owner masked=false status=0
   local -a units=(gnome-keyring-daemon.socket gnome-keyring-daemon.service)
   # Over SSH the variable is unset here, but the user manager has the desktop's.
   [[ -n "$desktop" ]] ||
     desktop=$(systemctl --user show-environment 2>/dev/null | sed -n 's/^XDG_CURRENT_DESKTOP=//p') || true
   [[ ":$desktop:" == *:KDE:* ]] || return 0
-  [[ "$(systemctl --user is-enabled "${units[0]}" 2>/dev/null)" != masked ]] || return 0
   names=$(busctl --user --acquired list 2>/dev/null) || return
   owner=$(awk '$1 == "org.freedesktop.secrets" { print $3 }' <<<"$names")
+  [[ "$(systemctl --user is-enabled "${units[0]}" 2>/dev/null)" != masked ]] || masked=true
   case "$owner" in
-    ksecretd | kwalletd*) systemctl --user mask "${units[@]}" ;;
+    ksecretd | kwalletd*)
+      $masked || systemctl --user mask "${units[@]}" || status=1
+      block_keyring_activation || status=1
+      ;;
     gnome-keyring*)
       log_warning "GNOME Keyring is handling saved passwords instead of KWallet, so sign-ins saved in KWallet look missing."
-      log_warning "If you didn't choose that, run this, then log out and back in: systemctl --user mask --now ${units[*]}"
+      if $masked; then
+        block_keyring_activation || return
+        log_warning "Restart the computer to give them back to KWallet. Logging out isn't enough when lingering is on. Passwords saved since login stay in GNOME Keyring."
+      else
+        log_warning "If you didn't choose that, run this, rerun dot-install, then restart the computer: systemctl --user mask ${units[*]}"
+      fi
       ;;
   esac
+  return "$status"
 }
 
 setup_flatpak() {
@@ -511,11 +524,6 @@ main() {
   fi
   if [[ "$PROFILE" != "server" && "$PROFILE" != worker ]]; then
     run_phase optional fonts setup_fonts
-    # Same server exclusion as fonts: a headless box has no Windows Terminal to
-    # theme, and on WSL the two together are what make the terminal match.
-    if [[ "$OS" == "WSL" ]]; then
-      run_phase optional wt-theme setup_wt_theme
-    fi
   fi
   run_phase optional work setup_work
   run_phase optional agent-knowledge setup_agent_knowledge

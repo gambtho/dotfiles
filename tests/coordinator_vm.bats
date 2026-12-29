@@ -280,7 +280,7 @@ make_provision_checkout() {
   mkdir -p "$checkout/tools/coordinator-vm" "$checkout/libexec/lib" "$checkout/bin" "$checkout/core/git" "$checkout/config" "$checkout/ai/claude"
   cp "$SRC/provision.sh" "$SRC/rex.service.conf" "$checkout/tools/coordinator-vm/"
   cp "$REPO_ROOT/libexec/rex" "$checkout/libexec/"
-  cp "$REPO_ROOT/libexec/lib/artifacts.sh" "$checkout/libexec/lib/"
+  cp "$REPO_ROOT/libexec/lib/"{artifacts,vm-setup}.sh "$checkout/libexec/lib/"
   cp "$REPO_ROOT/config/versions.env" "$checkout/config/"
   cat >>"$checkout/config/versions.env" <<'EOF'
 REX_VERSION=1.0.1

@@ -69,10 +69,8 @@ elif [[ ! -L "$target" ]]; then
 fi
 have=""
 [[ -z "$cli" ]] || have=$(cli_version "$cli")
-if [[ "$have" == "$COPILOT_CLI_VERSION" ]]; then
-  echo "Copilot CLI $have is at the pin."
-elif [[ -n "$have" ]] && cli_version_is_newer "$have" "$COPILOT_CLI_VERSION"; then
-  echo "Leaving Copilot CLI $have in place; not downgrading to $COPILOT_CLI_VERSION."
+if [[ -n "$have" ]] && cli_version_is_settled "Copilot CLI" "$have" "$COPILOT_CLI_VERSION"; then
+  :
 elif [[ "${1:-}" == --check ]]; then
   echo "[dry-run] Would install Copilot CLI $COPILOT_CLI_VERSION to $target (installed: ${have:-none})."
 else

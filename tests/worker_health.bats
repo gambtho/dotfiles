@@ -313,6 +313,16 @@ SH
   ! grep -Fq private-value <<<"$output"
 }
 
+@test "a controller-mode worker needs no sign-in" {
+  touch "$HOME/.dotfiles-controller-forge"
+  rm "$AGENT/auth.json"
+  stub_command gh 'exit 1'
+  run env PATH="$STUB_BIN:/usr/bin:/bin" /usr/bin/python3 "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ok pi-auth not needed: the controller supplies model access"* ]]
+  [[ "$output" == *"ok gh-auth not needed: the controller supplies GitHub access"* ]]
+}
+
 @test "missing authored source is not a healthy link" {
   rm "$FIXTURE/ai/pi/extensions/worktree-guard.ts"
 

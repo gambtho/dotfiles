@@ -19,14 +19,11 @@ only warns about linger and never enables it. Units live in the user systemd con
 directory; they invoke the primary checkout, so installation rejects linked worktrees.
 
 To explicitly run cleanup now, use `bash libexec/cache-prune` from the checkout.
-This deletes caches and unused Docker data, including stopped containers and their
-writable layers. It can cause cold builds/downloads, remove offline availability,
-or lose persistent data. **Stopped containers are removed first, then all unused
-named and anonymous local volumes are deleted in the same run.** This includes a
-stopped database's volumes or a `compose down` stack's data when no remaining
-container references them. It never prompts. To opt out of weekly cleanup, disable
-the timer with `systemctl --user disable --now dotfiles-cache-prune.timer` as shown
-above. This stops all weekly cache cleanup, not just Docker.
+This deletes caches, unused Docker images and Docker build cache. It can cause cold
+builds and downloads or remove offline availability. It never deletes Docker volumes
+or containers, and it never prompts. Set `DOTFILES_CACHE_PRUNE_SKIP_DOCKER=1` in the
+service environment to skip Docker only, or disable the timer as shown above to stop
+all weekly cleanup.
 
 | Cache | Native-cleanable allocated size that triggers cleanup | Pinned root |
 |---|---|---|
@@ -51,20 +48,13 @@ and user Go settings, and cannot auto-download a toolchain. Go skips on current-
 
 ## Docker
 
-Docker has no size threshold or age filter: every run with a responsive daemon uses
-`docker system prune -a -f`, then `docker volume prune -a -f`, then
-`docker buildx prune -a -f`. This removes all stopped
-containers (including writable-layer data), unused networks, unused images (not just
-dangling images), and unused build cache, including buildx internal/frontend cache.
-An image used only by a stopped container may be deleted once that container is removed.
-Local images that were never pushed must be rebuilt; running containers are not pruned.
-
-Volume pruning removes **all unused local volumes**, not just anonymous ones.
-"Unused" means no remaining container references the volume, not that its data is
-disposable. Volumes formerly used only by stopped containers become eligible after
-system pruning removes those containers. Volumes referenced by remaining containers
-and bind-mounted host files are not pruned. Volume `-a` requires Docker API 1.42+;
-unsupported versions report a cleanup failure, with no fallback.
+Every run with a responsive daemon uses
+`docker image prune -a -f --filter until=168h`, then
+`docker buildx prune -a -f --filter until=168h`. The first removes images built more
+than a week ago that no container uses, running or stopped; the second removes build
+cache unused for a week. Local images that were never pushed must be rebuilt.
+Containers, volumes and networks are left alone, because a stopped database can hold
+the only copy of its data; remove those by hand.
 
 Docker uses the invoking user's native configuration and environment. The timer does
 not load interactive shell startup files; configure its environment explicitly if
@@ -81,7 +71,7 @@ Docker for observed
 `docker` command lines containing `build`, `buildx` or `compose` words, and for
 `docker-buildx`, `buildx` or `docker-compose` processes. Matching is conservative:
 those words in a `docker exec`/`run` command can also cause a skip. Inspection failures
-skip Docker too. A missing buildx plugin is a cleanup failure after system pruning,
+skip Docker too. A missing buildx plugin is a cleanup failure after image pruning,
 not a successful skip; install buildx to complete all cleanup steps.
 
 ## Safety and results

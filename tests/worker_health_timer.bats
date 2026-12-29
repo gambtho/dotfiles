@@ -77,12 +77,11 @@ setup() {
   [[ "$output" == *"dry-run"* ]]
 }
 
-@test "Make exposes worker health, runtime advisory, and timer entry points" {
-  run make -n -C "$REPO_ROOT" worker-health runtime-advisories worker-health-timer worker-health-timer-check
+@test "Make exposes worker health and timer entry points" {
+  run make -n -C "$REPO_ROOT" worker-health worker-health-timer worker-health-timer-check
 
   [ "$status" -eq 0 ]
   [[ "$output" == *"worker-health.py"* ]]
-  [[ "$output" == *"runtime-advisories.py"* ]]
   [[ "$output" == *"worker-health-timer.sh --apply"* ]]
   [[ "$output" == *"worker-health-timer.sh --check"* ]]
 }

@@ -27,3 +27,15 @@ cli_version_is_newer() {
   done
   return 1
 }
+
+# Succeed, saying why, when version HAVE of LABEL needs no change for pin WANT.
+cli_version_is_settled() {
+  local label=$1 have=$2 want=$3
+  if [[ "$have" == "$want" ]]; then
+    echo "$label $have is at the pin."
+  elif cli_version_is_newer "$have" "$want"; then
+    echo "Leaving $label $have in place; not downgrading to $want."
+  else
+    return 1
+  fi
+}

@@ -13,7 +13,7 @@ run_installer() {
   mkdir -p "$fixture/bin" "$fixture/libexec"
   cp "$REPO_ROOT/bin/dot-install" "$fixture/bin/dot-install"
   mkdir -p "$fixture/libexec/lib"
-  cp "$REPO_ROOT/libexec/lib/wsl-packages.sh" "$REPO_ROOT/libexec/lib/tool-path.sh" "$fixture/libexec/lib/"
+  cp "$REPO_ROOT/libexec/lib/wsl-packages.sh" "$REPO_ROOT/libexec/lib/tool-path.sh" "$REPO_ROOT/libexec/lib/app-groups.sh" "$fixture/libexec/lib/"
   # Execute the real entrypoint, but stop at its first provisioning boundary.
   # Even dropping "$@" at that entrypoint must fail safely, not configure a host.
   cat >"$fixture/libexec/common.sh" <<'SCRIPT'
@@ -86,6 +86,7 @@ make_update_fixture() {
   git -C "$UPSTREAM" init -q -b main
   cp "$REPO_ROOT/bin/dot-update" "$UPSTREAM/bin/dot-update"
   cp "$REPO_ROOT/libexec/lib/tool-path.sh" "$UPSTREAM/libexec/lib/tool-path.sh"
+  cp "$REPO_ROOT/libexec/check-zsh-login" "$UPSTREAM/libexec/"
   write_fixture_installer old
   git -C "$UPSTREAM" add bin libexec core/shell
   git -C "$UPSTREAM" commit -qm old
@@ -107,6 +108,18 @@ write_fixture_installer() {
   [ "$status" -eq 37 ]
   [[ "$output" == *$'new:<--help>\nnew:<two words>\nnew:<>\nnew:<-->\nnew:<-m>' ]]
   [ "$(git -C "$CHECKOUT" rev-parse HEAD)" = "$(git -C "$UPSTREAM" rev-parse HEAD)" ]
+}
+
+@test "dot-update --help prints usage without pulling or installing" {
+  make_update_fixture
+  local before flag
+  before=$(git -C "$CHECKOUT" rev-parse HEAD)
+  for flag in --help -h; do
+    run bash "$CHECKOUT/bin/dot-update" "$flag"
+    [ "$status" -eq 0 ]
+    [[ "$output" == "Usage: dot-update"* ]]
+  done
+  [ "$(git -C "$CHECKOUT" rev-parse HEAD)" = "$before" ]
 }
 
 @test "dot-update stops before pulling or installing on a dirty tree or another branch" {
@@ -187,6 +200,48 @@ write_fixture_installer() {
   [[ "$output" == *'new:<marker>'* ]]
   grep -qx '# local edit' "$HOME/.zprofile.local"
   grep -qx '# upstream edit' "$CHECKOUT/$profile"
+}
+
+@test "a zsh login gets every update except the one that removes the zsh configuration" {
+  make_update_fixture
+  printf 'zsh\n' >"$UPSTREAM/core/shell/zshrc.symlink"
+  git -C "$UPSTREAM" add core/shell
+  git -C "$UPSTREAM" commit -qm zsh
+  git -C "$CHECKOUT" pull -q --ff-only
+  printf '# newer\n' >>"$UPSTREAM/core/shell/zshrc.symlink"
+  git -C "$UPSTREAM" commit -qam "ordinary update"
+  stub_command uname 'echo Linux'
+  stub_command getent 'echo "tester:x:1:1::/home/tester:${LOGIN_SHELL:?}"'
+
+  LOGIN_SHELL=/usr/bin/zsh run bash "$CHECKOUT/bin/dot-update"
+  [ "$status" -eq 37 ]
+
+  git -C "$UPSTREAM" rm -q core/shell/zshrc.symlink
+  git -C "$UPSTREAM" commit -qm "remove zsh"
+  local before
+  before=$(git -C "$CHECKOUT" rev-parse HEAD)
+  LOGIN_SHELL=/usr/bin/zsh run bash "$CHECKOUT/bin/dot-update"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Nothing changed."* && "$output" == *"make -C \"$CHECKOUT\" fish-shell"* ]]
+  [ "$(git -C "$CHECKOUT" rev-parse HEAD)" = "$before" ]
+  [ -e "$CHECKOUT/core/shell/zshrc.symlink" ]
+
+  # macOS keeps the login shell in its own directory service.
+  stub_command uname 'echo Darwin'
+  stub_command dscl 'echo "UserShell: ${LOGIN_SHELL:?}"'
+  LOGIN_SHELL=/bin/zsh run bash "$CHECKOUT/bin/dot-update"
+  [ "$status" -eq 1 ]
+  [ "$(git -C "$CHECKOUT" rev-parse HEAD)" = "$before" ]
+
+  LOGIN_SHELL=/opt/homebrew/bin/fish run bash "$CHECKOUT/bin/dot-update"
+  [ "$status" -eq 37 ]
+  [ ! -e "$CHECKOUT/core/shell/zshrc.symlink" ]
+}
+
+@test "make skills-update checks for a zsh login before it pulls" {
+  run make -n -C "$REPO_ROOT" skills-update
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"libexec/check-zsh-login"*"git pull --ff-only"* ]]
 }
 
 # The bad order seen over plain SSH: the pull removes the files old Claude skill
@@ -472,7 +527,6 @@ run_install_main_for_lane_worker() {
     install_languages() { return 0; }
     setup_neovim() { return 0; }
     setup_fonts() { return 0; }
-    setup_wt_theme() { return 0; }
     setup_work() { return 0; }
     setup_ai() { return 0; }
     bash() { return 0; }
@@ -791,6 +845,67 @@ stub_artifact_bsd_publish() {
   [ "$(cat "$TEST_ROOT/destination")" = staged ]
   run find "$TEST_ROOT/elsewhere" -mindepth 1
   [ -z "$output" ]
+}
+
+@test "a CLI is settled at its pin or newer, never older" {
+  settled() {
+    run bash -c 'source "$1/libexec/lib/cli-version.sh"; cli_version_is_settled Tool "$2" "$3"' _ "$REPO_ROOT" "$@"
+  }
+  settled 1.10.0 1.10.0
+  [ "$status" -eq 0 ]
+  [ "$output" = "Tool 1.10.0 is at the pin." ]
+  settled 1.10.0 1.9.9
+  [ "$status" -eq 0 ]
+  [ "$output" = "Leaving Tool 1.10.0 in place; not downgrading to 1.9.9." ]
+  settled 1.9.9 1.10.0
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+}
+
+publish() {
+  run bash -c 'set -euo pipefail; source "$1/libexec/lib/artifacts.sh"; shift; publish_file "$@"' _ "$REPO_ROOT" "$@"
+}
+
+@test "publish_file replaces a file whole, from a file or stdin, with the mode asked for" {
+  local dir="$TEST_ROOT/publish"
+  mkdir -p "$dir"
+  printf 'old\n' >"$dir/file"
+  chmod 0640 "$dir/file"
+  printf 'new\n' >"$TEST_ROOT/source"
+
+  # Without a mode, an existing file keeps its own.
+  publish "$TEST_ROOT/source" "$dir/file"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$dir/file")" = new ]
+  [ "$(stat -c %a "$dir/file")" = 640 ]
+
+  publish - "$dir/file" 0600 <<<"piped"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$dir/file")" = piped ]
+  [ "$(stat -c %a "$dir/file")" = 600 ]
+
+  # A new file without a mode is private, whatever the umask.
+  (
+    umask 022
+    publish "$TEST_ROOT/source" "$dir/new"
+    [ "$status" -eq 0 ]
+  )
+  [ "$(stat -c %a "$dir/new")" = 600 ]
+  [ "$(ls -A "$dir")" = $'file\nnew' ]
+}
+
+@test "publish_file leaves the destination alone and cleans up when it cannot publish" {
+  local dir="$TEST_ROOT/publish"
+  mkdir -p "$dir/folder"
+  printf 'old\n' >"$dir/file"
+  publish "$TEST_ROOT/missing" "$dir/file" 0644
+  [ "$status" -ne 0 ]
+  [ "$(cat "$dir/file")" = old ]
+  publish "$dir/file" "$dir/folder" 0644
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"refusing to publish over a directory"* ]]
+  [ "$(ls -A "$dir")" = $'file\nfolder' ]
+  [ -z "$(ls -A "$dir/folder")" ]
 }
 
 @test "publish_staged_file refuses a directory destination" {

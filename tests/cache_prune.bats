@@ -48,7 +48,7 @@ case "$*" in
     count=$(grep -c "^system|df$" "$DOCKER_CALLS")
     [[ "${DOCKER_FAIL-}" != "df$count" ]] || { echo "measurement failed" >&2; exit 124; }
     printf "TYPE TOTAL ACTIVE SIZE RECLAIMABLE\nImages 2 1 10MB 5MB\n" ;;
-  "system prune -a -f" | "volume prune -a -f" | "buildx prune -a -f")
+  "image prune -a -f --filter until=168h" | "buildx prune -a -f --filter until=168h")
     [[ "${DOCKER_FAIL-}" != "$1" ]] || { echo "prune failed" >&2; exit 124; }
     printf "Deleted unused data\nTotal reclaimed space: 5MB\n" ;;
   *) echo "unexpected docker arguments" >&2; exit 99 ;;
@@ -375,21 +375,21 @@ clean_count() {
   [ ! -s "$DOCKER_CALLS" ]
 }
 
-@test "Docker prunes exact unused scopes between summary measurements with bounded calls" {
+@test "Docker prunes only old images and build cache between summary measurements with bounded calls" {
   export DOCKER_READY=yes
   run bash "$HELPER"
   [ "$status" -eq 0 ]
-  [ "$(<"$DOCKER_CALLS")" = $'info\nsystem|df\nsystem|prune|-a|-f\nvolume|prune|-a|-f\nbuildx|prune|-a|-f\nsystem|df' ]
+  [ "$(<"$DOCKER_CALLS")" = $'info\nsystem|df\nimage|prune|-a|-f|--filter|until=168h\nbuildx|prune|-a|-f|--filter|until=168h\nsystem|df' ]
   [[ "$output" == *'docker|before: TYPE TOTAL ACTIVE SIZE RECLAIMABLE'* ]]
   [[ "$output" == *'docker|after: Images 2 1 10MB 5MB'* ]]
-  [[ "$output" == *'docker|system prune: Total reclaimed space: 5MB'* ]]
-  [[ "$output" == *'docker|volume prune: Deleted unused data'* ]]
+  [[ "$output" == *'docker|image prune: Total reclaimed space: 5MB'* ]]
   [[ "$output" == *'docker|buildx prune: Deleted unused data'* ]]
   [ "$(clean_count go)$(clean_count uv)$(clean_count npm)" = 111 ]
   grep -Fx -- '--kill-after=5s|10s|docker|info|' "$TIMEOUTS"
   [ "$(grep -Fxc -- '--kill-after=5s|60s|docker|system|df|' "$TIMEOUTS")" -eq 2 ]
-  [ "$(grep -c '^--kill-after=5s|2m|docker|' "$TIMEOUTS")" -eq 3 ]
-  grep -Fx -- '--kill-after=5s|2m|docker|volume|prune|-a|-f|' "$TIMEOUTS"
+  [ "$(grep -c '^--kill-after=5s|2m|docker|' "$TIMEOUTS")" -eq 2 ]
+  # Volumes and stopped containers can hold the only copy of someone's data.
+  if grep -Eq '^(system\|prune|volume|container|rm)' "$DOCKER_CALLS"; then return 1; fi
   if grep -Eq '^TYPE|^Images|^Deleted|^Total' <<<"$output"; then return 1; fi
 }
 
@@ -445,7 +445,7 @@ clean_count() {
   export DOCKER_READY=yes PS_DOCKER=$'node node script build\ndocker docker ps\ndockerd dockerd'
   run bash "$HELPER"
   [ "$status" -eq 0 ]
-  grep -Fx 'system|prune|-a|-f' "$DOCKER_CALLS"
+  grep -Fx 'image|prune|-a|-f|--filter|until=168h' "$DOCKER_CALLS"
 }
 
 @test "Docker process inspection failure skips deletion but allows uv" {
@@ -468,7 +468,7 @@ clean_count() {
 @test "Docker cleanup failure does not retry or omit remaining cleanup and after summary" {
   export DOCKER_READY=yes
   local step
-  for step in system volume buildx; do
+  for step in image buildx; do
     export DOCKER_FAIL="$step"
     : >"$DOCKER_CALLS"
     run bash "$HELPER"
@@ -476,7 +476,7 @@ clean_count() {
     [[ "$output" == *"docker|$step prune: prune failed"* ]]
     [[ "$output" == *'docker|error:'* ]]
     [[ "$output" == *'docker|after:'* ]]
-    [ "$(<"$DOCKER_CALLS")" = $'info\nsystem|df\nsystem|prune|-a|-f\nvolume|prune|-a|-f\nbuildx|prune|-a|-f\nsystem|df' ]
+    [ "$(<"$DOCKER_CALLS")" = $'info\nsystem|df\nimage|prune|-a|-f|--filter|until=168h\nbuildx|prune|-a|-f|--filter|until=168h\nsystem|df' ]
   done
 }
 
@@ -486,14 +486,14 @@ clean_count() {
   [ "$status" -eq 1 ]
   [[ "$output" == *'docker|after: measurement failed'* ]]
   [[ "$output" == *'docker|error:'* ]]
-  grep -Fx 'buildx|prune|-a|-f' "$DOCKER_CALLS"
+  grep -Fx 'buildx|prune|-a|-f|--filter|until=168h' "$DOCKER_CALLS"
 }
 
 @test "earlier cache failure still runs Docker and keeps failure status" {
   export DOCKER_READY=yes FAIL_TOOL=go
   run bash "$HELPER"
   [ "$status" -eq 1 ]
-  grep -Fx 'buildx|prune|-a|-f' "$DOCKER_CALLS"
+  grep -Fx 'buildx|prune|-a|-f|--filter|until=168h' "$DOCKER_CALLS"
   [[ "$output" == *'docker|after:'* ]]
 }
 

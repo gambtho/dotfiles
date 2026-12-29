@@ -392,7 +392,8 @@ def gather_package_changes(evidence: Path) -> None:
     for entry in settings.get("packages", []):
         source = entry["source"] if isinstance(entry, dict) else entry
         if source.startswith("npm:"):
-            package = source.removeprefix("npm:")
+            # Drop a pinned "@version", but keep the "@" that starts a scope.
+            package = re.sub(r"(?<=.)@[^@/]*$", "", source.removeprefix("npm:"))
             root = npm_root / package
             version = "unknown"
             try:

@@ -19,6 +19,7 @@ core/git/gitconfig.local.symlink
 # slug between the dots, so the tracked gitconfig.symlink is not matched.
 core/git/gitconfig.*.symlink
 .dotfiles-profile
+.dotfiles-apps
 .opencode/
 
 # Python runtime artifacts

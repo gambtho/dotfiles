@@ -1,4 +1,4 @@
-.PHONY: install bootstrap update relink ai ai-check skills-update skills-pin lane-worker lane-worker-check rex-restart server-logs runtime-advisories cluster-tools cluster-tools-check codex-sandbox codex-sandbox-check coordinator-lanes automations automations-check automation-run pins pins-check pins-advisories pins-update pi-permission-report macos-defaults check syntax lint test python-test pi-runtime-test pi-security-gate validate
+.PHONY: install bootstrap update relink ai ai-check skills-update skills-pin lane-worker lane-worker-check rex-restart server-logs cluster-tools cluster-tools-check codex-sandbox codex-sandbox-check coordinator-lanes automations automations-check automation-run pins pins-check pins-advisories pins-update pi-permission-report macos-defaults check syntax lint test python-test pi-runtime-test pi-security-gate validate
 
 # ── Main targets ──────────────────────────────────────────────────────────────
 
@@ -29,6 +29,13 @@ fish-shell: ## Make fish this machine's login shell (zsh machines are never swit
 macos-defaults: ## Apply reviewed macOS desktop defaults explicitly
 	bash platforms/macos/set-defaults.sh
 
+.PHONY: apps apps-check
+apps: ## Arch: upgrade, then install the optional app groups listed in ~/.dotfiles-apps
+	bash libexec/apps --install
+
+apps-check: ## Arch: list the optional app groups and what is missing, without changing anything
+	@bash libexec/apps --check
+
 .PHONY: intune-check
 intune-check: ## Report the Intune services and Secret Service on an Arch work machine
 	@bash work/intune.sh --check
@@ -44,7 +51,7 @@ microsoft-corporate-check: ## Report the opt-in Intune, KWallet, password and De
 
 .PHONY: cache-maintenance cache-maintenance-check
 
-cache-maintenance: ## Install and enable weekly native cache pruning on this machine
+cache-maintenance: ## Install and enable weekly cache and unused Docker image pruning on this machine
 	bash tools/cache-maintenance/install.sh --apply
 
 cache-maintenance-check: ## Inspect cache timer and last service result without cleanup
@@ -92,7 +99,7 @@ agent-knowledge-check: ## Inspect private knowledge readiness without filesystem
 agent-knowledge-adopt: ## Explicit stopped-Pi migration of existing private review records
 	bash libexec/agent-knowledge adopt
 
-agent-knowledge-sync: ## Explicit stopped-Pi fast-forward and verified pending publication
+agent-knowledge-sync: ## Explicit stopped-Pi fast-forward from GitHub
 	bash libexec/agent-knowledge sync
 
 # Failures are aggregated rather than aborting the loop: one broken installer
@@ -117,6 +124,7 @@ ai-check: ## Dry-run: show what the AI installers would do
 SKILLS_PIN_FILES = ai/pi/settings.json ai/claude/install.sh
 
 skills-update: ## Shortcut: fast-forward this checkout, then make ai (stop Pi first)
+	bash libexec/check-zsh-login
 	git pull --ff-only
 	$(MAKE) ai
 
@@ -142,9 +150,6 @@ rex-restart: ## Restart Rex only while its lanes/coordinators sessions are idle
 
 worker-health: ## Check this lane worker and safely repair a stopped, missing Pi install
 	python3 tools/lane-worker/worker-health.py
-
-runtime-advisories: ## Read-only scan of local Node and Python copies for published advisories
-	python3 tools/lane-worker/runtime-advisories.py
 
 worker-health-timer: ## Install and enable the 30-minute worker health timer
 	bash tools/lane-worker/worker-health-timer.sh --apply
@@ -193,6 +198,11 @@ pins-update: ## Interactively update managed dependency pins
 
 validate: ## Validate tracked Pi configuration and repository symlinks
 	bash libexec/validate-ai --verbose
+	libexec/pi-agent-permissions --check
+
+.PHONY: pi-agents
+pi-agents: ## Copy the shared read-only permissions into the Pi agents
+	libexec/pi-agent-permissions
 
 pi-permission-report: ## Show last week's Pi permission prompt shapes and trim older logs
 	python3 libexec/pi-permission-report
@@ -228,7 +238,7 @@ python-test:
 	python3 libexec/run-python-tests tests/python --jobs $(JOBS)
 
 pi-runtime-test: ## Exercise selected installed Pi/permission/subagents/LSP packages without paid providers
-	node --test tests/pi_coordinator_guard.test.mjs tests/pi_extension_runtime.test.mjs tests/pi_lane_permissions.test.mjs tests/pi_native_packages.test.mjs tests/pi_settings_publication.test.mjs
+	node --test tests/pi_extension_runtime.test.mjs tests/pi_lane_permissions.test.mjs tests/pi_native_packages.test.mjs tests/pi_settings_publication.test.mjs
 
 .PHONY: rex-pi-state-test
 rex-pi-state-test: ## Verify Pi status transitions against a disposable Rex server

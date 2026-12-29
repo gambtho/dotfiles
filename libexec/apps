@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Install, or report on, the optional app groups chosen in ~/.dotfiles-apps.
+
+set -euo pipefail
+
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/app-groups.sh"
+
+report() {
+  local chosen group package packages missing
+  chosen=$(chosen_app_groups)
+  while IFS= read -r group; do
+    if ! grep -qxF -- "$group" <<<"$chosen"; then
+      printf '%-10s not chosen\n' "$group"
+      continue
+    fi
+    missing=""
+    packages=$(app_group_packages "$group")
+    while IFS= read -r package; do
+      pacman -Q -- "$package" >/dev/null 2>&1 || missing+=" $package"
+    done <<<"$packages"
+    if [[ -n "$missing" ]]; then
+      printf '%-10s chosen, missing:%s\n' "$group" "$missing"
+    else
+      printf '%-10s chosen, installed\n' "$group"
+    fi
+  done < <(available_app_groups)
+  printf 'Choose groups in %s, one per line, then run make apps.\n' "$(app_groups_file)"
+}
+
+main() {
+  case "${1:-}" in
+    --check | --install) ;;
+    *)
+      printf 'Usage: libexec/apps {--check|--install}\n' >&2
+      return 2
+      ;;
+  esac
+  detect_os
+  if [[ "$OS" != Arch ]]; then
+    log_info "App groups are only for Arch and CachyOS; nothing to do."
+    return 0
+  fi
+  if [[ "$1" == --check || -z "$(chosen_app_groups 2>/dev/null)" ]]; then
+    report
+    return
+  fi
+  log_info "Upgrading the system before installing app groups."
+  install_pacman_packages || return
+  install_app_groups
+}
+
+main "$@"

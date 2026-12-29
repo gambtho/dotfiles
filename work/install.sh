@@ -137,6 +137,12 @@ work_main() {
     Ubuntu | Debian | WSL | Arch)
       if command_exists docker; then
         sudo usermod -aG docker "$USER"
+        # Docker's apt packages enable the daemon; Arch leaves that to us. The
+        # socket starts it on first use.
+        if [[ "$OS" == Arch ]]; then
+          sudo systemctl enable --now docker.socket ||
+            log_warning "Could not enable docker.socket; docker commands need: sudo systemctl enable --now docker.socket"
+        fi
       fi
       ;;
     AzureLinux) log_info "Skipping automatic Docker group membership on Azure Linux; see Docker's Linux post-installation steps if needed." ;;

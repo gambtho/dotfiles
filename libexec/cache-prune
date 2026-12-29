@@ -259,14 +259,12 @@ prune_docker() {
     return
   fi
   if ! docker_idle; then return; fi
-  if ! docker_output 'system prune' 2m docker system prune -a -f; then
-    error 'system prune failed (including timeout); no retry'
+  # Only what can be pulled or built again: volumes and stopped containers can
+  # hold the only copy of someone's data, so never prune those here.
+  if ! docker_output 'image prune' 2m docker image prune -a -f --filter until=168h; then
+    error 'image prune failed (including timeout); no retry'
   fi
-  # Remove stopped containers first so their now-unreferenced volumes are eligible.
-  if ! docker_output 'volume prune' 2m docker volume prune -a -f; then
-    error 'volume prune failed (including timeout); no retry'
-  fi
-  if ! docker_output 'buildx prune' 2m docker buildx prune -a -f; then
+  if ! docker_output 'buildx prune' 2m docker buildx prune -a -f --filter until=168h; then
     error 'buildx prune failed (including timeout); no retry'
   fi
   if ! docker_output after 60s docker system df; then

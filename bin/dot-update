@@ -11,6 +11,10 @@ set -euo pipefail
 # rewrite this file.
 main() {
   local here branch status entry profile blocked=false
+  if [[ $# -eq 1 && ("$1" == --help || "$1" == -h) ]]; then
+    printf 'Usage: dot-update [--help|-h]\nFast-forward the dotfiles checkout on main, then run the pulled dot-install.\n'
+    return 0
+  fi
   here=$(dirname "$0")
   branch=$(git -C "$here" symbolic-ref --quiet --short HEAD) || branch=""
   if [[ "$branch" != main ]]; then
@@ -45,6 +49,7 @@ main() {
     echo "dot-update: fix the missing tools above, then rerun. Nothing changed." >&2
     return 1
   fi
+  bash "$here/../libexec/check-zsh-login"
   # Don't stash and reapply profile edits even if the user configured autostash.
   git -C "$here" pull --ff-only --no-autostash
   exec "$(dirname "$0")/dot-install" "$@"

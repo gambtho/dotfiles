@@ -53,23 +53,19 @@ publish_pi_migration_candidate() {
     publish_pi_settings "$candidate" "$destination" "$file_mode" \
       "$kind" "$link_target" "$snapshot_hash" "$identity"
   else
-    atomic_publish_file "$candidate" "$destination" "$file_mode"
+    publish_file "$candidate" "$destination" "$file_mode"
   fi
 }
 
-# rendered is already validated JSON. delete=1 is used only for retired, empty
-# model output (including a recognized dangling link), never for preferences.
+# rendered is already validated JSON.
 publish_pi_migration() {
-  local destination=$1 rendered=$2 file_mode=$3 delete=${4:-0} candidate backup
+  local destination=$1 rendered=$2 file_mode=$3 candidate backup
   if ! pi_migration_unchanged "$destination"; then
     log_warning "Pi configuration changed during migration at $destination; refusing publication."
     return 1
   fi
-  if [[ "$delete" == 0 && "$kind" == file ]] &&
+  if [[ "$kind" == file ]] &&
     [[ "$(jq -cS . "$destination")" == "$(jq -cS . <<<"$rendered")" ]]; then
-    return 0
-  fi
-  if [[ "$delete" == 1 && "$kind" == absent ]]; then
     return 0
   fi
   if [[ "$MODE" == check ]]; then
@@ -78,99 +74,20 @@ publish_pi_migration() {
   fi
   mkdir -p "$(dirname "$destination")"
   if [[ "$snapshot_hash" != absent ]]; then
-    backup=$(backup_regular_contents "$destination" "$destination") || return 1
+    backup=$(backup_regular_contents "$destination") || return 1
   fi
   if ! pi_migration_unchanged "$destination"; then
     log_warning "Pi configuration changed during migration at $destination; refusing publication."
     return 1
   fi
-  if [[ "$delete" == 1 ]]; then
-    rm -- "$destination" || return 1
-  else
-    candidate=$(mktemp "${destination}.candidate.XXXXXX") || return 1
-    if ! printf '%s\n' "$rendered" >"$candidate" ||
-      ! publish_pi_migration_candidate "$candidate" "$destination" "$file_mode"; then
-      rm -f "$candidate"
-      return 1
-    fi
+  candidate=$(mktemp "${destination}.candidate.XXXXXX") || return 1
+  if ! printf '%s\n' "$rendered" >"$candidate" ||
+    ! publish_pi_migration_candidate "$candidate" "$destination" "$file_mode"; then
     rm -f "$candidate"
-  fi
-  log_success "Migrated $destination${backup:+; private backup: $backup}"
-}
-
-retire_astra_override() {
-  local destination=$1 receipt="$PI_AGENT_DIR/dotfiles-migrations.json"
-  local kind link_target snapshot_hash identity rendered delete=0
-  local receipt_kind receipt_target receipt_hash receipt_identity receipt_contents='{}'
-  pi_migration_snapshot "$receipt" || return 1
-  receipt_kind=$kind receipt_target=$link_target receipt_hash=$snapshot_hash receipt_identity=$identity
-  if [[ "$kind" != absent ]]; then
-    receipt_contents=$(jq . "$receipt") || return 1
-    if jq -e '.astraOverrideRetired == true' "$receipt" >/dev/null; then
-      log_info "Astra override retirement already completed; preserving later overrides at $destination"
-      return 0
-    fi
-    jq -e 'has("astraOverrideRetired") | not' "$receipt" >/dev/null || {
-      log_warning "Invalid Astra retirement receipt at $receipt"
-      return 1
-    }
-  fi
-  pi_migration_snapshot "$destination" 'ai/pi/config/models.json' 1 || return 1
-  rendered='{}'
-  if [[ "$snapshot_hash" != absent ]]; then
-    jq -e '
-      (has("providers") | not) or
-      ((.providers | type) == "object" and
-        ((.providers | has("github-copilot") | not) or
-          ((.providers["github-copilot"] | type) == "object" and
-            ((.providers["github-copilot"] | has("models") | not) or
-              ((.providers["github-copilot"].models | type) == "array" and
-                all(.providers["github-copilot"].models[]; type == "object" and (.id | type) == "string"))))))
-    ' "$destination" >/dev/null || {
-      log_warning "Invalid Astra override structure at $destination; preserving runtime contents."
-      return 1
-    }
-    rendered=$(jq '
-      if any(.providers["github-copilot"].models[]?; .id == "gpt-6-astra") then
-        .providers["github-copilot"].models |= map(select(.id != "gpt-6-astra"))
-        | if .providers["github-copilot"].models == [] then del(.providers["github-copilot"].models) else . end
-        | if .providers["github-copilot"] == {} then del(.providers["github-copilot"]) else . end
-        | if .providers == {} then del(.providers) else . end
-      else . end
-    ' "$destination") || return 1
-  fi
-  [[ "$(jq -c . <<<"$rendered")" != '{}' ]] || delete=1
-  publish_pi_migration "$destination" "$rendered" 0600 "$delete" || return 1
-  # A receipt failure is retryable: the prior model contents remain in a private
-  # backup/recovery snapshot, and no successful receipt is manufactured.
-  kind=$receipt_kind link_target=$receipt_target snapshot_hash=$receipt_hash identity=$receipt_identity
-  rendered=$(jq '.astraOverrideRetired = true' <<<"$receipt_contents") || return 1
-  publish_pi_migration "$receipt" "$rendered" 0600
-}
-
-apply_pi_efficiency_preferences() {
-  local destination=$1 kind link_target snapshot_hash identity rendered
-  [[ "${PI_AI_APPLY_EFFICIENCY_PREFERENCES:-0}" == 1 ]] || return 0
-  pi_migration_snapshot "$destination" 'ai/pi/settings.json' 1 || return 1
-  [[ "$snapshot_hash" != absent ]] || return 0
-  jq -e '
-    (has("powerline") | not) or
-    ((.powerline | type) == "string") or
-    ((.powerline | type) == "object" and
-      (.powerline as $footer | all(["queue", "cache_read"][]; . as $key
-        | ($footer | has($key) | not) or ($footer[$key] | type) == "object")))
-  ' "$destination" >/dev/null || {
-    log_warning "Invalid efficiency preference structure; preserving runtime contents."
     return 1
-  }
-  rendered=$(jq '
-    .powerline = (if (.powerline | type) == "string" then {preset: .powerline}
-                  else (.powerline // {}) end)
-    | .showCacheMissNotices = true
-    | .powerline.queue.compactPromptMode = "native"
-    | .powerline.cache_read.format = "both"
-  ' "$destination") || return 1
-  publish_pi_migration "$destination" "$rendered" 0644
+  fi
+  rm -f "$candidate"
+  log_success "Migrated $destination${backup:+; private backup: $backup}"
 }
 
 pi_preferences_are_valid() {
@@ -251,16 +168,6 @@ refresh_pi_preferences() {
     kind=$settings_kind link_target=$settings_target snapshot_hash=$settings_hash identity=$settings_identity
     publish_pi_migration "$settings" "$settings_contents" 0644
   fi
-}
-
-remove_retired_subagent_grace_turns() {
-  local destination=$1 kind link_target snapshot_hash identity rendered
-  pi_migration_snapshot "$destination" 'ai/pi/config/subagents.json' || return 1
-  [[ "$kind" != absent ]] || return 0
-  jq -e 'has("graceTurns")' "$destination" >/dev/null || return 0
-  # Upstream ignores this key; do not translate it into a different turn budget.
-  rendered=$(jq 'del(.graceTurns)' "$destination") || return 1
-  publish_pi_migration "$destination" "$rendered" 0600
 }
 
 reconcile_child_exclusions() {

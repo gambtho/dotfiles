@@ -7,8 +7,6 @@ source "$(dirname "$0")/../../libexec/common.sh"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
 # shellcheck source=libexec/lib/artifacts.sh
 source "$ROOT/libexec/lib/artifacts.sh"
-# shellcheck source=ai/pi/cleanup-legacy.sh
-source "$ROOT/ai/pi/cleanup-legacy.sh"
 # shellcheck source=libexec/lib/pi-runtime.sh
 source "$ROOT/libexec/lib/pi-runtime.sh"
 # shellcheck source=ai/pi/migrate-runtime-config.sh
@@ -27,7 +25,6 @@ PI_HOST_ROOT=""
 PERMISSION_PYTHON=""
 PI_AI_RESET_MUTABLE_CONFIG="${PI_AI_RESET_MUTABLE_CONFIG:-0}"
 PI_AI_REFRESH_PREFERENCES="${PI_AI_REFRESH_PREFERENCES:-0}"
-PI_AI_APPLY_EFFICIENCY_PREFERENCES="${PI_AI_APPLY_EFFICIENCY_PREFERENCES:-0}"
 PI_AGENT_DIR=""
 PI_BINARY=""
 WEB_CONFIG_PATH=""
@@ -72,14 +69,6 @@ resolve_pi_paths() {
     0 | 1) ;;
     *)
       log_warning "PI_AI_REFRESH_PREFERENCES must be 0 or 1."
-      return 1
-      ;;
-  esac
-
-  case "$PI_AI_APPLY_EFFICIENCY_PREFERENCES" in
-    0 | 1) ;;
-    *)
-      log_warning "PI_AI_APPLY_EFFICIENCY_PREFERENCES must be 0 or 1."
       return 1
       ;;
   esac
@@ -135,7 +124,6 @@ is_recognized_source_link() {
 }
 
 render_pi_baseline() {
-  local source=$1 output=$2
   jq --arg token '__PI_AGENT_DIR__' --arg replacement "$PI_AGENT_DIR" '
     walk(
       if type == "object" then
@@ -146,28 +134,7 @@ render_pi_baseline() {
         .
       end
     )
-  ' "$source" >"$output"
-  if [[ "$output" != /dev/stdout ]]; then
-    jq empty "$output"
-  fi
-}
-
-rendered_baseline_contents() {
-  local source=$1
-  render_pi_baseline "$source" /dev/stdout
-}
-
-atomic_publish_file() {
-  local source=$1 destination=$2 file_mode=$3 staged
-  staged=$(mktemp "${destination}.tmp.XXXXXX")
-  if ! /usr/bin/install -m "$file_mode" "$source" "$staged"; then
-    rm -f "$staged"
-    return 1
-  fi
-  if ! mv -f "$staged" "$destination"; then
-    rm -f "$staged"
-    return 1
-  fi
+  ' "$1"
 }
 
 publish_pi_settings() {
@@ -181,24 +148,11 @@ publish_pi_settings() {
     "$source" "$destination" "$file_mode" "$@"
 }
 
-publish_rendered_baseline() {
-  local source=$1 destination=$2 file_mode=$3 candidate
-  candidate=$(mktemp "${destination}.candidate.XXXXXX")
-  if ! render_pi_baseline "$source" "$candidate"; then
-    rm -f "$candidate"
-    return 1
-  fi
-  atomic_publish_file "$candidate" "$destination" "$file_mode"
-  rm -f "$candidate"
-}
-
+# Copy a file, or what a managed link points to, to a private backup beside it.
 backup_regular_contents() {
-  local source=$1 destination=$2 backup
+  local destination=$1 backup
   backup=$(next_backup_path "$destination")
-  if ! (umask 077 && cp -L -- "$source" "$backup") || ! chmod 0600 "$backup"; then
-    rm -f "$backup"
-    return 1
-  fi
+  publish_file "$destination" "$backup" 0600 || return 1
   printf '%s\n' "$backup"
 }
 
@@ -214,7 +168,7 @@ permission_runtime_controls_are_valid() {
 
 permission_candidate_contents() {
   local source=$1 destination=$2 rendered
-  rendered=$(rendered_baseline_contents "$source") || return 1
+  rendered=$(render_pi_baseline "$source") || return 1
   if [[ ! -f "$destination" ]] ||
     ! permission_runtime_controls_are_valid "$destination"; then
     printf '%s\n' "$rendered"
@@ -391,7 +345,7 @@ reconcile_permission_policy() {
 
   candidate_hash=$(sha256_file "$candidate")
   if [[ "$kind" != absent && "$snapshot_hash" != absent ]]; then
-    backup=$(backup_regular_contents "$destination" "$destination") || {
+    backup=$(backup_regular_contents "$destination") || {
       rm -f "$candidate"
       return 1
     }
@@ -406,7 +360,7 @@ reconcile_permission_policy() {
     rm -f "$candidate"
     return 1
   fi
-  if ! atomic_publish_file "$candidate" "$destination" 0644; then
+  if ! publish_file "$candidate" "$destination" 0644; then
     rm -f "$candidate"
     return 1
   fi
@@ -416,11 +370,11 @@ reconcile_permission_policy() {
 
 reconcile_mutable_file() {
   local source=$1 destination=$2 label=$3 file_mode=$4 legacy_suffix="${5:-}"
-  local parent rendered backup candidate
+  local parent rendered backup
   parent=$(dirname "$destination")
 
   jq empty "$source" >/dev/null
-  rendered=$(rendered_baseline_contents "$source")
+  rendered=$(render_pi_baseline "$source")
 
   if [[ -L "$destination" ]]; then
     if [[ -z "$legacy_suffix" ]] || ! is_recognized_source_link "$destination" "$legacy_suffix"; then
@@ -438,24 +392,18 @@ reconcile_mutable_file() {
 
     mkdir -p "$parent"
     if [[ -e "$destination" ]]; then
-      backup=$(backup_regular_contents "$destination" "$destination")
+      backup=$(backup_regular_contents "$destination")
       if [[ "$PI_AI_RESET_MUTABLE_CONFIG" == 0 ]]; then
-        candidate=$(mktemp "${destination}.candidate.XXXXXX")
-        cat -- "$destination" >"$candidate"
-        rm -- "$destination"
-        atomic_publish_file "$candidate" "$destination" "$file_mode"
-        rm -f "$candidate"
+        publish_file "$destination" "$destination" "$file_mode"
         log_success "Converted $label to a regular file; preserved legacy contents and backed them up at $backup"
         return 0
       fi
-      rm -- "$destination"
-      publish_rendered_baseline "$source" "$destination" "$file_mode"
+      publish_file - "$destination" "$file_mode" <<<"$rendered"
       log_success "Reset $label from baseline; backup: $backup"
       return 0
     fi
 
-    rm -- "$destination"
-    publish_rendered_baseline "$source" "$destination" "$file_mode"
+    publish_file - "$destination" "$file_mode" <<<"$rendered"
     log_success "Replaced dangling managed $label link with baseline at $destination"
     return 0
   fi
@@ -478,8 +426,8 @@ reconcile_mutable_file() {
       log_info "[dry-run] Would back up and reset $label at $destination"
       return 0
     fi
-    backup=$(backup_regular_contents "$destination" "$destination")
-    publish_rendered_baseline "$source" "$destination" "$file_mode"
+    backup=$(backup_regular_contents "$destination")
+    publish_file - "$destination" "$file_mode" <<<"$rendered"
     log_success "Reset $label from baseline; backup: $backup"
     return 0
   fi
@@ -489,83 +437,8 @@ reconcile_mutable_file() {
     return 0
   fi
   mkdir -p "$parent"
-  publish_rendered_baseline "$source" "$destination" "$file_mode"
+  publish_file - "$destination" "$file_mode" <<<"$rendered"
   log_success "Installed $label baseline at $destination"
-}
-
-reset_permission_policy_for_sandbox_retirement() {
-  local source=$1 destination=$2 settings=$3 sandbox_source backup rendered
-  sandbox_source='git:github.com/carderne/pi-sandbox@53bd1d64d896d4a6bfab3769023201891e76ba72'
-  [[ -f "$settings" ]] || return 0
-  jq -e 'type == "object"' "$settings" >/dev/null || {
-    log_warning "Cannot safely inspect Pi package inventory at $settings"
-    return 1
-  }
-  jq -e 'has("packages")' "$settings" >/dev/null || return 0
-  jq -e '
-    (.packages | type) == "array"
-    and all(.packages[];
-      (type == "string" and length > 0)
-      or (type == "object" and (.source | type) == "string" and (.source | length) > 0)
-    )
-  ' "$settings" >/dev/null || {
-    log_warning "Cannot safely inspect Pi package inventory at $settings"
-    return 1
-  }
-  jq -e --arg source "$sandbox_source" '
-    [.packages[] | if type == "string" then . else .source end] | index($source) != null
-  ' "$settings" >/dev/null || return 0
-
-  if [[ -L "$destination" ]]; then
-    if ! is_recognized_source_link "$destination" 'ai/pi/config/permission-system.json'; then
-      log_warning "Refusing foreign mutable symlink for Pi permission policy at $destination"
-      return 1
-    fi
-  elif [[ -e "$destination" && ! -f "$destination" ]]; then
-    log_warning "Refusing non-file mutable destination for Pi permission policy at $destination"
-    return 1
-  fi
-
-  refuse_active_legacy_yolo "$destination" || return 1
-  rendered=$(rendered_baseline_contents "$source")
-  if [[ -f "$destination" ]] && cmp -s <(printf '%s\n' "$rendered") "$destination"; then
-    return 0
-  fi
-  if [[ "$MODE" == check ]]; then
-    log_info "[dry-run] Would reset Pi permission policy before retiring pi-sandbox at $destination"
-    return 0
-  fi
-
-  if [[ -f "$destination" ]]; then
-    backup=$(backup_regular_contents "$destination" "$destination")
-  fi
-  publish_rendered_baseline "$source" "$destination" 0644
-  log_success "Reset Pi permission policy before retiring pi-sandbox${backup:+; backup: $backup}"
-}
-
-remove_retired_sandbox_exclusion() {
-  local destination=$1 backup candidate source
-  source='git:github.com/carderne/pi-sandbox@53bd1d64d896d4a6bfab3769023201891e76ba72'
-  [[ -f "$destination" ]] || return 0
-  jq -e --arg source "$source" '
-    (.excludedExtensionPackages // []) | index($source) != null
-  ' "$destination" >/dev/null || return 0
-
-  if [[ "$MODE" == check ]]; then
-    log_info "[dry-run] Would remove the retired pi-sandbox child exclusion from $destination"
-    return 0
-  fi
-
-  backup=$(backup_regular_contents "$destination" "$destination")
-  candidate=$(mktemp "${destination}.candidate.XXXXXX")
-  jq --arg source "$source" '
-    .excludedExtensionPackages = [
-      .excludedExtensionPackages[] | select(. != $source)
-    ]
-  ' "$destination" >"$candidate"
-  atomic_publish_file "$candidate" "$destination" 0600
-  rm -f "$candidate"
-  log_success "Removed retired pi-sandbox child exclusion; backup: $backup"
 }
 
 settings_candidate_contents() {
@@ -628,7 +501,7 @@ reconcile_pi_settings() {
   mkdir -p "$parent"
   pi_migration_snapshot "$destination" 'ai/pi/settings.json' 1 || return 1
   if [[ -e "$destination" && (-L "$destination" || "$PI_AI_RESET_MUTABLE_CONFIG" == 1) ]]; then
-    backup=$(backup_regular_contents "$destination" "$destination")
+    backup=$(backup_regular_contents "$destination")
     log_info "Backed up Pi settings to $backup"
   fi
 
@@ -970,24 +843,12 @@ preflight_destinations() {
   reconcile_private_runtime_directory "$PI_AGENT_DIR/extensions/pi-permission-system"
   reconcile_pi_settings "$ROOT/ai/pi/settings.json" "$PI_AGENT_DIR/settings.json"
   reconcile_mutable_file "$ROOT/ai/pi/config/modes.json" "$PI_AGENT_DIR/modes.json" "Pi modes" 0644 'ai/pi/modes.json'
-  retire_astra_override "$PI_AGENT_DIR/models.json"
   reconcile_mutable_file "$ROOT/ai/pi/config/subagents.json" "$PI_AGENT_DIR/subagents.json" "Pi subagent settings" 0600
-  remove_retired_subagent_grace_turns "$PI_AGENT_DIR/subagents.json"
   reconcile_child_exclusions "$PI_AGENT_DIR/subagents.json" "$ROOT/ai/pi/config/subagents.json"
   reconcile_mutable_file "$ROOT/ai/pi/config/file-context.json" "$PI_AGENT_DIR/pi-file-context.json" "Pi file context" 0644 'ai/pi/config/file-context.json'
   refresh_pi_preferences "$PI_AGENT_DIR/settings.json" "$PI_AGENT_DIR/modes.json" "$ROOT/ai/pi/settings.json" "$ROOT/ai/pi/config/modes.json"
   refresh_pi_file_context "$PI_AGENT_DIR/pi-file-context.json" "$ROOT/ai/pi/config/file-context.json"
-  apply_pi_efficiency_preferences "$PI_AGENT_DIR/settings.json"
   reconcile_mutable_file "$ROOT/ai/pi/config/web-search.json" "$WEB_CONFIG_PATH" "Pi web access settings" 0600
-  # Preserve the approved legacy sandbox reset, not a general YOLO bypass.
-  if [[ -f "$PI_AGENT_DIR/settings.json" ]] &&
-    jq -e 'any(.packages[]?; (if type == "object" then .source else . end) == "git:github.com/carderne/pi-sandbox@53bd1d64d896d4a6bfab3769023201891e76ba72")' "$PI_AGENT_DIR/settings.json" >/dev/null; then
-    reset_permission_policy_for_sandbox_retirement \
-      "$ROOT/ai/pi/config/permission-system.json" \
-      "$PI_AGENT_DIR/extensions/pi-permission-system/config.json" \
-      "$PI_AGENT_DIR/settings.json"
-    return
-  fi
   reconcile_permission_policy "$ROOT/ai/pi/config/permission-system.json" \
     "$PI_AGENT_DIR/extensions/pi-permission-system/config.json" \
     "$PI_AGENT_DIR/npm/node_modules/@gotgenes/pi-permission-system"
@@ -1027,23 +888,10 @@ main() {
     node "$ROOT/libexec/pi-managed-paths.mjs" --ensure-private-dir "$PI_AGENT_DIR"
   fi
 
-  if [[ "$MODE" == check ]]; then
-    log_info "[dry-run] Would remove positively identified Vekil, Claude, and Codex integration remnants"
-  else
-    cleanup_legacy_ai
-  fi
-
-  # Legacy sandbox retirement resets before its declaration is removed. Normal
-  # policy and authored resource publication wait for installed compatibility.
+  # Policy and authored resource publication wait for installed compatibility.
   reconcile_extension_directory "$PI_AGENT_DIR/extensions"
   reconcile_private_runtime_directory "$PI_AGENT_DIR/extensions/pi-permission-system"
-  reset_permission_policy_for_sandbox_retirement \
-    "$ROOT/ai/pi/config/permission-system.json" \
-    "$PI_AGENT_DIR/extensions/pi-permission-system/config.json" \
-    "$PI_AGENT_DIR/settings.json"
   reconcile_pi_settings "$ROOT/ai/pi/settings.json" "$PI_AGENT_DIR/settings.json"
-  # Native update only reconciles declared packages; it leaves orphaned Git caches.
-  cleanup_retired_pi_file_editor
   if [[ "$MODE" == apply ]]; then
     update_pi_extensions
     install_pinned_npm_packages
@@ -1061,18 +909,14 @@ main() {
   reconcile_authored_links
   reconcile_mutable_file "$ROOT/ai/pi/config/modes.json" "$PI_AGENT_DIR/modes.json" \
     "Pi modes" 0644 'ai/pi/modes.json'
-  retire_astra_override "$PI_AGENT_DIR/models.json"
   reconcile_mutable_file "$ROOT/ai/pi/config/subagents.json" "$PI_AGENT_DIR/subagents.json" \
     "Pi subagent settings" 0600
-  remove_retired_sandbox_exclusion "$PI_AGENT_DIR/subagents.json"
-  remove_retired_subagent_grace_turns "$PI_AGENT_DIR/subagents.json"
   reconcile_child_exclusions "$PI_AGENT_DIR/subagents.json" "$ROOT/ai/pi/config/subagents.json"
   reconcile_mutable_file "$ROOT/ai/pi/config/file-context.json" "$PI_AGENT_DIR/pi-file-context.json" \
     "Pi file context" 0644 'ai/pi/config/file-context.json'
   refresh_pi_preferences "$PI_AGENT_DIR/settings.json" "$PI_AGENT_DIR/modes.json" \
     "$ROOT/ai/pi/settings.json" "$ROOT/ai/pi/config/modes.json"
   refresh_pi_file_context "$PI_AGENT_DIR/pi-file-context.json" "$ROOT/ai/pi/config/file-context.json"
-  apply_pi_efficiency_preferences "$PI_AGENT_DIR/settings.json"
   reconcile_mutable_file "$ROOT/ai/pi/config/web-search.json" "$WEB_CONFIG_PATH" \
     "Pi web access settings" 0600
   if [[ "$MODE" == check ]]; then

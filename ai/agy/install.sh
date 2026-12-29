@@ -135,18 +135,13 @@ plan_agy_binary() {
     if [[ -f "$BIN" && -x "$BIN" && -f "${link%/*}/antigravity" && -x "${link%/*}/antigravity" ]]; then
       usable=true
     fi
-    if cli_version_is_newer "$version" "$AGY_VERSION"; then
-      if [[ "$usable" != true ]]; then
-        echo "Antigravity CLI $version is broken; restore it or move $BIN aside to use $AGY_VERSION." >&2
-        return 1
-      fi
-      echo "Leaving Antigravity CLI $version in place; not downgrading to $AGY_VERSION."
-    elif [[ "$version" != "$AGY_VERSION" ]]; then
-      AGY_ACTION=upgrade
-    elif [[ "$usable" != true ]]; then
+    if [[ "$usable" != true && "$version" == "$AGY_VERSION" ]]; then
       AGY_ACTION=repair
-    else
-      echo "Antigravity CLI $version is at the pin."
+    elif [[ "$usable" != true ]] && cli_version_is_newer "$version" "$AGY_VERSION"; then
+      echo "Antigravity CLI $version is broken; restore it or move $BIN aside to use $AGY_VERSION." >&2
+      return 1
+    elif ! cli_version_is_settled "Antigravity CLI" "$version" "$AGY_VERSION"; then
+      AGY_ACTION=upgrade
     fi
   elif [[ -e "$BIN" || -L "$BIN" ]]; then
     if [[ ! -f "$BIN" || ! -x "$BIN" ]]; then
@@ -438,7 +433,7 @@ hook_needs_update = (
 desired_guard_entry = {
     "PreToolUse": [
         {
-            "matcher": "run_command|read_file|write_file|edit_file",
+            "matcher": "*",
             "hooks": [
                 {
                     "type": "command",
