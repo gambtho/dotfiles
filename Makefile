@@ -51,7 +51,7 @@ microsoft-corporate-check: ## Report the opt-in Intune, KWallet, password and De
 
 .PHONY: cache-maintenance cache-maintenance-check
 
-cache-maintenance: ## Install and enable weekly native cache pruning on this machine
+cache-maintenance: ## Install and enable weekly cache and unused Docker image pruning on this machine
 	bash tools/cache-maintenance/install.sh --apply
 
 cache-maintenance-check: ## Inspect cache timer and last service result without cleanup
