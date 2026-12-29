@@ -255,7 +255,8 @@ run_gclean() {
 
 @test "macOS bash login PATH keeps local kubectl ahead of the system client" {
   local system_bin="$TEST_ROOT/usr/local/bin"
-  mkdir -p "$system_bin" "$HOME/.local/bin"
+  mkdir -p "$system_bin" "$HOME/.local/bin" "$HOME/.dotfiles"
+  ln -s "$REPO_ROOT/libexec" "$HOME/.dotfiles/libexec"
   touch "$system_bin/kubectl" "$HOME/.local/bin/kubectl"
   chmod +x "$system_bin/kubectl" "$HOME/.local/bin/kubectl"
   run bash --noprofile --norc -c '
@@ -351,7 +352,8 @@ run_gclean() {
 }
 
 @test "shell startup prefers managed Pi over npm and mise copies" {
-  mkdir -p "$HOME/.pi/agent/bin" "$HOME/.local/bin"
+  mkdir -p "$HOME/.pi/agent/bin" "$HOME/.local/bin" "$HOME/.dotfiles"
+  ln -s "$REPO_ROOT/libexec" "$HOME/.dotfiles/libexec"
   printf '#!/bin/sh\n' >"$HOME/.pi/agent/bin/pi"
   printf '#!/bin/sh\n' >"$HOME/.local/bin/pi"
   chmod +x "$HOME/.pi/agent/bin/pi" "$HOME/.local/bin/pi"
@@ -498,6 +500,7 @@ MISE
   printf '#!/bin/sh\n' >"$shims/gh"
   printf '#!/bin/sh\n' >"$HOME/.dotfiles/bin/gh"
   chmod +x "$HOME/.local/bin/mise" "$shims/node" "$shims/gh" "$HOME/.dotfiles/bin/gh"
+  ln -s "$REPO_ROOT/libexec" "$HOME/.dotfiles/libexec"
   ln -s "$REPO_ROOT/core/shell/zprofile.symlink" "$HOME/.zprofile"
   ln -s "$REPO_ROOT/core/shell/bash_profile.symlink" "$HOME/.bash_profile"
 
@@ -517,6 +520,7 @@ MISE
 @test "bash and zsh login profiles load local snippets without letting them shadow the gh shim" {
   local profile shell
   mkdir -p "$HOME/.dotfiles/bin" "$HOME/app/bin"
+  ln -s "$REPO_ROOT/libexec" "$HOME/.dotfiles/libexec"
   for profile in zprofile bash_profile; do
     ln -s "$REPO_ROOT/core/shell/$profile.symlink" "$HOME/.$profile"
     printf 'export APP_LOADED=%s\nexport PATH="$HOME/app/bin:$PATH"\n' "$profile" >"$HOME/.$profile.local"

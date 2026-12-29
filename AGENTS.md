@@ -55,7 +55,7 @@ The package's prompts dispatch the named agents in `ai/pi/agents/`. Renaming or 
 
 ## Conventions
 
-- `bin/` is the exact public command surface: `az-remote-login`, `dot-install`, `dot-update`, `gh`, `git-identity`, and `git-worktree-gc`. `tests/repository_hygiene.bats` enforces this inventory; additions require explicit justification and test updates. Repository maintenance tools and sourced libraries belong in `libexec/`, which must never be added to PATH; use the existing Make targets for routine maintenance. Never add standard-command names or compatibility wrappers/symlinks for removed paths. Preserve PATH ordering and the intentional `gh` identity shim's precedence.
+- `bin/` is the exact public command surface: `az-remote-login`, `dot-install`, `dot-update`, `gh`, `git-identity`, and `git-worktree-gc`. `tests/repository_hygiene.bats` enforces this inventory; additions require explicit justification and test updates. Repository maintenance tools and sourced libraries belong in `libexec/`, which must never be added to PATH; use the existing Make targets for routine maintenance. Never add standard-command names or compatibility wrappers/symlinks for removed paths. Preserve the intentional `gh` identity shim's precedence and the shared PATH order that `libexec/lib/tool-path.sh` describes; `tests/path_order.bats` compares every copy with it.
 - Keep authored Pi baselines in this repository; use runtime commands for mutable machine-local files under `~/.pi/agent/`.
 - `~/.pi/agent/models.json` is the user's file, and the generated `models-store.json` is never a managed baseline.
 - Superpowers planning is a process, not a read-only security/UI mode. Shitty (including clipboard/memory/planner) and caffeinate are retired; user plans remain untouched. Package caches follow native Pi reconciliation. Codemode nested tool calls use permission/worktree tripwires, while classifier/image models and extension-internal execution retain separate ambient authority.
@@ -98,7 +98,7 @@ Herdr and Heeler are no longer installed or monitored. The [legacy cleanup](docs
 
 ## Coordinator VM
 
-`tools/coordinator-vm/` holds the Azure template, cloud-init and first-boot runbook for one always-on VM that runs project coordinator sessions. `deploy.sh` previews with `what-if` by default; creating or changing Azure resources is the owner's decision. Keep secrets out of `cloud-init.yaml`, keep the VM without a public IP, inbound rule or role grant, and keep `tests/coordinator_vm.bats` in step.
+`tools/coordinator-vm/` holds the Azure template, cloud-init and first-boot runbook for one always-on VM that runs project coordinator sessions. `deploy.sh` previews with `what-if` by default; creating or changing Azure resources is the owner's decision. Keep secrets out of `cloud-init.yaml`, keep the VM without a public IP, inbound rule or role grant, and keep `tests/coordinator_vm.bats` in step. Setup steps shared with `tools/worker-vm/` live in `libexec/lib/vm-setup.sh`, covered by `tests/vm_setup.bats`.
 
 ## Adding resources
 

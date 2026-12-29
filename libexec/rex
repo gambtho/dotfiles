@@ -4,7 +4,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-source "$ROOT/libexec/lib/artifacts.sh"
+source "$ROOT/libexec/lib/vm-setup.sh"
 # shellcheck source=config/versions.env
 source "$ROOT/config/versions.env"
 
@@ -84,34 +84,28 @@ install_rex() {
 refresh_rex_drop_in() {
   [[ "$(rex_os)" == Linux ]] || return 0
   local unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-  local drop_in_dir="$unit_dir/rex.service.d" role name source destination pending staged
+  local drop_in_dir="$unit_dir/rex.service.d" role pending
   # Both VM recipes use the server profile. The coordinator drop-in has a
   # dedicated name; the worker's generic tailnet.conf needs the VM's user timer
   # as proof of ownership. Worker provisioning writes that timer under ~/.config
   # even when Rex uses XDG_CONFIG_HOME.
-  if [[ -f "$drop_in_dir/50-coordinator-vm.conf" ]]; then
-    role=coordinator-vm name=50-coordinator-vm.conf
+  if [[ -f "$(rex_drop_in_path coordinator-vm)" ]]; then
+    role=coordinator-vm
   elif [[ -f "$HOME/.config/systemd/user/worker-vm-maintenance.timer" ]] &&
-    [[ -f "$unit_dir/rex.service" || -f "$drop_in_dir/tailnet.conf" ]]; then
-    role=worker-vm name=tailnet.conf
+    [[ -f "$unit_dir/rex.service" || -f "$(rex_drop_in_path worker-vm)" ]]; then
+    role=worker-vm
   elif [[ -f "$unit_dir/rex.service" && -d /etc/coordinator-vm ]]; then
-    role=coordinator-vm name=50-coordinator-vm.conf
+    role=coordinator-vm
   else
     return 0
   fi
 
-  source="$ROOT/tools/$role/rex.service.conf"
-  destination="$drop_in_dir/$name"
   pending="$drop_in_dir/.dotfiles-rex-reload-pending"
-  if [[ ! -f "$destination" ]] || ! cmp -s "$source" "$destination"; then
+  if ! rex_drop_in_is_current "$role"; then
     # Mark before publication so a failed or interrupted reload is retried
     # even if the on-disk config already matches on the next update.
     mkdir -p -- "$pending"
-    staged=$(mktemp "$drop_in_dir/.rex.XXXXXX")
-    if ! install -m 0644 -- "$source" "$staged" || ! publish_staged_file "$staged" "$destination"; then
-      rm -f -- "$staged"
-      die "could not install the Rex drop-in: $destination"
-    fi
+    install_rex_drop_in "$role" || die "could not install the Rex drop-in: $(rex_drop_in_path "$role")"
   fi
   [[ -d "$pending" ]] || return 0
   XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" systemctl --user daemon-reload ||

@@ -11,7 +11,7 @@ setup() {
   : >"$CALLS"
 
   cp "$REPO_ROOT/libexec/rex" "$FIXTURE/libexec/rex" 2>/dev/null || true
-  cp "$REPO_ROOT/libexec/lib/artifacts.sh" "$FIXTURE/libexec/lib/"
+  cp "$REPO_ROOT/libexec/lib/"{artifacts,vm-setup}.sh "$FIXTURE/libexec/lib/"
   cat >"$FIXTURE/config/versions.env" <<'EOF'
 REX_VERSION=1.0.1
 REX_COMMIT=fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0

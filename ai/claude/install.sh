@@ -32,13 +32,15 @@ CLAUDE_DIR=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 LEGACY_LOG=${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/claude-legacy-links.txt
 VERSION=${SKILLS_TAG#v}
 
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+# shellcheck source=libexec/lib/artifacts.sh
+source "$ROOT/libexec/lib/artifacts.sh"
 # shellcheck source=libexec/lib/tool-path.sh
-source "$(dirname "${BASH_SOURCE[0]}")/../../libexec/lib/tool-path.sh"
+source "$ROOT/libexec/lib/tool-path.sh"
 prepend_managed_tool_path
 
 claude_cli=$(command -v claude || true)
 if [[ "$PLUGIN_ONLY" == false ]]; then
-  ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
   # shellcheck source=config/versions.env
   source "$ROOT/config/versions.env"
   # shellcheck source=libexec/lib/cli-version.sh
@@ -58,16 +60,10 @@ converge_claude() {
       echo "Claude Code is not set up on this machine; skipping the $MARKETPLACE plugin. To install $CLAUDE_CODE_VERSION, review https://claude.ai/install.sh and run ALLOW_REMOTE_INSTALLERS=1 make ai."
       return 0
     fi
-    # shellcheck source=libexec/lib/artifacts.sh
-    source "$ROOT/libexec/lib/artifacts.sh"
     run_remote_installer https://claude.ai/install.sh bash '{}' "$CLAUDE_CODE_VERSION" || return
   else
     have=$(cli_version "$claude_cli") || return
-    if [[ "$have" == "$CLAUDE_CODE_VERSION" ]]; then
-      echo "Claude Code $have is at the pin."
-      return 0
-    elif cli_version_is_newer "$have" "$CLAUDE_CODE_VERSION"; then
-      echo "Leaving Claude Code $have in place; not downgrading to $CLAUDE_CODE_VERSION."
+    if cli_version_is_settled "Claude Code" "$have" "$CLAUDE_CODE_VERSION"; then
       return 0
     elif [[ "$MODE" == check ]]; then
       echo "[dry-run] Would upgrade Claude Code from $have to $CLAUDE_CODE_VERSION."
@@ -119,23 +115,15 @@ settings_usable() {
 }
 
 turn_off_attribution() {
-  local target=$SETTINGS tmp
+  local target=$SETTINGS input=/dev/null rendered
   [[ ! -L "$target" ]] || target=$(readlink -f -- "$target")
   mkdir -p "$(dirname "$target")"
-  tmp=$(mktemp "$target.XXXXXX")
-  local input=/dev/null
-  if [[ -e "$target" ]]; then
-    cp -p -- "$target" "$tmp"
-    input=$target
-  fi
-  jq -s --argjson want "$NO_ATTRIBUTION" --argjson pluginOnly "$PLUGIN_ONLY" '
+  [[ ! -e "$target" ]] || input=$target
+  rendered=$(jq -s --argjson want "$NO_ATTRIBUTION" --argjson pluginOnly "$PLUGIN_ONLY" '
     (.[0] // {}) | .attribution = ((if (.attribution | type) == "object" then .attribution else {} end) + $want)
     | if $pluginOnly then . else .env.DISABLE_AUTOUPDATER = "1" end
-  ' "$input" >"$tmp" || {
-    rm -f -- "$tmp"
-    return 1
-  }
-  mv -- "$tmp" "$target"
+  ' "$input") || return
+  publish_file - "$target" <<<"$rendered" || return
   echo "Turned off Claude Code commit and pull request attribution in $SETTINGS."
   [[ "$PLUGIN_ONLY" == true ]] || echo "Disabled Claude Code background updates in $SETTINGS."
 }
@@ -253,11 +241,11 @@ echo "Claude Code has $PLUGIN $VERSION."
 links=$(legacy_links)
 if [[ -n "$links" ]]; then
   mkdir -p "$(dirname "$LEGACY_LOG")"
-  {
+  recorded=$({
     [[ ! -f "$LEGACY_LOG" ]] || cat "$LEGACY_LOG"
     echo "$links"
-  } | sort -u >"$LEGACY_LOG.tmp"
-  mv "$LEGACY_LOG.tmp" "$LEGACY_LOG"
+  } | sort -u)
+  publish_file - "$LEGACY_LOG" 0644 <<<"$recorded"
   while IFS= read -r name; do
     rm -- "$CLAUDE_DIR/skills/$name"
     echo "Removed legacy Claude skill link: $name"

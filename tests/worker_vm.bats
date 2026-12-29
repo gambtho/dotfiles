@@ -204,7 +204,8 @@ chromium_deps() {
   local checkout="$TEST_ROOT/checkout"
   export CALLS="$TEST_ROOT/rex-calls"
   export UNIT_DIR="$HOME/.config/systemd/user"
-  mkdir -p "$checkout/libexec" "$checkout/tools/worker-vm" "$HOME/.local/bin"
+  mkdir -p "$checkout/libexec/lib" "$checkout/tools/worker-vm" "$HOME/.local/bin"
+  cp "$REPO_ROOT/libexec/lib/"{artifacts,vm-setup}.sh "$checkout/libexec/lib/"
   cp "$SRC/install-rex.sh" "$SRC/rex.service.conf" "$checkout/tools/worker-vm/"
   printf '%s\n' '[[ "$*" == install ]] || exit 1' 'echo pinned-install >>"$CALLS"' >"$checkout/libexec/rex"
   cat >"$HOME/.local/bin/rex" <<'EOF'
@@ -241,7 +242,6 @@ EOF
   run grep -Ein 'tskey-[A-Za-z0-9]|ghp_[A-Za-z0-9]|github_pat_|AZURE_CLIENT_SECRET|client[_ -]?secret|access[_ -]?token|auth[_ -]?token|private[_ -]?key|tailscale[[:space:]]+up|gh[[:space:]]+auth[[:space:]]+login|az[[:space:]]+login|claude.*login|copilot.*login' "$RENDERED"
   [ "$status" -eq 1 ]
   grep -Fq 'tools/worker-vm/install-heavy.sh"' "$RENDERED"
-  grep -Fq 'ALLOW_REMOTE_INSTALLERS=1' "$SRC/install-claude.sh"
   grep -Fq 'docker-ce docker-ce-cli containerd.io' "$SRC/install-heavy.sh"
   grep -Fq 'KIND_LINUX_AMD64_SHA256' "$SRC/install-heavy.sh"
 }
@@ -259,7 +259,7 @@ EOF
   grep -Fxq 'RuntimeMaxUse=100M' "$journal"
   printf 'SystemMaxUse=512M\n' >>"$journal"
   [ -f "$home/.config/systemd/user/worker-vm-maintenance.timer" ]
-  grep -Fq 'Environment=PATH=%h/.local/share/mise/shims' "$home/.config/systemd/user/worker-vm-maintenance.service"
+  grep -Fq 'Environment=PATH=%h/.local/bin:%h/.local/share/mise/shims:' "$home/.config/systemd/user/worker-vm-maintenance.service"
   [ ! -e "$root/etc/systemd/system/worker-heavy.slice" ]
   bash "$SRC/configure-system.sh" --root "$root" --home "$home" --user worker --profile heavy
   [ -f "$root/etc/systemd/system/worker-heavy.slice" ]
