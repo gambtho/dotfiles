@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Show doorbell alerts from ntfy as desktop notifications. systemd restarts it
+# whenever the connection ends; see README.md.
+set -euo pipefail
+
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/nest-alerts/desktop.env"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/nest-alerts"
+LAST="$STATE_DIR/last"
+LATE_SECONDS=120
+
+setting() { sed -n "s/^$1=//p" "$CONFIG" | head -n 1; }
+
+url="$(setting NTFY_URL)"
+token="$(setting NTFY_TOKEN)"
+[[ "$url" =~ ^https://[a-z0-9.-]+(:[0-9]+)?$ && "$token" =~ ^tk_[A-Za-z0-9]+$ ]] || {
+  printf 'nest-alerts: %s needs NTFY_URL and NTFY_TOKEN\n' "$CONFIG" >&2
+  exit 1
+}
+
+mkdir -p "$STATE_DIR"
+# ntfy replays what arrived after this message. Without one, start from now.
+last="$(cat "$LAST" 2>/dev/null)" || last=''
+if [[ ! "$last" =~ ^[A-Za-z0-9]+$ ]]; then
+  last="$(date +%s)"
+  printf '%s\n' "$last" >"$LAST"
+fi
+
+show() {
+  local id="$1" sent="$2" priority="$3" title="$4" body="$5" urgency=normal
+  if ((priority >= 5)); then urgency=critical; fi
+  if (($(date +%s) - sent > LATE_SECONDS)); then
+    # After sleep, only missed presses still matter.
+    ((priority >= 5)) || return 0
+    title="Missed: $title"
+    body="$(date -d "@$sent" +%H:%M) · $body"
+  fi
+  notify-send --app-name='Nest Doorbell' --icon=camera-web --urgency="$urgency" -- "$title" "$body"
+}
+
+# The token goes through a file descriptor, so it never shows in the process
+# list. ntfy sends a line every 45 seconds; a silent connection is a dead one.
+curl --silent --show-error --fail --no-buffer --connect-timeout 20 \
+  --speed-limit 1 --speed-time 120 \
+  --header @<(printf 'Authorization: Bearer %s\n' "$token") \
+  "$url/doorbell/json?since=$last" |
+  while IFS= read -r line; do
+    # Notification bodies can contain markup, so the message is escaped.
+    fields="$(jq -r 'select(.event == "message")
+      | [.id, .time, (.priority // 3), (.title // "Doorbell"), (.message // "" | @html)] | @tsv' <<<"$line")"
+    [[ -n "$fields" ]] || continue
+    IFS=$'\t' read -r id sent priority title body <<<"$fields"
+    # A failed popup ends the script before the message counts as seen.
+    show "$id" "$sent" "$priority" "$title" "$body"
+    printf '%s\n' "$id" >"$LAST.tmp"
+    mv "$LAST.tmp" "$LAST"
+  done

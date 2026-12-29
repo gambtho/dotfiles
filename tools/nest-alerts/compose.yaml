@@ -1,0 +1,46 @@
+# Home Assistant and ntfy for doorbell alerts. Started by server.sh, which
+# passes the pins from config/versions.env. Both ports stay on localhost;
+# Tailscale Serve is the only way in from other machines.
+name: nest-alerts
+
+services:
+  home-assistant:
+    image: ghcr.io/home-assistant/home-assistant:${HOME_ASSISTANT_VERSION:?}@${HOME_ASSISTANT_IMAGE_DIGEST:?}
+    restart: unless-stopped
+    environment:
+      TZ: ${NEST_ALERTS_TZ:?}
+    ports:
+      - 127.0.0.1:8123:8123
+    volumes:
+      # A named volume, because SQLite is unreliable on a folder shared with a Mac.
+      - home-assistant:/config
+      - ./blueprint.yaml:/config/blueprints/automation/dotfiles/nest_doorbell.yaml:ro
+
+  ntfy:
+    image: docker.io/binwiederhier/ntfy:${NTFY_VERSION:?}@${NTFY_IMAGE_DIGEST:?}
+    command: serve
+    restart: unless-stopped
+    environment:
+      TZ: ${NEST_ALERTS_TZ:?}
+      NTFY_BASE_URL: ${NEST_ALERTS_NTFY_URL:?}
+      NTFY_CACHE_FILE: /var/lib/ntfy/cache.db
+      # How long alerts wait for a sleeping desktop.
+      NTFY_CACHE_DURATION: 12h
+      NTFY_AUTH_FILE: /var/lib/ntfy/auth.db
+      NTFY_AUTH_DEFAULT_ACCESS: deny-all
+      # Home Assistant signs in once to create its own token.
+      NTFY_ENABLE_LOGIN: "true"
+    ports:
+      - 127.0.0.1:8124:80
+    volumes:
+      - ntfy:/var/lib/ntfy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --tries=1 -O - http://localhost:80/v1/health | grep -q '\"healthy\":true'"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  home-assistant:
+  ntfy:

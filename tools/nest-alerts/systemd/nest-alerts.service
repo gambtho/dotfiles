@@ -1,0 +1,14 @@
+[Unit]
+Description=Doorbell alerts from ntfy as desktop notifications
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=%h/.dotfiles/tools/nest-alerts/listen
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=graphical-session.target

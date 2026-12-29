@@ -192,6 +192,7 @@ machine, and recovery.
 | [Keyring unlock](docs/guides/keyring.md) | `make keyring-unlock` | Storing GitHub tokens safely on Linux without a desktop |
 | [Strict Intune policies](docs/guides/intune.md#stricter-intune-policies) | `make microsoft-corporate` | Security keys, password rules and Defender on an approved Arch machine |
 | [Rex on Windows](tools/wsl-rex-forward/README.md) | `make rex-forward` | Reaching your tailnet from Windows when Tailscale runs in WSL |
+| [Doorbell alerts](tools/nest-alerts/README.md) | `make nest-alerts-server` | Nest doorbell notifications on a Linux desktop, through an always-on machine |
 
 To clean up after an old Herdr installation, see
 [removing Herdr](docs/guides/retired-herdr.md).

@@ -34,6 +34,8 @@ setup() {
   [[ "$output" == *"artifact jq $JQ_VERSION"* ]]
   [[ "$output" == *"artifact git-lfs $GIT_LFS_VERSION"* ]]
   [[ "$output" == *"artifact kind $KIND_VERSION"* ]]
+  [[ "$output" == *"artifact home-assistant $HOME_ASSISTANT_VERSION"* ]]
+  [[ "$output" == *"artifact ntfy $NTFY_VERSION"* ]]
   [[ "$output" == *"artifact shellcheck $SHELLCHECK_VERSION"* ]]
   [[ "$output" == *"artifact shfmt $SHFMT_VERSION"* ]]
   [[ "$output" == *"artifact kubectl $KUBECTL_VERSION"* ]]
@@ -366,6 +368,8 @@ case "$url" in
   *jqlang/jq*) tag "jq-$JQ_VERSION" ;;
   *git-lfs/git-lfs*) tag "v$GIT_LFS_VERSION" ;;
   *kubernetes-sigs/kind*) tag "$KIND_VERSION" ;;
+  *home-assistant/core*) tag "$HOME_ASSISTANT_VERSION" ;;
+  *binwiederhier/ntfy*) tag "$NTFY_VERSION" ;;
   *koalaman/shellcheck*) tag "$SHELLCHECK_VERSION" ;;
   *mvdan/sh*) tag "$SHFMT_VERSION" ;;
   *cli.coderabbit.ai/releases/latest/VERSION) printf '%s\n' "$CODERABBIT_CLI_VERSION" ;;
@@ -391,6 +395,8 @@ SCRIPT
   [[ "$output" == *"current artifact jq jq-$JQ_VERSION"* ]]
   [[ "$output" == *"current artifact git-lfs v$GIT_LFS_VERSION"* ]]
   [[ "$output" == *"current artifact kind $KIND_VERSION"* ]]
+  [[ "$output" == *"current artifact home-assistant $HOME_ASSISTANT_VERSION"* ]]
+  [[ "$output" == *"current artifact ntfy $NTFY_VERSION"* ]]
   [[ "$output" == *"current artifact coderabbit $CODERABBIT_CLI_VERSION"* ]]
   [[ "$output" != *"herdr-devcontainer"* ]]
   [[ "$output" == *"current artifact nerd-fonts $NERD_FONTS_VERSION"* ]]
