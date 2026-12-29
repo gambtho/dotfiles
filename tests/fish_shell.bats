@@ -507,7 +507,7 @@ run_login_shell() {
   printf 'two\n' >"$directory/local.fish"
   run_login_shell Arch /usr/bin/fish work
   [ "$status" -ne 0 ]
-  [[ "$output" == *"managed config isn't linked"* ]]
+  [[ "$output" == *"config.fish isn't linked to the managed config"* && "$output" != *XDG_CONFIG_HOME* ]]
   [ "$(cat "$directory/config.fish")" = one ]
   [ "$(cat "$directory/local.fish")" = two ]
 
@@ -518,10 +518,35 @@ run_login_shell() {
   assert_symlink_target "$directory/config.fish" "$REPO_ROOT/core/fish/config.fish"
   [ "$(cat "$directory/local.fish")" = one ]
 
-  # fish would read another directory than the one that is linked.
-  XDG_CONFIG_HOME="$HOME/elsewhere" run_login_shell Arch /usr/bin/fish work
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"XDG_CONFIG_HOME is $HOME/elsewhere"* ]]
+}
+
+@test "the shell step judges the config fish loads, however XDG_CONFIG_HOME spells its directory" {
+  local root arguments
+  ln -s "$HOME/.config" "$TEST_ROOT/same"
+  for root in "$HOME/.config/" "$HOME/./.config" "$TEST_ROOT/same"; do
+    XDG_CONFIG_HOME="$root" run_login_shell Arch /usr/bin/fish work
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"XDG_CONFIG_HOME is"* ]]
+    XDG_CONFIG_HOME="$root" run_login_shell Arch /bin/zsh work --use-fish
+    [ "$status" -eq 0 ]
+    XDG_CONFIG_HOME="$root" DOTFILES_SET_LOGIN_SHELL=1 run_login_shell Arch /bin/bash server
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"chsh -s"* ]]
+  done
+
+  # A different directory is refused, whether or not it exists, and the message
+  # doesn't blame the linked file.
+  for root in "$HOME/elsewhere" "$HOME/elsewhere/"; do
+    for arguments in "" --use-fish; do
+      XDG_CONFIG_HOME="$root" DOTFILES_SET_LOGIN_SHELL=1 run_login_shell Arch /bin/bash work $arguments
+      [ "$status" -ne 0 ]
+      [[ "$output" == *"XDG_CONFIG_HOME is $root"* && "$output" != *"local.fish"* && "$output" != *chsh* ]]
+    done
+    XDG_CONFIG_HOME="$root" run_login_shell Arch /usr/bin/fish work
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"XDG_CONFIG_HOME is $root"* && "$output" != *"local.fish"* ]]
+    mkdir -p "$HOME/elsewhere/fish"
+  done
 }
 
 @test "relink names leftover zsh files too, since it removes the same dead links" {
@@ -589,7 +614,7 @@ run_login_shell() {
   for arguments in "" --use-fish; do
     run_login_shell Arch /bin/bash work $arguments
     [ "$status" -ne 0 ]
-    [[ "$output" == *"login shell is unchanged"* && "$output" != *chsh* ]]
+    [[ "$output" == *"Your login shell is unchanged"* && "$output" != *chsh* ]]
   done
   [ "$(cat "$TEST_ROOT/etc-shells")" = /bin/bash ]
 

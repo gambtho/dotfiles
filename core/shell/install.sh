@@ -41,12 +41,17 @@ change_login_shell() {
 }
 
 # fish as a login shell without the managed config would lose the managed PATH.
+# Compare files, not paths: XDG_CONFIG_HOME can spell ~/.config another way.
 fish_config_linked() {
-  if [[ "${XDG_CONFIG_HOME:-$HOME/.config}" != "$HOME/.config" ]]; then
-    log_warning "XDG_CONFIG_HOME is $XDG_CONFIG_HOME, so fish reads its config there, but these dotfiles only set up ~/.config. Unset it first."
-    return 1
+  [[ "${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish" -ef "$ROOT/core/fish/config.fish" ]]
+}
+
+explain_unlinked_fish_config() {
+  if [[ -n "${XDG_CONFIG_HOME:-}" && ! "$XDG_CONFIG_HOME" -ef "$HOME/.config" ]]; then
+    log_warning "XDG_CONFIG_HOME is $XDG_CONFIG_HOME, so fish reads its config there, but these dotfiles only set up ~/.config. Unset it, then try again."
+  else
+    log_warning "$HOME/.config/fish/config.fish isn't linked to the managed config, so fish would start without the managed PATH and settings. Merge that file into local.fish beside it, move it away, then try again."
   fi
-  [[ "$HOME/.config/fish/config.fish" -ef "$ROOT/core/fish/config.fish" ]]
 }
 
 # Changing the login shell needs sudo, so an install only says how to do it and
@@ -66,7 +71,7 @@ set_default_login_shell() {
   current=${current:-${SHELL:-}}
   if [[ "${current##*/}" == fish ]]; then
     ! fish_config_linked || return 0
-    log_warning "You log in with fish, but its managed config isn't linked, so the managed PATH and settings don't load. Merge ~/.config/fish/config.fish into local.fish beside it, move it away, then run dot-install again."
+    explain_unlinked_fish_config
     return 1
   fi
   if ! path=$(find_shell fish); then
@@ -74,7 +79,8 @@ set_default_login_shell() {
     return 1
   fi
   if ! fish_config_linked; then
-    log_warning "The managed fish config isn't in place, so your login shell is unchanged."
+    explain_unlinked_fish_config
+    log_warning "Your login shell is unchanged."
     return 1
   fi
   if [[ "${DOTFILES_SET_LOGIN_SHELL:-0}" == 1 && "${current##*/}" != zsh ]]; then
@@ -91,7 +97,10 @@ use_fish_login_shell() {
   detect_os
   path=$(find_shell fish) || log_error "fish is not installed. Run dot-install first."
   link_fish_config "$ROOT" "$HOME"
-  fish_config_linked || log_error "The managed fish config isn't in place, so your login shell is unchanged."
+  if ! fish_config_linked; then
+    explain_unlinked_fish_config
+    log_error "Your login shell is unchanged."
+  fi
   current=$(current_login_shell)
   if [[ "${current##*/}" == fish ]]; then
     log_info "The login shell is already $current."
