@@ -176,6 +176,22 @@ JS
   [ "$status" -eq 0 ]
 }
 
+@test "Pi read-only agents carry the shared permissions, and drift is caught" {
+  run "$REPO_ROOT/libexec/pi-agent-permissions" --check
+  [ "$status" -eq 0 ]
+
+  local copy="$TEST_ROOT/drift"
+  mkdir -p "$copy/ai/pi" "$copy/libexec"
+  cp -R "$REPO_ROOT/ai/pi/agents" "$REPO_ROOT/ai/pi/config" "$copy/ai/pi/"
+  cp "$REPO_ROOT/libexec/pi-agent-permissions" "$copy/libexec/"
+  sed -i.bak '/"git \*push \*": deny/d' "$copy/ai/pi/agents/deep.md"
+  run "$copy/libexec/pi-agent-permissions" --check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Out of date: deep."* ]]
+  "$copy/libexec/pi-agent-permissions"
+  cmp "$copy/ai/pi/agents/deep.md" "$REPO_ROOT/ai/pi/agents/deep.md"
+}
+
 @test "Pi read-oriented agents restrict direct tools and recognizable mutation" {
   local agent actual
   for agent in rush inspector deep review; do

@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Copy the shared read-only permissions into the Pi agents that use them."""
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SOURCE = ROOT / "ai/pi/config/reader-permissions.yaml"
+AGENTS = ("rush", "deep", "inspector", "review")
+NOTE = "  # Generated from ai/pi/config/reader-permissions.yaml by make pi-agents.\n"
+
+
+def render(text, rules):
+    head, rest = text.split("\npermission:\n", 1)
+    body = rest.split("\n---\n", 1)[1]
+    return f"{head}\npermission:\n{NOTE}{rules}---\n{body}"
+
+
+def main(args):
+    if args not in ([], ["--check"]):
+        print("usage: pi-agent-permissions [--check]", file=sys.stderr)
+        return 2
+    lines = SOURCE.read_text().splitlines(keepends=True)[2:]  # skip the file's own heading
+    rules = "".join("  " + line for line in lines)
+    stale = []
+    for name in AGENTS:
+        path = ROOT / f"ai/pi/agents/{name}.md"
+        text = path.read_text()
+        wanted = render(text, rules)
+        if wanted != text:
+            stale.append(name)
+            if not args:
+                path.write_text(wanted)
+    if args and stale:
+        print(f"Out of date: {', '.join(stale)}. Run make pi-agents.", file=sys.stderr)
+        return 1
+    print(f"Updated: {', '.join(stale)}" if stale else "Pi agent permissions are up to date.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

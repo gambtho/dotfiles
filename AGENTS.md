@@ -20,6 +20,7 @@ ai/
     AGENTS.md                 # Global working agreement
     agents/                   # Named gotgenes subagent definitions
     config/
+      reader-permissions.yaml # Rules shared by the read-only agents; run make pi-agents after editing
       modes.json              # Mutable main-session mode baseline
       permission-system.json  # Permissive attention-policy baseline
       subagents.json          # Child runtime defaults/exclusions

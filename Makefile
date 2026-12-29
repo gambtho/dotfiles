@@ -197,6 +197,11 @@ pins-update: ## Interactively update managed dependency pins
 
 validate: ## Validate tracked Pi configuration and repository symlinks
 	bash libexec/validate-ai --verbose
+	libexec/pi-agent-permissions --check
+
+.PHONY: pi-agents
+pi-agents: ## Copy the shared read-only permissions into the Pi agents
+	libexec/pi-agent-permissions
 
 pi-permission-report: ## Show last week's Pi permission prompt shapes and trim older logs
 	python3 libexec/pi-permission-report

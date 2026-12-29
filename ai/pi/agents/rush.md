@@ -6,6 +6,7 @@ thinking: low
 tools: read, bash, grep, find, ls, codemode
 prompt_mode: append
 permission:
+  # Generated from ai/pi/config/reader-permissions.yaml by make pi-agents.
   write: deny
   edit: deny
   bash:
