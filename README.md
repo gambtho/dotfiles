@@ -100,6 +100,7 @@ printf '%s\n' gaming printing > ~/.dotfiles-apps
 | `gaming` | Steam, CachyOS's Proton and `umu-launcher` |
 | `meetings` | Zoom |
 | `printing` | CUPS, printer discovery and the printer settings app |
+| `remote` | NoMachine Player, for connecting to other machines; see [the guide](docs/guides/optional-apps.md#nomachine-player) |
 | `video` | OBS Studio |
 
 `make apps` upgrades the system and installs them, and so do `dot-install` and
@@ -110,6 +111,8 @@ uninstall it.
 Zoom and Slack come from the AUR. Plain Arch needs its `multilib` repository for Steam and has no
 `proton-cachyos-slr` of its own. The `printing` group also starts `cups` and
 `avahi-daemon`; to keep one off, mask it.
+NoMachine Player comes from Flathub, which the installer sets up if needed. Flathub apps
+update through `flatpak update` or your desktop's software app, not `make apps`.
 
 ## Shell
 

@@ -47,6 +47,16 @@ Download the zip from [jEveAssets' releases](https://github.com/GoldenGnu/jeveas
 
 Its data is in `~/.jeveassets`. The AUR package failed its checksum when this was written.
 
+## NoMachine Player
+
+Choose the `remote` group. It installs only the player, so this machine doesn't accept connections. Flathub marks the app as unverified: NoMachine hasn't confirmed it as its own, but the player is downloaded from NoMachine's site.
+
+It can read `~/.ssh`, for key logins, and can write to folders such as Documents and Downloads. To block the SSH keys:
+
+```bash
+flatpak override --user --nofilesystem=~/.ssh com.nomachine.nxplayer
+```
+
 ## Menu entries
 
 Save a file like this as `~/.local/share/applications/pyfa.desktop`, with the full path to your home folder. Make one each for EVE and jEveAssets the same way; for EVE, put `env WINEPREFIX=... PROTONPATH=...` before `umu-run`.
