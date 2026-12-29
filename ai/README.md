@@ -533,7 +533,7 @@ For the normal installed roots, putting the intended `pi` first on `PATH` and se
 
 `ai/pi/extensions/lane-permissions.ts` holds session state and registration; the rules are in `lane-permissions/`. Start with `authorize.ts`: its `RULES` list runs in order and the first verdict decides. `guard.ts` runs before every prompt and blocks merges and foreign pushes. Do not link the modules into the agent directory, because Pi loads every file there as a separate extension.
 
-A lane approval writes `lane_permission.authorized` to the permission review log with the names of the rules that matched. Use those names to see which rules lanes still need before removing one. `gh … --help` is approved only after plain subcommand names, since `gh` reads `--help` as the value of a preceding flag and runs the command.
+A lane approval writes `lane_permission.authorized` to the permission review log with the names of the rules that matched. Use those names to see which rules lanes still need before removing one. `chain` only says that a chain was approved. It is logged with the rules that approved each part: names from `RULES`, or the `unit-…` checks in `chains.ts`, which run first. `head FILE` is therefore `routine-read` alone and `unit-reader` in a chain. `gh … --help` is approved only after plain subcommand names, since `gh` reads `--help` as the value of a preceding flag and runs the command.
 
 ### Routine lane checksums and Windows desktop actions
 

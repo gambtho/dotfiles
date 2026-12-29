@@ -45,28 +45,38 @@ function safeChecksumTest(command, cwd, repo, context) {
   return Boolean(words && authorizeChecksum(words, cwd, repo, context)?.kind === "allow");
 }
 
-export function safeReadOnlyChainUnit(command, cwd, repo, context) {
-  if (safeChecksumTest(command, cwd, repo, context)) return true;
-  if (hasUnquotedShellExpansion(command, true)) return false;
+// Returns the log name of the check that proves one command of a chain or `sh -c` safe.
+function safeUnitRule(command, cwd, repo, context) {
+  if (safeChecksumTest(command, cwd, repo, context)) return "unit-checksum";
+  if (hasUnquotedShellExpansion(command, true)) return undefined;
   const withoutNullRedirects = command
     .replace(/(?:^|\s)(?:(?:&?\d*)>?\s*>?\s*|\d*)&?\s*\/dev\/null|\s+\d*>&\d+/g, " ")
     .trim();
-  if (/[<>]/.test(withoutNullRedirects)) return false;
+  if (/[<>]/.test(withoutNullRedirects)) return undefined;
   const segments = shellTokens(withoutNullRedirects);
   const parsed = segments.length === 1 ? segments[0] : undefined;
   const words = parsed
     ? (unwrapRoutineWrapper(parsed) ?? stripLiteralEnvironment(parsed))
     : undefined;
-  if (!words) return false;
+  if (!words) return undefined;
   const base = programName(words[0]);
-  if (words[0] === "lane" && ["-h", "--help"].includes(words.at(-1))) return true;
+  if (words[0] === "lane" && ["-h", "--help"].includes(words.at(-1))) return "unit-lane-help";
   const argumentCheck = READER_ARGUMENT_CHECKS[base];
-  if (argumentCheck) return trustedReadOnlyProgram(words[0], base, cwd) && argumentCheck(words);
-  if (CHAIN_READERS.has(base)) return trustedReadOnlyProgram(words[0], base, cwd);
+  if (argumentCheck || CHAIN_READERS.has(base))
+    return trustedReadOnlyProgram(words[0], base, cwd) && (!argumentCheck || argumentCheck(words))
+      ? "unit-reader"
+      : undefined;
   if (["sha256sum", "shasum"].includes(base))
-    return authorizeChecksum(words, cwd, repo, context).kind === "allow";
-  if (SAFE_PRE_PUSH_COMMANDS.has(words[0])) return prePushCommandIsInert(words);
-  if (GH_PROGRAMS.has(words[0])) return false;
+    return authorizeChecksum(words, cwd, repo, context).kind === "allow"
+      ? "unit-checksum"
+      : undefined;
+  if (SAFE_PRE_PUSH_COMMANDS.has(words[0]))
+    return prePushCommandIsInert(words) ? "unit-inert" : undefined;
+  if (GH_PROGRAMS.has(words[0])) return undefined;
+  return safeGitUnit(words, cwd, repo) ? "unit-git" : undefined;
+}
+
+function safeGitUnit(words, cwd, repo) {
   const invocation = GIT_PROGRAMS.has(words[0]) ? parseGitC(words, cwd, repo) : undefined;
   if (!invocation || !GIT_STATE_READ_COMMANDS.has(invocation.words[1])) return false;
   const subcommand = invocation.words[1];
@@ -78,6 +88,12 @@ export function safeReadOnlyChainUnit(command, cwd, repo, context) {
     (subcommand === "add" || subcommand === "commit" || !gitArgumentsMayWrite(args)) &&
     (!["status", "diff", "add", "commit"].includes(subcommand) || !repo.externalStatusHelper)
   );
+}
+
+export function safeReadOnlyChainUnit(command, cwd, repo, context) {
+  const rule = safeUnitRule(command, cwd, repo, context);
+  if (rule) context.matchedRules?.add(rule);
+  return rule !== undefined;
 }
 
 function conservativeLoopItems(source, cwd, context) {
@@ -157,18 +173,18 @@ function literalizeValidatedLoopCommand(command, loop, commandIndex) {
 
 function commandUnitIsAllowed(command, authorize, cwd, repo, context, loop, commandIndex) {
   if (loop && new RegExp(`^${loop.variable}=`).test(command)) return false;
-  if (conservativeCaseBlock(command)) return true;
+  const allowedAs = (name) => {
+    context.matchedRules?.add(name);
+    return true;
+  };
+  if (conservativeCaseBlock(command)) return allowedAs("unit-case");
   if (loop && loopVariableReference(command, loop.variable))
     return loop.items.every((item) => {
       const expanded = expandedLoopCommand(command, loop.variable, item);
       return Boolean(expanded && authorize(expanded).kind === "allow");
     });
-  if (
-    command === "exit" ||
-    /^exit\s+[01]$/.test(command) ||
-    safeVariableAssignment(command, authorize)
-  )
-    return true;
+  if (command === "exit" || /^exit\s+[01]$/.test(command)) return allowedAs("unit-exit");
+  if (safeVariableAssignment(command, authorize)) return allowedAs("unit-assignment");
   const validatedLoop = loop
     ? literalizeValidatedLoopCommand(command, loop, commandIndex)
     : undefined;
