@@ -332,6 +332,18 @@ SH
   [[ "$output" == *"needs owner pi-resources"* ]]
 }
 
+@test "a missing lane permission module is not a healthy extension" {
+  cp -R "$REPO_ROOT/ai/pi/extensions/." "$FIXTURE/ai/pi/extensions/"
+  run env PATH="$STUB_BIN:/usr/bin:/bin" /usr/bin/python3 "$SCRIPT"
+  [ "$status" -eq 0 ]
+
+  # chains.ts is imported only by another module, not by the linked entry point.
+  rm "$FIXTURE/ai/pi/extensions/lane-permissions/chains.ts"
+  run env PATH="$STUB_BIN:/usr/bin:/bin" /usr/bin/python3 "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"needs owner pi-resources"* ]]
+}
+
 @test "a cyclic authored link is reported instead of crashing" {
   rm "$AGENT/extensions/worktree-guard.ts"
   ln -s "$AGENT/extensions/worktree-guard.ts" "$AGENT/extensions/worktree-guard.ts"
