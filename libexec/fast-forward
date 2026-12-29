@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Fast-forward this checkout to its upstream. It fetches once, then checks and
+# merges that same commit, so nothing pushed in between lands unchecked.
+
+set -euo pipefail
+
+# One function, so bash has read it all before the merge can rewrite this file.
+main() {
+  local target
+  cd "$(dirname "${BASH_SOURCE[0]}")/.."
+  git fetch --quiet
+  if ! target=$(git rev-parse --quiet --verify '@{upstream}^{commit}'); then
+    echo "The current branch has no upstream to update from. Nothing changed." >&2
+    return 1
+  fi
+  bash libexec/check-zsh-login "$target"
+  # Don't stash and reapply local edits even if the user configured autostash.
+  git merge --ff-only --no-autostash "$target"
+}
+
+main
+exit

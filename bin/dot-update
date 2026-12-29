@@ -49,9 +49,7 @@ main() {
     echo "dot-update: fix the missing tools above, then rerun. Nothing changed." >&2
     return 1
   fi
-  bash "$here/../libexec/check-zsh-login"
-  # Don't stash and reapply profile edits even if the user configured autostash.
-  git -C "$here" pull --ff-only --no-autostash
+  bash "$here/../libexec/fast-forward"
   exec "$(dirname "$0")/dot-install" "$@"
 }
 
