@@ -9,8 +9,7 @@ setup() {
   setup_dotfiles_test
   export AGENT="$TEST_ROOT/agent" OWNED="$TEST_ROOT/owned"
   mkdir -p "$AGENT" "$OWNED/ai/pi/config"
-  export PI_AI_REFRESH_PREFERENCES=0 PI_AI_APPLY_EFFICIENCY_PREFERENCES=0
-  printf '{"providers":{"github-copilot":{"models":[{"id":"gpt-6-astra","api":"openai-responses"}]}}}\n' >"$OWNED/ai/pi/config/models.json"
+  export PI_AI_REFRESH_PREFERENCES=0
 }
 
 migration() {
@@ -58,130 +57,6 @@ refresh() {
   migration eval 'grep() { return 0; }; reconcile_ui_drive'
   [ "$status" -eq 0 ]
   assert_symlink_target "$AGENT/bin/ui-drive" "$REPO_ROOT/libexec/ui-drive"
-}
-
-@test "Astra-only override is privately backed up and deleted once with receipt" {
-  cp "$OWNED/ai/pi/config/models.json" "$AGENT/models.json"
-  migration retire_astra_override "$AGENT/models.json"
-  [ "$status" -eq 0 ]
-  [ ! -e "$AGENT/models.json" ]
-  cmp "$OWNED/ai/pi/config/models.json" "$AGENT/models.json.backup"
-  [ "$(stat -c %a "$AGENT/models.json.backup")" = 600 ]
-  [ "$(stat -c %a "$AGENT/dotfiles-migrations.json")" = 600 ]
-  jq -e '.astraOverrideRetired == true' "$AGENT/dotfiles-migrations.json"
-  local before
-  before=$(snapshot)
-  migration retire_astra_override "$AGENT/models.json"
-  [ "$status" -eq 0 ]
-  [ "$before" = "$(snapshot)" ]
-  cp "$OWNED/ai/pi/config/models.json" "$AGENT/models.json"
-  migration retire_astra_override "$AGENT/models.json"
-  [ "$status" -eq 0 ]
-  cmp "$OWNED/ai/pi/config/models.json" "$AGENT/models.json"
-}
-
-@test "Astra retirement preserves other models providers and root or provider metadata" {
-  printf '%s\n' '{"root":{"keep":true},"providers":{"github-copilot":{"baseUrl":"custom","models":[{"id":"gpt-6-astra"},{"id":"user-model","extra":true}]},"other":{"models":[{"id":"gpt-6-astra"}]}}}' >"$AGENT/models.json"
-  migration retire_astra_override "$AGENT/models.json"
-  [ "$status" -eq 0 ]
-  jq -e '.root.keep == true and .providers["github-copilot"].baseUrl == "custom" and .providers["github-copilot"].models == [{"id":"user-model","extra":true}] and .providers.other.models == [{"id":"gpt-6-astra"}]' "$AGENT/models.json"
-  rm "$AGENT/dotfiles-migrations.json"
-  printf '{"providers":{"github-copilot":{"baseUrl":"keep","models":[{"id":"gpt-6-astra"}]}}}\n' >"$AGENT/models.json"
-  migration retire_astra_override "$AGENT/models.json"
-  [ "$status" -eq 0 ]
-  jq -e '.providers["github-copilot"] == {"baseUrl":"keep"}' "$AGENT/models.json"
-}
-
-@test "Astra retirement converts readable owned links and removes retired dangling owned links" {
-  printf '{"custom":true,"providers":{"github-copilot":{"models":[{"id":"gpt-6-astra"}]}}}\n' >"$OWNED/ai/pi/config/models.json"
-  ln -s "$OWNED/ai/pi/config/models.json" "$AGENT/models.json"
-  migration retire_astra_override "$AGENT/models.json"
-  [ "$status" -eq 0 ]
-  [ ! -L "$AGENT/models.json" ]
-  jq -e '.custom == true and (has("providers") | not)' "$AGENT/models.json"
-  cmp "$OWNED/ai/pi/config/models.json" "$AGENT/models.json.backup"
-  rm "$AGENT/models.json" "$AGENT/dotfiles-migrations.json" "$OWNED/ai/pi/config/models.json"
-  ln -s "$OWNED/ai/pi/config/models.json" "$AGENT/models.json"
-  migration retire_astra_override "$AGENT/models.json"
-  [ "$status" -eq 0 ]
-  [ ! -L "$AGENT/models.json" ]
-}
-
-@test "Astra retirement refuses foreign links invalid JSON and malformed targeted structures without receipt" {
-  printf '{not-json\n' >"$TEST_ROOT/foreign.json"
-  ln -s "$TEST_ROOT/foreign.json" "$AGENT/models.json"
-  local before
-  before=$(snapshot)
-  migration retire_astra_override "$AGENT/models.json"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *foreign*symlink* ]]
-  [ "$before" = "$(snapshot)" ]
-  rm "$AGENT/models.json"
-  local value
-  for value in '{bad' '[]' '{"providers":{"github-copilot":{"models":{}}}}'; do
-    printf '%s\n' "$value" >"$AGENT/models.json"
-    before=$(snapshot)
-    migration retire_astra_override "$AGENT/models.json"
-    [ "$status" -ne 0 ]
-    [[ "$output" == *JSON* || "$output" == *structure* ]]
-    [ "$before" = "$(snapshot)" ]
-    [ ! -e "$AGENT/dotfiles-migrations.json" ]
-  done
-}
-
-@test "Astra publication failure never records completion and rollback includes receipt" {
-  cp "$OWNED/ai/pi/config/models.json" "$AGENT/models.json"
-  printf '{"prior":"keep"}\n' >"$AGENT/dotfiles-migrations.json"
-  migration eval 'atomic_publish_file() { return 45; }; retire_astra_override "$PI_AGENT_DIR/models.json"'
-  [ "$status" -ne 0 ]
-  jq -e '.prior == "keep" and (has("astraOverrideRetired") | not)' "$AGENT/dotfiles-migrations.json"
-  migration retire_astra_override "$AGENT/models.json"
-  [ "$status" -eq 0 ]
-  cmp <(printf '{"prior":"keep"}\n') "$AGENT/dotfiles-migrations.json.backup"
-  [ "$(stat -c %a "$AGENT/dotfiles-migrations.json.backup")" = 600 ]
-  cp "$AGENT/models.json.backup" "$AGENT/models.json"
-  cp "$AGENT/dotfiles-migrations.json.backup" "$AGENT/dotfiles-migrations.json"
-  migration retire_astra_override "$AGENT/models.json"
-  [ "$status" -eq 0 ]
-  [ ! -e "$AGENT/models.json" ]
-}
-
-@test "migrations refuse runtime races before replacement and never complete Astra receipt" {
-  cp "$OWNED/ai/pi/config/models.json" "$AGENT/models.json"
-  migration eval '
-    original=$(declare -f backup_regular_contents)
-    eval "${original/backup_regular_contents/original_backup}"
-    backup_regular_contents() { original_backup "$@"; printf "{\"runtime\":true}\n" >"$1"; }
-    retire_astra_override "$PI_AGENT_DIR/models.json"
-  '
-  [ "$status" -ne 0 ]
-  [[ "$output" == *changed*during* ]]
-  jq -e '.runtime == true' "$AGENT/models.json"
-  [ ! -e "$AGENT/dotfiles-migrations.json" ]
-}
-
-@test "Astra retirement rejects multiple JSON documents and unsafe receipt destinations" {
-  printf '{}\n{}\n' >"$AGENT/models.json"
-  local before
-  before=$(snapshot)
-  migration retire_astra_override "$AGENT/models.json"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *Invalid*JSON* ]]
-  [ "$before" = "$(snapshot)" ]
-  cp "$OWNED/ai/pi/config/models.json" "$AGENT/models.json"
-  printf '{broken\n' >"$AGENT/dotfiles-migrations.json"
-  before=$(snapshot)
-  migration retire_astra_override "$AGENT/models.json"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *Invalid*JSON* ]]
-  [ "$before" = "$(snapshot)" ]
-  rm "$AGENT/dotfiles-migrations.json"
-  ln -s "$TEST_ROOT/foreign-receipt" "$AGENT/dotfiles-migrations.json"
-  before=$(snapshot)
-  migration retire_astra_override "$AGENT/models.json"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *foreign*symlink* ]]
-  [ "$before" = "$(snapshot)" ]
 }
 
 @test "refresh is opt-in and ordinary reconciliation preserves later preference drift" {
@@ -278,91 +153,6 @@ refresh() {
   [ "$status" -ne 0 ]
   [[ "$output" == *JSON* ]]
   [ "$before" = "$(snapshot)" ]
-}
-
-@test "graceTurns retirement preserves all other settings and is privately backed up once" {
-  local subagents="$AGENT/subagents.json" before
-  printf '%s\n' '{"defaultMaxTurns":37,"graceTurns":5,"wrapUpTurns":7,"maxConcurrent":2,"custom":{"graceTurns":9},"excludedExtensionPackages":["npm:custom"]}' >"$subagents"
-  cp "$subagents" "$TEST_ROOT/original-subagents.json"
-  migration remove_retired_subagent_grace_turns "$subagents"
-  [ "$status" -eq 0 ]
-  jq -e '. == {"defaultMaxTurns":37,"wrapUpTurns":7,"maxConcurrent":2,"custom":{"graceTurns":9},"excludedExtensionPackages":["npm:custom"]}' "$subagents"
-  cmp "$TEST_ROOT/original-subagents.json" "$subagents.backup"
-  [ "$(stat -c %a "$subagents")" = 600 ]
-  [ "$(stat -c %a "$subagents.backup")" = 600 ]
-  before=$(snapshot)
-  migration remove_retired_subagent_grace_turns "$subagents"
-  [ "$status" -eq 0 ]
-  [ "$before" = "$(snapshot)" ]
-}
-
-@test "graceTurns retirement removes ignored values without adding wrapUpTurns" {
-  local value
-  for value in 5 0 null '"custom"'; do
-    printf '{"defaultMaxTurns":50,"graceTurns":%s}\n' "$value" >"$AGENT/subagents.json"
-    migration remove_retired_subagent_grace_turns "$AGENT/subagents.json"
-    [ "$status" -eq 0 ]
-    jq -e '. == {"defaultMaxTurns":50}' "$AGENT/subagents.json"
-  done
-}
-
-@test "graceTurns retirement leaves missing files and settings without the key untouched" {
-  local before
-  before=$(snapshot)
-  migration remove_retired_subagent_grace_turns "$AGENT/subagents.json"
-  [ "$status" -eq 0 ]
-  [ "$before" = "$(snapshot)" ]
-  printf '{"wrapUpTurns":4,"custom":true}\n' >"$AGENT/subagents.json"
-  before=$(snapshot)
-  migration remove_retired_subagent_grace_turns "$AGENT/subagents.json"
-  [ "$status" -eq 0 ]
-  [ "$before" = "$(snapshot)" ]
-}
-
-@test "graceTurns retirement check mode reports cleanup without writing" {
-  printf '{"graceTurns":5}\n' >"$AGENT/subagents.json"
-  local before
-  before=$(snapshot)
-  export TEST_MODE=check
-  migration remove_retired_subagent_grace_turns "$AGENT/subagents.json"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *Would*back*up* ]]
-  [ "$before" = "$(snapshot)" ]
-}
-
-@test "graceTurns retirement refuses invalid JSON and foreign links without publication" {
-  local value before
-  for value in '{bad' '[]' '{} {}'; do
-    printf '%s\n' "$value" >"$AGENT/subagents.json"
-    before=$(snapshot)
-    migration remove_retired_subagent_grace_turns "$AGENT/subagents.json"
-    [ "$status" -ne 0 ]
-    [[ "$output" == *Invalid*JSON* ]]
-    [ "$before" = "$(snapshot)" ]
-  done
-  rm "$AGENT/subagents.json"
-  printf '{"graceTurns":5}\n' >"$TEST_ROOT/foreign.json"
-  ln -s "$TEST_ROOT/foreign.json" "$AGENT/subagents.json"
-  before=$(snapshot)
-  migration remove_retired_subagent_grace_turns "$AGENT/subagents.json"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *foreign*symlink* ]]
-  [ "$before" = "$(snapshot)" ]
-  cmp <(printf '{"graceTurns":5}\n') "$TEST_ROOT/foreign.json"
-}
-
-@test "graceTurns retirement refuses a detected concurrent replacement" {
-  printf '{"graceTurns":5}\n' >"$AGENT/subagents.json"
-  migration eval '
-    original=$(declare -f backup_regular_contents)
-    eval "${original/backup_regular_contents/original_backup}"
-    backup_regular_contents() { original_backup "$@"; printf "{\"custom\":\"concurrent\"}\n" >"$1"; }
-    remove_retired_subagent_grace_turns "$PI_AGENT_DIR/subagents.json"
-  '
-  [ "$status" -ne 0 ]
-  [[ "$output" == *changed*during* ]]
-  jq -e '. == {"custom":"concurrent"}' "$AGENT/subagents.json"
-  jq -e '. == {"graceTurns":5}' "$AGENT/subagents.json.backup"
 }
 
 @test "owned child exclusions converge source versions while preserving unknown entries and preferences" {
@@ -487,84 +277,13 @@ refresh() {
   [ "$before" = "$(snapshot)" ]
 }
 
-@test "efficiency preferences have a separate opt-in and preserve nested values" {
-  printf '%s\n' '{"theme":"custom","showCacheMissNotices":false,"compaction":{"reserveTokens":123},"powerline":{"preset":"minimal","layout":{"left":["path"]},"disabledSegments":["cache_read"],"queue":{"compactPromptMode":"queue","keep":true},"cache_read":{"format":"tokens","keep":true}},"wrapUpTurns":9}' >"$AGENT/settings.json"
-  cp "$AGENT/settings.json" "$TEST_ROOT/efficiency-original.json"
-  local before
-  before=$(snapshot)
-  migration apply_pi_efficiency_preferences "$AGENT/settings.json"
-  [ "$status" -eq 0 ]
-  [ "$before" = "$(snapshot)" ]
-  export PI_AI_REFRESH_PREFERENCES=1
-  migration apply_pi_efficiency_preferences "$AGENT/settings.json"
-  [ "$status" -eq 0 ]
-  [ "$before" = "$(snapshot)" ]
-  export PI_AI_APPLY_EFFICIENCY_PREFERENCES=1
-  migration apply_pi_efficiency_preferences "$AGENT/settings.json"
-  [ "$status" -eq 0 ]
-  jq -e '.theme == "custom" and .showCacheMissNotices == true and .compaction == {reserveTokens:123} and .wrapUpTurns == 9 and .powerline == {preset:"minimal",layout:{left:["path"]},disabledSegments:["cache_read"],queue:{compactPromptMode:"native",keep:true},cache_read:{format:"both",keep:true}}' "$AGENT/settings.json"
-  cmp "$TEST_ROOT/efficiency-original.json" "$AGENT/settings.json.backup"
-  [ "$(stat -c %a "$AGENT/settings.json.backup")" = 600 ]
-  before=$(snapshot)
-  migration apply_pi_efficiency_preferences "$AGENT/settings.json"
-  [ "$status" -eq 0 ]
-  [ "$before" = "$(snapshot)" ]
-}
-
-@test "efficiency preferences preserve legacy preset and never set turn budgets" {
-  export PI_AI_APPLY_EFFICIENCY_PREFERENCES=1
-  printf '{"powerline":"compact"}\n' >"$AGENT/settings.json"
-  printf '{"defaultMaxTurns":31}\n' >"$AGENT/subagents.json"
-  migration apply_pi_efficiency_preferences "$AGENT/settings.json"
-  [ "$status" -eq 0 ]
-  jq -e '. == {powerline:{preset:"compact",queue:{compactPromptMode:"native"},cache_read:{format:"both"}},showCacheMissNotices:true}' "$AGENT/settings.json"
-  jq -e '. == {defaultMaxTurns:31}' "$AGENT/subagents.json"
-}
-
-@test "efficiency preferences reject malformed footer structures without changes" {
-  export PI_AI_APPLY_EFFICIENCY_PREFERENCES=1
-  local value before
-  for value in '{"powerline":42}' '{"powerline":{"queue":[]}}' '{"powerline":{"cache_read":null}}'; do
-    printf '%s\n' "$value" >"$AGENT/settings.json"
-    before=$(snapshot)
-    migration apply_pi_efficiency_preferences "$AGENT/settings.json"
-    [ "$status" -ne 0 ]
-    [[ "$output" == *Invalid*efficiency* ]]
-    [ "$before" = "$(snapshot)" ]
-  done
-}
-
-@test "efficiency check mode and races cannot replace runtime state" {
-  export PI_AI_APPLY_EFFICIENCY_PREFERENCES=1 TEST_MODE=check
-  printf '{}\n' >"$AGENT/settings.json"
-  local before
-  before=$(snapshot)
-  migration apply_pi_efficiency_preferences "$AGENT/settings.json"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *Would*back*up* ]]
-  [ "$before" = "$(snapshot)" ]
-  export TEST_MODE=apply
-  migration eval '
-    original=$(declare -f backup_regular_contents)
-    eval "${original/backup_regular_contents/original_backup}"
-    backup_regular_contents() { original_backup "$@"; printf "{\"concurrent\":true}\\n" >"$1"; }
-    apply_pi_efficiency_preferences "$PI_AGENT_DIR/settings.json"
-  '
-  [ "$status" -ne 0 ]
-  [[ "$output" == *changed*during* ]]
-  jq -e '. == {concurrent:true}' "$AGENT/settings.json"
-}
-
-@test "check mode evaluates each pending migration without files backups receipts or directories" {
+@test "check mode evaluates each pending migration without files backups or directories" {
   seed_preferences
-  cp "$OWNED/ai/pi/config/models.json" "$AGENT/models.json"
   printf '{"maxConcurrent":2,"excludedExtensionPackages":["npm:pi-web-access@old"]}\n' >"$AGENT/subagents.json"
   printf '{"openShortcut":"ctrl+shift+x"}\n' >"$AGENT/pi-file-context.json"
   export PI_AI_REFRESH_PREFERENCES=1 TEST_MODE=check
   local before
   before=$(snapshot)
-  migration retire_astra_override "$AGENT/models.json"
-  [ "$status" -eq 0 ]
   refresh
   [ "$status" -eq 0 ]
   migration reconcile_child_exclusions "$AGENT/subagents.json" "$REPO_ROOT/ai/pi/config/subagents.json"

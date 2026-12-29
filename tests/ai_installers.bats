@@ -3,7 +3,6 @@
 load test_helper
 
 setup() {
-  LEGACY_VEKIL_PID=""
   local real_pi real_npm real_node
   real_pi=$(resolve_host_tool pi) || real_pi=""
   real_npm=$(resolve_host_tool npm)
@@ -25,16 +24,6 @@ setup() {
   printf '' >"$npm_config_globalconfig"
   # Native Pi and the bootstrap script are stubbed; only the preflight calls npm.
   stub_command npm '[[ "$*" == --version ]] && echo 11.0.0'
-}
-
-teardown() {
-  if [[ -n "${LEGACY_VEKIL_PID:-}" ]]; then
-    # Only signal our still-running child, never a stale/reused marker PID.
-    if jobs -pr | grep -Fxq "$LEGACY_VEKIL_PID"; then
-      kill "$LEGACY_VEKIL_PID" 2>/dev/null || true
-    fi
-    wait "$LEGACY_VEKIL_PID" 2>/dev/null || true
-  fi
 }
 
 stub_runtime_validator() {
@@ -202,7 +191,6 @@ SCRIPT
   [ ! -L "$HOME/.pi/agent/models.json" ]
   [ ! -L "$HOME/.pi/agent/pi-file-context.json" ]
   jq -e '.openShortcut == "f8"' "$HOME/.pi/agent/pi-file-context.json"
-  jq -e '.astraOverrideRetired == true' "$HOME/.pi/agent/dotfiles-migrations.json"
 }
 
 @test "Pi stops before package updates when a stale lane-worker npm wrapper fails" {
@@ -220,29 +208,6 @@ SCRIPT
   [[ "$output" == *"run 'make lane-worker' from your dotfiles checkout, then retry."* ]]
   [ ! -e "$HOME/pi-invocation" ]
   [ ! -e "$HOME/.pi/agent/AGENTS.md" ]
-}
-
-@test "normal make ai removes ignored graceTurns without changing subagent budgets" {
-  export PI_VERSION PI_AI_REFRESH_PREFERENCES=0
-  stub_existing_pi
-  local subagents="$HOME/.pi/agent/subagents.json" before
-  jq '.defaultMaxTurns = 55 | .graceTurns = 5 | del(.wrapUpTurns) | .custom = {"graceTurns":9}' \
-    "$REPO_ROOT/ai/pi/config/subagents.json" >"$subagents"
-  cp "$subagents" "$TEST_ROOT/original-subagents.json"
-  before=$(snapshot_home)
-
-  run make -C "$REPO_ROOT" ai-check
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"Would back up and migrate $subagents"* ]]
-  [ "$before" = "$(snapshot_home)" ]
-
-  stub_pinned_copilot
-  run make -C "$REPO_ROOT" ai
-  [ "$status" -eq 0 ]
-  jq -e '(has("graceTurns") | not) and (has("wrapUpTurns") | not) and .defaultMaxTurns == 55 and .custom == {"graceTurns":9}' "$subagents"
-  cmp "$TEST_ROOT/original-subagents.json" "$subagents.backup"
-  [ "$(stat -c %a "$subagents")" = 600 ]
-  [ "$(stat -c %a "$subagents.backup")" = 600 ]
 }
 
 stub_pinned_copilot() {
@@ -320,54 +285,6 @@ stub_pinned_copilot() {
   [ "$status" -eq 0 ]
   [ "$(grep -c '^update' "$HOME/pi-invocations")" -eq 1 ]
   grep -Fx 'update --extensions --no-approve' "$HOME/pi-invocations"
-}
-
-@test "Pi retirement removes the file editor declaration and managed cache once" {
-  stub_existing_pi
-  local agent_dir="$HOME/.pi/agent" cache="$HOME/.pi/agent/git/github.com/gambtho"
-  printf '%s\n' '{"theme":"custom","packages":[{"source":"git:github.com/gambtho/pi-file-editor@v0.1.0","extensions":["extensions/file-editor.ts"]}]}' >"$agent_dir/settings.json"
-  mkdir -p "$cache/pi-file-editor/.git" "$cache/gambtho-skills"
-  git config --file "$cache/pi-file-editor/.git/config" remote.origin.url https://github.com/gambtho/pi-file-editor
-  touch "$cache/gambtho-skills/sentinel"
-
-  run bash "$REPO_ROOT/ai/pi/install.sh" --check
-  [ "$status" -eq 0 ]
-  [[ "$output" == *'Would remove retired pi-file-editor cache'* ]]
-  [ -f "$cache/pi-file-editor/.git/config" ]
-  jq -e '.packages[0].source | contains("pi-file-editor")' "$agent_dir/settings.json"
-
-  run bash "$REPO_ROOT/ai/pi/install.sh"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *'Removed retired pi-file-editor cache'* ]]
-  [ ! -e "$cache/pi-file-editor" ]
-  [ -f "$cache/gambtho-skills/sentinel" ]
-  jq -s -e '.[0].theme == "custom" and .[0].packages == .[1].packages
-    and all(.[0].packages[]; (if type == "object" then .source else . end | contains("pi-file-editor") | not))' \
-    "$agent_dir/settings.json" "$REPO_ROOT/ai/pi/settings.json"
-
-  run bash "$REPO_ROOT/ai/pi/install.sh"
-  [ "$status" -eq 0 ]
-  [[ "$output" != *'Removed retired pi-file-editor cache'* ]]
-}
-
-@test "Pi retirement leaves foreign and symlinked file editor caches alone" {
-  stub_existing_pi
-  local cache="$HOME/.pi/agent/git/github.com/gambtho" foreign="$TEST_ROOT/foreign"
-  mkdir -p "$cache/pi-file-editor/.git" "$foreign/.git"
-  git config --file "$cache/pi-file-editor/.git/config" remote.origin.url https://github.com/example/pi-file-editor
-  git config --file "$foreign/.git/config" remote.origin.url https://github.com/gambtho/pi-file-editor
-  run bash "$REPO_ROOT/ai/pi/install.sh"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *'Leaving unrecognized pi-file-editor cache'* ]]
-  [ -f "$cache/pi-file-editor/.git/config" ]
-
-  mv "$cache/pi-file-editor" "$cache/foreign-origin"
-  ln -s "$foreign" "$cache/pi-file-editor"
-  run bash "$REPO_ROOT/ai/pi/install.sh"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *'Leaving unrecognized pi-file-editor cache'* ]]
-  [ -L "$cache/pi-file-editor" ]
-  [ -f "$foreign/.git/config" ]
 }
 
 @test "installer replaces a permission evaluator that differs from the pin" {
@@ -804,7 +721,6 @@ SCRIPT
   [[ "$output" == *"$agent_dir/keybindings.json"* ]]
   [[ "$output" == *"$agent_dir/modes.json"* ]]
   [[ "$output" == *"$agent_dir/pi-file-context.json"* ]]
-  [[ "$output" == *"$agent_dir/dotfiles-migrations.json"* ]]
   [[ "$output" == *"$agent_dir/agents/rush.md"* ]]
   [[ "$output" == *"$agent_dir/agents/smart.md"* ]]
   [[ "$output" == *"$agent_dir/agents/inspector.md"* ]]
@@ -894,150 +810,6 @@ JSON
   [ -f "$TEST_ROOT/validator-events" ]
 }
 
-@test "Pi installer removes positively identified Vekil and generated client remnants" {
-  export PI_VERSION
-  stub_pi_install
-  mkdir -p "$HOME/.config/systemd/user/vekil.service.d" \
-    "$HOME/.local/bin" "$HOME/.local/state/vekil" \
-    "$HOME/.config/vekil" "$HOME/.codex" "$HOME/.claude"
-  cat >"$HOME/.config/systemd/user/vekil.service" <<EOF
-[Service]
-ExecStart=$REPO_ROOT/bin/vekil-proxy start
-EOF
-  printf '[Service]\nEnvironment=VEKIL_BIN=/tmp/vekil\n' \
-    >"$HOME/.config/systemd/user/vekil.service.d/override.conf"
-  printf '#!/bin/sh\n' >"$HOME/.local/bin/vekil"
-  chmod +x "$HOME/.local/bin/vekil"
-  printf 'v0.14.0\n' >"$HOME/.local/state/vekil/installed-version"
-  printf 'token\n' >"$HOME/.config/vekil/access-token"
-  printf '{"auth_mode":"apikey","OPENAI_API_KEY":"dummy"}\n' >"$HOME/.codex/auth.json"
-  ln -s "$REPO_ROOT/ai/codex/AGENTS.md" "$HOME/.codex/AGENTS.md"
-  ln -s "$REPO_ROOT/ai/claude/settings.json" "$HOME/.claude/settings.json"
-  stub_command systemctl 'printf "%s\n" "$*" >>"$HOME/systemctl-invocations"'
-
-  run env HOME="$HOME" PATH="$PATH" PI_VERSION="$PI_VERSION" \
-    PI_ALLOW_REDIRECTED_SYSTEMD=1 bash "$REPO_ROOT/ai/pi/install.sh"
-
-  [ "$status" -eq 0 ]
-  [ ! -e "$HOME/.config/systemd/user/vekil.service" ]
-  [ ! -e "$HOME/.config/systemd/user/vekil.service.d" ]
-  [ ! -e "$HOME/.local/bin/vekil" ]
-  [ ! -e "$HOME/.local/state/vekil" ]
-  [ ! -e "$HOME/.codex/auth.json" ]
-  [ ! -e "$HOME/.codex/AGENTS.md" ]
-  [ ! -e "$HOME/.claude/settings.json" ]
-  [ "$(cat "$HOME/.config/vekil/access-token")" = token ]
-  grep -Fxq -- '--user disable vekil.service' "$HOME/systemctl-invocations"
-  grep -Fxq -- '--user daemon-reload' "$HOME/systemctl-invocations"
-}
-
-@test "legacy cleanup stops only the Vekil process recorded with matching identity" {
-  mkdir -p "$HOME/.local/bin" "$HOME/.local/state/vekil"
-  # Ubuntu's uutils still rejects this renamed copy with argv[0]=sleep;
-  # prefer its standalone GNU alternative when available.
-  cp "$(command -v gnusleep || command -v sleep)" "$HOME/.local/bin/vekil"
-  # Keep /proc/exe pointing at the copied, owned Vekil binary.
-  bash -c 'exec -a sleep "$1" 60' _ "$HOME/.local/bin/vekil" &
-  LEGACY_VEKIL_PID=$!
-  local vekil_pid=$LEGACY_VEKIL_PID attempt start_id
-  for ((attempt = 0; attempt < 100; attempt++)); do
-    [[ "$(readlink -f "/proc/$vekil_pid/exe")" == "$HOME/.local/bin/vekil" ]] && break
-    sleep 0.01
-  done
-  [ "$(readlink -f "/proc/$vekil_pid/exe")" = "$HOME/.local/bin/vekil" ]
-  kill -0 "$vekil_pid"
-  start_id=$(awk '{print $22}' "/proc/$vekil_pid/stat")
-  [ -n "$start_id" ]
-  printf '%s|%s\n' "$vekil_pid" "$start_id" >"$HOME/.local/state/vekil/proxy.pid"
-  printf 'v0.14.0\n' >"$HOME/.local/state/vekil/installed-version"
-
-  run env HOME="$HOME" PATH="$PATH" REPO_ROOT="$REPO_ROOT" bash -c '
-    source "$REPO_ROOT/libexec/common.sh"
-    source "$REPO_ROOT/ai/pi/cleanup-legacy.sh"
-    cleanup_legacy_ai
-  '
-
-  [ "$status" -eq 0 ]
-  ! kill -0 "$vekil_pid" 2>/dev/null
-  [ ! -e "$HOME/.local/bin/vekil" ]
-  [ ! -e "$HOME/.local/state/vekil" ]
-}
-
-@test "legacy cleanup preserves Vekil artifacts when the recorded start identity mismatches" {
-  mkdir -p "$HOME/.local/bin" "$HOME/.local/state/vekil" \
-    "$HOME/.config/systemd/user/vekil.service.d"
-  cp "$(command -v gnusleep || command -v sleep)" "$HOME/.local/bin/vekil"
-  printf '[Unit]\nDescription=Vekil AI model proxy\n' >"$HOME/.config/systemd/user/vekil.service"
-  printf '[Service]\nEnvironment=FIXTURE=1\n' >"$HOME/.config/systemd/user/vekil.service.d/override.conf"
-  printf 'v0.14.0\n' >"$HOME/.local/state/vekil/installed-version"
-  stub_command systemctl 'printf "%s\n" "$*" >>"$TEST_ROOT/systemctl-invocations"'
-
-  bash -c 'exec -a sleep "$1" 60' _ "$HOME/.local/bin/vekil" &
-  LEGACY_VEKIL_PID=$!
-  local attempt start_id before
-  for ((attempt = 0; attempt < 100; attempt++)); do
-    [[ "$(readlink -f "/proc/$LEGACY_VEKIL_PID/exe")" == "$HOME/.local/bin/vekil" ]] && break
-    sleep 0.01
-  done
-  [ "$(readlink -f "/proc/$LEGACY_VEKIL_PID/exe")" = "$HOME/.local/bin/vekil" ]
-  kill -0 "$LEGACY_VEKIL_PID"
-  start_id=$(awk '{print $22}' "/proc/$LEGACY_VEKIL_PID/stat")
-  [ -n "$start_id" ]
-  printf '%s|%s\n' "$LEGACY_VEKIL_PID" "$((start_id + 1))" >"$HOME/.local/state/vekil/proxy.pid"
-  before=$(snapshot_home)
-
-  run env PI_ALLOW_REDIRECTED_SYSTEMD=1 bash -c '
-    source "$REPO_ROOT/libexec/common.sh"
-    source "$REPO_ROOT/ai/pi/cleanup-legacy.sh"
-    cleanup_legacy_ai
-  '
-
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"could not be verified"* ]]
-  kill -0 "$LEGACY_VEKIL_PID"
-  [ "$(awk '{print $22}' "/proc/$LEGACY_VEKIL_PID/stat")" = "$start_id" ]
-  [ "$before" = "$(snapshot_home)" ]
-  [ ! -e "$TEST_ROOT/systemctl-invocations" ]
-}
-
-@test "legacy cleanup preserves Vekil artifacts when the recorded executable mismatches" {
-  mkdir -p "$HOME/.local/bin" "$HOME/.local/state/vekil" \
-    "$HOME/.config/systemd/user/vekil.service.d"
-  cp "$(command -v gnusleep || command -v sleep)" "$HOME/.local/bin/vekil"
-  cp "$HOME/.local/bin/vekil" "$TEST_ROOT/unrelated-sleep"
-  printf '[Unit]\nDescription=Vekil AI model proxy\n' >"$HOME/.config/systemd/user/vekil.service"
-  printf '[Service]\nEnvironment=FIXTURE=1\n' >"$HOME/.config/systemd/user/vekil.service.d/override.conf"
-  printf 'v0.14.0\n' >"$HOME/.local/state/vekil/installed-version"
-  stub_command systemctl 'printf "%s\n" "$*" >>"$TEST_ROOT/systemctl-invocations"'
-
-  bash -c 'exec -a sleep "$1" 60' _ "$TEST_ROOT/unrelated-sleep" &
-  LEGACY_VEKIL_PID=$!
-  local attempt start_id before
-  for ((attempt = 0; attempt < 100; attempt++)); do
-    [[ "$(readlink -f "/proc/$LEGACY_VEKIL_PID/exe")" == "$TEST_ROOT/unrelated-sleep" ]] && break
-    sleep 0.01
-  done
-  [ "$(readlink -f "/proc/$LEGACY_VEKIL_PID/exe")" = "$TEST_ROOT/unrelated-sleep" ]
-  kill -0 "$LEGACY_VEKIL_PID"
-  start_id=$(awk '{print $22}' "/proc/$LEGACY_VEKIL_PID/stat")
-  [ -n "$start_id" ]
-  printf '%s|%s\n' "$LEGACY_VEKIL_PID" "$start_id" >"$HOME/.local/state/vekil/proxy.pid"
-  before=$(snapshot_home)
-
-  run env PI_ALLOW_REDIRECTED_SYSTEMD=1 bash -c '
-    source "$REPO_ROOT/libexec/common.sh"
-    source "$REPO_ROOT/ai/pi/cleanup-legacy.sh"
-    cleanup_legacy_ai
-  '
-
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"could not be verified"* ]]
-  kill -0 "$LEGACY_VEKIL_PID"
-  [ "$(awk '{print $22}' "/proc/$LEGACY_VEKIL_PID/stat")" = "$start_id" ]
-  [ "$before" = "$(snapshot_home)" ]
-  [ ! -e "$TEST_ROOT/systemctl-invocations" ]
-}
-
 @test "Pi bootstrap makes the default agent directory private without changing authentication" {
   local agent="$HOME/.pi/agent"
   printf '{"github-copilot":{"type":"oauth"}}\n' >"$agent/auth.json"
@@ -1118,97 +890,6 @@ EOF
     and ($sources | map(select(test("^npm:@gotgenes/pi-permission-system@[0-9]+[.][0-9]+[.][0-9]+$"))) | length == 1)
     and ($sources | map(select(contains("pi-sandbox"))) | length == 0)
   ' "$REPO_ROOT/ai/pi/settings.json"
-  [ "$status" -eq 0 ]
-}
-
-@test "Pi installer resets permissions before disabling sandbox" {
-  export PI_VERSION
-  stub_existing_pi
-  local permission="$HOME/.pi/agent/extensions/pi-permission-system/config.json"
-  mkdir -p "$(dirname "$permission")"
-  printf '{"yoloMode":true,"permission":{"bash":{"*":"allow"}}}\n' >"$permission"
-  jq '.excludedExtensionPackages += ["git:github.com/carderne/pi-sandbox@53bd1d64d896d4a6bfab3769023201891e76ba72"]' \
-    "$REPO_ROOT/ai/pi/config/subagents.json" >"$HOME/.pi/agent/subagents.json"
-  jq '.packages = ["git:github.com/carderne/pi-sandbox@53bd1d64d896d4a6bfab3769023201891e76ba72"] + .packages' \
-    "$REPO_ROOT/ai/pi/settings.json" >"$HOME/.pi/agent/settings.json"
-  printf '{"custom":"retired policy"}\n' >"$HOME/.pi/agent/sandbox.json"
-
-  local before
-  before=$(snapshot_home)
-  run env HOME="$HOME" PATH="$PATH" PI_VERSION="$PI_VERSION" bash "$REPO_ROOT/ai/pi/install.sh"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"disable YOLO"* ]]
-  [ "$before" = "$(snapshot_home)" ]
-  [ ! -e "$HOME/pi-invocations" ]
-
-  printf '{"yoloMode":false,"permission":{"bash":{"*":"allow"}}}\n' >"$permission"
-  run env HOME="$HOME" PATH="$PATH" PI_VERSION="$PI_VERSION" \
-    bash "$REPO_ROOT/ai/pi/install.sh"
-
-  [ "$status" -eq 0 ]
-  run jq -e '(has("yoloMode") | not) and .permission.bash["*"] == "allow"' "$permission"
-  [ "$status" -eq 0 ]
-  run jq -e '
-    [.excludedExtensionPackages[] | select(contains("pi-sandbox"))] | length == 0
-  ' "$HOME/.pi/agent/subagents.json"
-  [ "$status" -eq 0 ]
-  run jq -e '
-    [.packages[] | if type == "string" then . else .source end]
-    | map(select(contains("pi-sandbox"))) | length == 0
-  ' "$HOME/.pi/agent/settings.json"
-  [ "$status" -eq 0 ]
-  [ "$(jq -r .custom "$HOME/.pi/agent/sandbox.json")" = "retired policy" ]
-  [ "$(find "$HOME/.pi/agent" -name '*.backup*' | wc -l)" -eq 2 ]
-
-  run env HOME="$HOME" PATH="$PATH" PI_VERSION="$PI_VERSION" \
-    bash "$REPO_ROOT/ai/pi/install.sh"
-  [ "$status" -eq 0 ]
-  [ "$(find "$HOME/.pi/agent" -name '*.backup*' | wc -l)" -eq 2 ]
-}
-
-@test "Pi installer replaces malformed or partial permissions during sandbox retirement" {
-  export PI_VERSION
-  stub_existing_pi
-  local permission="$HOME/.pi/agent/extensions/pi-permission-system/config.json"
-  mkdir -p "$(dirname "$permission")"
-
-  local policy
-  for policy in '{invalid' '{"yoloMode":false}'; do
-    printf '%s\n' "$policy" >"$permission"
-    jq '.packages = [{"source":"git:github.com/carderne/pi-sandbox@53bd1d64d896d4a6bfab3769023201891e76ba72"}] + .packages' \
-      "$REPO_ROOT/ai/pi/settings.json" >"$HOME/.pi/agent/settings.json"
-
-    run env HOME="$HOME" PATH="$PATH" PI_VERSION="$PI_VERSION" \
-      bash "$REPO_ROOT/ai/pi/install.sh"
-
-    [ "$status" -eq 0 ]
-    run jq -e '(has("yoloMode") | not) and .permission.bash["*"] == "allow"' "$permission"
-    [ "$status" -eq 0 ]
-    run jq -e '
-      [.packages[] | if type == "string" then . else .source end]
-      | map(select(contains("pi-sandbox"))) | length == 0
-    ' "$HOME/.pi/agent/settings.json"
-    [ "$status" -eq 0 ]
-  done
-}
-
-@test "Pi installer refuses malformed package entries before disabling sandbox" {
-  export PI_VERSION
-  stub_existing_pi
-  local permission="$HOME/.pi/agent/extensions/pi-permission-system/config.json"
-  mkdir -p "$(dirname "$permission")"
-  printf '{"yoloMode":true,"permission":{"bash":{"*":"allow"}}}\n' >"$permission"
-  jq '.packages += [42, "git:github.com/carderne/pi-sandbox@53bd1d64d896d4a6bfab3769023201891e76ba72"]' \
-    "$REPO_ROOT/ai/pi/settings.json" >"$HOME/.pi/agent/settings.json"
-
-  run env HOME="$HOME" PATH="$PATH" PI_VERSION="$PI_VERSION" \
-    bash "$REPO_ROOT/ai/pi/install.sh"
-
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Cannot safely inspect Pi package inventory"* ]]
-  run jq -e '
-    [.packages[] | strings | select(contains("pi-sandbox"))] | length == 1
-  ' "$HOME/.pi/agent/settings.json"
   [ "$status" -eq 0 ]
 }
 
