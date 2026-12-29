@@ -58,6 +58,22 @@ publish_staged_file() {
   fi
 }
 
+# Write a file, or stdin when SOURCE is "-", beside DESTINATION and rename it
+# into place, so no reader sees part of it. Without MODE an existing file keeps
+# its mode and a new one is private.
+publish_file() {
+  local source="$1" destination="$2" mode="${3:-}" staged
+  staged=$(mktemp "$destination.tmp.XXXXXX") || return 1
+  if { [[ -n "$mode" || ! -e "$destination" ]] || cp -p -- "$destination" "$staged"; } &&
+    cat -- "$source" >"$staged" &&
+    { [[ -z "$mode" ]] || chmod "$mode" "$staged"; } &&
+    publish_staged_file "$staged" "$destination"; then
+    return 0
+  fi
+  rm -f -- "$staged"
+  return 1
+}
+
 download_verified_artifact() {
   local url="$1"
   local expected="$2"
@@ -189,6 +205,28 @@ install_pinned_starship() {
   installed=$("$1" --version 2>/dev/null) || installed=""
   [[ "${installed%%$'\n'*}" != "starship ${STARSHIP_VERSION#v}" ]] || return 0
   install_pinned_archive_binary starship "$STARSHIP_RELEASE_BASE/starship-$arch-unknown-linux-musl.tar.gz" "$digest" "$1"
+}
+
+# Unpack the pinned uv and uvx for Linux into the existing, empty directory $1.
+unpack_pinned_uv() {
+  local arch="${ARTIFACT_ARCH:-$(uname -m)}" digest
+  # shellcheck source=config/versions.env
+  source "$ARTIFACTS_DOTFILES_ROOT/config/versions.env"
+  case "$arch" in
+    x86_64) digest=$UV_LINUX_X86_64_SHA256 ;;
+    aarch64 | arm64) arch=aarch64 digest=$UV_LINUX_AARCH64_SHA256 ;;
+    *)
+      printf 'unsupported architecture for uv install: %s\n' "$arch" >&2
+      return 2
+      ;;
+  esac
+  download_verified_artifact "$UV_RELEASE_BASE/uv-$arch-unknown-linux-gnu.tar.gz" "$digest" "$1/uv.tar.gz" &&
+    tar -xzf "$1/uv.tar.gz" -C "$1" --strip-components=1 || return 1
+  rm -f -- "$1/uv.tar.gz"
+  [[ -x "$1/uv" ]] || {
+    printf 'the uv %s download did not contain uv.\n' "$UV_VERSION" >&2
+    return 1
+  }
 }
 
 run_remote_installer() {

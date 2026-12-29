@@ -804,6 +804,48 @@ stub_artifact_bsd_publish() {
   [ -z "$output" ]
 }
 
+publish() {
+  run bash -c 'set -euo pipefail; source "$1/libexec/lib/artifacts.sh"; shift; publish_file "$@"' _ "$REPO_ROOT" "$@"
+}
+
+@test "publish_file replaces a file whole, from a file or stdin, with the mode asked for" {
+  local dir="$TEST_ROOT/publish"
+  mkdir -p "$dir"
+  printf 'old\n' >"$dir/file"
+  chmod 0640 "$dir/file"
+  printf 'new\n' >"$TEST_ROOT/source"
+
+  # Without a mode, an existing file keeps its own.
+  publish "$TEST_ROOT/source" "$dir/file"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$dir/file")" = new ]
+  [ "$(stat -c %a "$dir/file")" = 640 ]
+
+  publish - "$dir/file" 0600 <<<"piped"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$dir/file")" = piped ]
+  [ "$(stat -c %a "$dir/file")" = 600 ]
+
+  # A new file without a mode is private, whatever the umask.
+  (umask 022 && publish "$TEST_ROOT/source" "$dir/new")
+  [ "$(stat -c %a "$dir/new")" = 600 ]
+  [ "$(ls -A "$dir")" = $'file\nnew' ]
+}
+
+@test "publish_file leaves the destination alone and cleans up when it cannot publish" {
+  local dir="$TEST_ROOT/publish"
+  mkdir -p "$dir/folder"
+  printf 'old\n' >"$dir/file"
+  publish "$TEST_ROOT/missing" "$dir/file" 0644
+  [ "$status" -ne 0 ]
+  [ "$(cat "$dir/file")" = old ]
+  publish "$dir/file" "$dir/folder" 0644
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"refusing to publish over a directory"* ]]
+  [ "$(ls -A "$dir")" = $'file\nfolder' ]
+  [ -z "$(ls -A "$dir/folder")" ]
+}
+
 @test "publish_staged_file refuses a directory destination" {
   mkdir -p "$TEST_ROOT/destination-dir"
   printf 'staged\n' >"$TEST_ROOT/staged"

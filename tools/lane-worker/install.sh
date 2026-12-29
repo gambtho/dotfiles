@@ -86,8 +86,6 @@ case "$(uname -s)/$ARCH" in
     GIT_LFS_SHA256=$GIT_LFS_LINUX_AMD64_SHA256
     KUBECTL_PLATFORM=linux/amd64
     KUBECTL_SHA256=$KUBECTL_LINUX_AMD64_SHA256
-    UV_TARGET=x86_64-unknown-linux-gnu
-    UV_SHA256=$UV_LINUX_X86_64_SHA256
     ;;
   Linux/aarch64 | Linux/arm64)
     CODEX_ASSET=codex-package-aarch64-unknown-linux-musl.tar.gz
@@ -102,8 +100,6 @@ case "$(uname -s)/$ARCH" in
     GIT_LFS_SHA256=$GIT_LFS_LINUX_ARM64_SHA256
     KUBECTL_PLATFORM=linux/arm64
     KUBECTL_SHA256=$KUBECTL_LINUX_ARM64_SHA256
-    UV_TARGET=aarch64-unknown-linux-gnu
-    UV_SHA256=$UV_LINUX_AARCH64_SHA256
     ;;
   Darwin/x86_64)
     CODEX_ASSET=codex-package-x86_64-apple-darwin.tar.gz
@@ -403,11 +399,10 @@ find_or_unpack_uv() {
     command -v tar >/dev/null 2>&1 || die "tar is needed to install uv. Install it first; this script does not use sudo."
     mkdir -p "$SHARE_DIR"
     STAGE=$(mktemp -d "$SHARE_DIR/.staging-XXXXXX")
-    download_verified_artifact "$UV_RELEASE_BASE/uv-$UV_TARGET.tar.gz" "$UV_SHA256" "$STAGE/uv.tar.gz"
-    tar -xzf "$STAGE/uv.tar.gz" -C "$STAGE"
-    [[ -x "$STAGE/uv-$UV_TARGET/uv" ]] || die "uv: uv-$UV_TARGET/uv is missing from the download."
+    mkdir "$STAGE/uv"
+    unpack_pinned_uv "$STAGE/uv"
     [[ ! -d "$dir" ]] || publish_staged_file "$dir" "$STAGE/broken"
-    publish_staged_file "$STAGE/uv-$UV_TARGET" "$dir"
+    publish_staged_file "$STAGE/uv" "$dir"
     rm -rf -- "$STAGE"
     STAGE=""
   fi

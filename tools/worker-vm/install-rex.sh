@@ -3,12 +3,12 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+# shellcheck source=libexec/lib/vm-setup.sh
+source "$root/libexec/lib/vm-setup.sh"
 bash "$root/libexec/rex" install
+install_rex_drop_in worker-vm
 
 unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-mkdir -p "$unit_dir/rex.service.d"
-# Load the drop-in before the native installer can activate the service.
-install -m 0644 "$root/tools/worker-vm/rex.service.conf" "$unit_dir/rex.service.d/tailnet.conf"
 if [[ ! -f "$unit_dir/rex.service" || ! -f "$unit_dir/rex.socket" ]]; then
   "$HOME/.local/bin/rex" server install
 fi

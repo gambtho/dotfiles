@@ -98,7 +98,7 @@ Herdr and Heeler are no longer installed or monitored. The [legacy cleanup](docs
 
 ## Coordinator VM
 
-`tools/coordinator-vm/` holds the Azure template, cloud-init and first-boot runbook for one always-on VM that runs project coordinator sessions. `deploy.sh` previews with `what-if` by default; creating or changing Azure resources is the owner's decision. Keep secrets out of `cloud-init.yaml`, keep the VM without a public IP, inbound rule or role grant, and keep `tests/coordinator_vm.bats` in step.
+`tools/coordinator-vm/` holds the Azure template, cloud-init and first-boot runbook for one always-on VM that runs project coordinator sessions. `deploy.sh` previews with `what-if` by default; creating or changing Azure resources is the owner's decision. Keep secrets out of `cloud-init.yaml`, keep the VM without a public IP, inbound rule or role grant, and keep `tests/coordinator_vm.bats` in step. Setup steps shared with `tools/worker-vm/` live in `libexec/lib/vm-setup.sh`, covered by `tests/vm_setup.bats`.
 
 ## Adding resources
 
