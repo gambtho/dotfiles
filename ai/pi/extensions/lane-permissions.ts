@@ -359,7 +359,9 @@ function commandMatches(token, names) {
   return names.some((name) => token === name || token === `/usr/bin/${name}` || token === `/bin/${name}`); }
 function trustedReadOnlyProgram(token, base, cwd) {
   if (["[", "test", "true", "echo"].includes(base) && token === base) return true;
-  const trusted = ["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin"].map((dir) => canonicalPath(join(dir, base))).filter(Boolean);
+  // Arch's perl package installs shasum outside /usr/bin.
+  const directories = ["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin", ...(base === "shasum" ? ["/usr/bin/core_perl"] : [])];
+  const trusted = directories.map((dir) => canonicalPath(join(dir, base))).filter(Boolean);
   const candidates = token.includes("/") ? [resolve(cwd, token)] : (process.env.PATH ?? "").split(delimiter).map((entry) => resolve(cwd, entry, token));
   for (const candidate of candidates) {
     const canonical = canonicalPath(candidate); if (canonical) return trusted.includes(canonical);
