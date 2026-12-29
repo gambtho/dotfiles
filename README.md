@@ -101,6 +101,7 @@ printf '%s\n' gaming printing > ~/.dotfiles-apps
 | `meetings` | Zoom |
 | `printing` | CUPS, printer discovery and the printer settings app |
 | `remote` | NoMachine Player, for connecting to other machines; see [the guide](docs/guides/optional-apps.md#nomachine-player) |
+| `sync` | Dropbox and the Dolphin plugins that show its sync status; see [the guide](docs/guides/optional-apps.md#dropbox) before first opening it |
 | `video` | OBS Studio |
 
 `make apps` upgrades the system and installs them, and so do `dot-install` and
@@ -108,7 +109,7 @@ printf '%s\n' gaming printing > ~/.dotfiles-apps
 installed, the installer warns and carries on. Removing a group from the file doesn't
 uninstall it.
 
-Zoom and Slack come from the AUR. Plain Arch needs its `multilib` repository for Steam and has no
+Zoom, Slack and Dropbox come from the AUR. Plain Arch needs its `multilib` repository for Steam and has no
 `proton-cachyos-slr` of its own. The `printing` group also starts `cups` and
 `avahi-daemon`; to keep one off, mask it.
 NoMachine Player comes from Flathub, which the installer sets up if needed. Flathub apps
