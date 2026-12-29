@@ -124,8 +124,7 @@ ai-check: ## Dry-run: show what the AI installers would do
 SKILLS_PIN_FILES = ai/pi/settings.json ai/claude/install.sh
 
 skills-update: ## Shortcut: fast-forward this checkout, then make ai (stop Pi first)
-	bash libexec/check-zsh-login
-	git pull --ff-only
+	bash libexec/fast-forward
 	$(MAKE) ai
 
 skills-pin: ## Pin the skills package for Pi and Claude Code: make skills-pin VERSION=v0.3.2
