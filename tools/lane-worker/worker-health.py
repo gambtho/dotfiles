@@ -7,6 +7,7 @@ import fcntl
 import json
 import math
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -39,6 +40,7 @@ EXTENSIONS = (
     "lane-permissions.ts",
     "worktree-guard.ts",
 )
+RELATIVE_IMPORT = re.compile(r'\b(?:from|import)\s+"(\.{1,2}/[^"]+)"')
 # Marks a worker whose controller supplies GitHub and model access, so it must
 # have no sign-in of its own (tools/worker-vm/README.md).
 CONTROLLER_MODE = HOME / ".dotfiles-controller-forge"
@@ -126,6 +128,32 @@ def linked_to(link: Path, source: Path) -> bool:
         return False
 
 
+def missing_modules(entry: Path) -> list[str]:
+    """Name the repository files an extension imports that cannot be read.
+
+    Pi drops an extension whose import fails, so a good link alone does not
+    show that its rules load.
+    """
+    missing: list[str] = []
+    seen = {entry}
+    pending = [entry]
+    while pending:
+        module = pending.pop()
+        try:
+            source = module.read_text()
+        except (OSError, UnicodeError):
+            # inspect_pi_resources reports the entry itself as a broken link.
+            if module != entry:
+                missing.append(module.name)
+            continue
+        for relative in RELATIVE_IMPORT.findall(source):
+            target = Path(os.path.normpath(module.parent / relative))
+            if target not in seen:
+                seen.add(target)
+                pending.append(target)
+    return sorted(missing)
+
+
 def inspect_pi_resources() -> tuple[bool, str]:
     broken: list[str] = []
     links = {
@@ -147,6 +175,12 @@ def inspect_pi_resources() -> tuple[bool, str]:
     for link, source in links.items():
         if not linked_to(link, source):
             broken.append(link.name)
+    modules = {
+        module
+        for name in EXTENSIONS
+        for module in missing_modules(ROOT / "ai" / "pi" / "extensions" / name)
+    }
+    broken.extend(sorted(modules))
 
     permission = AGENT / "extensions" / "pi-permission-system" / "config.json"
     baseline = read_json_object(ROOT / "ai" / "pi" / "config" / "permission-system.json")

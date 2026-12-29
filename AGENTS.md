@@ -32,6 +32,7 @@ ai/
       rex-agent-state.ts      # Rex OSC 7501 activity emitter
       lane-native-editor.ts   # Restores Pi's native frame for lane sessions
       lane-permissions.ts     # Lane-owned command and PR permission authorizer
+      lane-permissions/       # Its rule modules; imported, never linked (Pi would load each one)
       worktree-guard.ts       # Blocks direct writes in primary checkouts
     install.sh                # Managed Pi configuration and native extension update
 ```

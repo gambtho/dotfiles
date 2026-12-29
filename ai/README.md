@@ -397,7 +397,8 @@ ai/
       rex-agent-state.ts
       lane-native-editor.ts
       lane-native-editor-core.ts # shared helper, imported by the two lane extensions
-      lane-permissions.ts
+      lane-permissions.ts         # linked entry point: session state and registration
+      lane-permissions/           # its rules; imported from the repository, never linked
       worktree-guard.ts
     install.sh
     migrate-runtime-config.sh
@@ -527,6 +528,12 @@ libexec/validate-pi-security-runtime \
 ```
 
 For the normal installed roots, putting the intended `pi` first on `PATH` and setting `PI_CODING_AGENT_DIR` selects the same two dependencies implicitly.
+
+### Changing the lane permission rules
+
+`ai/pi/extensions/lane-permissions.ts` holds session state and registration; the rules are in `lane-permissions/`. Start with `authorize.ts`: its `RULES` list runs in order and the first verdict decides. `guard.ts` runs before every prompt and blocks merges and foreign pushes. Do not link the modules into the agent directory, because Pi loads every file there as a separate extension.
+
+A lane approval writes `lane_permission.authorized` to the permission review log with the names of the rules that matched. Use those names to see which rules lanes still need before removing one. `chain` only says that a chain was approved. It is logged with the rules that approved each part: names from `RULES`, or the `unit-…` checks in `chains.ts`, which run first. `head FILE` is therefore `routine-read` alone and `unit-reader` in a chain. `gh … --help` is approved only after plain subcommand names, since `gh` reads `--help` as the value of a preceding flag and runs the command.
 
 ### Routine lane checksums and Windows desktop actions
 

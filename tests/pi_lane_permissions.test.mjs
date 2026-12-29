@@ -762,7 +762,7 @@ export function getPermissionsService(id) {
     });
     assert.deepEqual(reviewEvents, [[
       "lane_permission.authorized",
-      { requestId: "request-42" },
+      { requestId: "request-42", rules: ["unit-git", "own-push", "chain"] },
     ]]);
     assert.deepEqual(await registered.authorize({
       requestId: "request-denied",
@@ -832,8 +832,8 @@ export function getPermissionsService(id) {
       payload: { request: { value: "git push origin HEAD:agent/pr4" }, evidence: [] },
     }, undefined, { review() {} }), { kind: "allow" });
     assert.deepEqual(reviewEvents, [
-      ["lane_permission.authorized", { requestId: "request-42" }],
-      ["lane_permission.authorized", { requestId: "command-request" }],
+      ["lane_permission.authorized", { requestId: "request-42", rules: ["unit-git", "own-push", "chain"] }],
+      ["lane_permission.authorized", { requestId: "command-request", rules: ["own-push"] }],
     ]);
     assert.deepEqual(lookups, [LANE_CONTEXT.sessionId]);
   } finally {
@@ -2538,6 +2538,11 @@ test("lane authorizer permits checksums only for the lane's prompt and launch re
     for (const command of [`sha256sum ${prompt}`, `shasum -a 256 ${prompt}`, `sha256sum ${launch}`]) {
       assert.deepEqual(laneCommand(command, worktree, { sessionName }), { kind: "allow" }, `${project}: ${command}`);
     }
+    const matchedRules = new Set();
+    assert.equal(laneUnits([`sha256sum ${prompt}`], worktree, {
+      sessionName, matchedRules, fullCommand: `true && sha256sum ${prompt}`,
+    }).kind, "allow_units", `${project}: chained own checksum`);
+    assert.deepEqual([...matchedRules], ["unit-inert", "unit-checksum", "chain"]);
     const foreignChecksum = "sha256sum tracked.txt";
     assert.deepEqual(laneUnits([foreignChecksum], worktree, {
       fullCommand: `true && ${foreignChecksum}`,
@@ -2557,6 +2562,67 @@ test("lane authorizer permits checksums only for the lane's prompt and launch re
       } else if (file.endsWith(`${"c".repeat(64)}.md`)) writeFileSync(file, "# another prompt\n");
       assert.deepEqual(laneCommand(`sha256sum ${file}`, worktree, { sessionName }), { kind: "defer" }, `${project}: ${file}`);
     }
+  }
+});
+
+test("lane approvals name the check behind every part of a chain", (t) => {
+  const { worktree } = setupLinkedWorktree(t);
+  writeFileSync(join(worktree, "tracked.txt"), "text\n");
+  const rulesFor = (fullCommand, unit) => {
+    const matchedRules = new Set();
+    const verdict = laneUnits([unit], worktree, { fullCommand, matchedRules });
+    assert.equal(verdict.kind, "allow_units", fullCommand);
+    return [...matchedRules];
+  };
+  assert.deepEqual(rulesFor("head tracked.txt", "head tracked.txt"), ["routine-read"]);
+  for (const [fullCommand, unit, rules] of [
+    ["true && head tracked.txt", "head tracked.txt", ["unit-inert", "unit-reader"]],
+    ["true && sort tracked.txt", "sort tracked.txt", ["unit-inert", "unit-reader"]],
+    ["git status --short && lane list --help", "lane list --help", ["unit-git", "unit-lane-help"]],
+    ["head tracked.txt; exit 1", "head tracked.txt", ["unit-reader", "unit-exit"]],
+    ["x=$HOME; head tracked.txt", "head tracked.txt", ["unit-assignment", "unit-reader"]],
+    ['true; case "$x" in y) exit 0;; esac', "true", ["unit-inert", "unit-case"]],
+    ["true && make check", "make check", ["unit-inert", "routine-read"]],
+    ["for f in tracked.txt; do head $f; done", "head $f", ["routine-read"]],
+  ]) {
+    assert.deepEqual(rulesFor(fullCommand, unit), [...rules, "chain"], fullCommand);
+  }
+  assert.deepEqual(rulesFor("bash -c 'head tracked.txt'", "bash -c 'head tracked.txt'"), ["unit-reader", "read-only-shell"]);
+});
+
+test("lane authorizer permits gh help only after plain subcommand names", (t) => {
+  const { worktree } = setupLinkedWorktree(t);
+  for (const command of ["gh --help", "gh pr --help", "gh pr ready --help", "gh pr review -h", "command gh pr close --help"]) {
+    assert.deepEqual(laneCommand(command, worktree), { kind: "allow" }, command);
+  }
+  for (const command of [
+    "gh pr close 99 --comment --help",
+    "gh pr close 99 -c -h",
+    "gh issue close 5 -R other/repo --comment --help",
+    "gh pr comment 99 -R other/repo --body --help",
+    "gh pr review 99 --approve --body --help",
+    "gh api -X DELETE repos/other/repo/git/refs/heads/x -t --help",
+    "command gh pr close 99 --comment --help",
+  ]) {
+    assert.deepEqual(laneCommand(command, worktree), { kind: "defer" }, command);
+    assert.deepEqual(laneUnits([command], worktree, { fullCommand: `true && ${command}` }), { kind: "defer" }, command);
+  }
+});
+
+test("lane authorizer defers checksum programs outside the trusted locations", (t) => {
+  const { root, worktree } = setupLinkedWorktree(t);
+  const githubOrigin = "https://github.com/example/project.git";
+  git(worktree, "remote", "set-url", "origin", githubOrigin);
+  BOUND_ORIGINS.set(worktree, githubOrigin);
+  const bin = join(root, "untrusted");
+  mkdirSync(bin);
+  for (const name of ["sha256sum", "shasum"]) writeFileSync(join(bin, name), "#!/bin/sh\n", { mode: 0o755 });
+  const edit = "gh pr edit --repo example/project --body Ready";
+  assert.deepEqual(laneUnits([edit], worktree, { fullCommand: `true && ${edit}` }), { kind: "allow_units", units: [edit] });
+  for (const program of ["sha256sum", "shasum -a 256"]) for (const prefix of ["", "command ", "env CI=1 "]) {
+    const checksum = `${prefix}${bin}/${program} tracked.txt`;
+    assert.deepEqual(laneCommand(checksum, worktree), { kind: "defer" }, checksum);
+    assert.deepEqual(laneUnits([edit], worktree, { fullCommand: `${checksum} && ${edit}` }), { kind: "defer" }, checksum);
   }
 });
 
