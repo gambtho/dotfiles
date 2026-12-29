@@ -355,7 +355,7 @@ block_keyring_activation() {
   local content=$'[D-BUS Service]\nName=org.freedesktop.secrets\nExec=/usr/bin/false'
   if [[ -e "$file" || -L "$file" ]]; then
     [[ -f "$file" && "$(<"$file")" == "$content" ]] ||
-      log_warning "Left $file as it is, so GNOME Keyring may still replace KWallet. See the README's credential keyring section."
+      log_warning "Left $file as it is, so GNOME Keyring may still replace KWallet. See docs/guides/keyring.md."
     return 0
   fi
   mkdir -p -- "${file%/*}" && printf '%s\n' "$content" >"$file"

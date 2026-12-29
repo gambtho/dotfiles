@@ -23,7 +23,7 @@ Each tool unpacks into `~/.local/share/lane-worker/<tool>-<version>/`, and
 `~/.local/bin/<tool>` links to it. Codex keeps its whole package there, including the
 `bwrap` helper its read-only sandbox uses. Versions and SHA-256 digests live in
 `config/versions.env`, one per OS and architecture; `make pins-check` reports newer
-releases. Every download is checked against its digest before anything is unpacked.
+releases of Codex, CodeRabbit, `agy`, `jq` and Git LFS. Every download is checked against its digest before anything is unpacked.
 The `agy` launcher disables the CLI's background self-updater for normal
 invocations. `lane-worker-check` verifies the extracted binary's recorded
 fingerprint and reports drift; `lane-worker` repairs it from the pinned archive.
@@ -59,8 +59,9 @@ second run with the same pins downloads and changes nothing. Later,
 specific Node version. After that, `node`, `npm`, and `npx` pick up the Node
 installed by `mise install` without another `make lane-worker`.
 
-Do not run `make install`, `make bootstrap` or `make ai` on a worker. They set up a
-whole machine.
+This is enough for a box that only runs lanes. `make bootstrap`, `make install` and
+`make ai` set up a whole machine, so on a worker run them only if you want it managed
+that way, with the `worker` profile.
 
 A full dotfiles machine can also run lanes. There, `dot-install` (and so `dot-update`)
 ends by printing `make -C ~/.dotfiles lane-worker` as the next step when `lane` is

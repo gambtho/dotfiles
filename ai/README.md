@@ -1,8 +1,8 @@
-# Pi configuration
+# AI setup
 
-This directory contains the repository-managed configuration for Pi and the standalone Copilot CLI bootstrap.
+This directory configures Pi, Claude Code and Antigravity, and installs the standalone Copilot CLI. Most of this page is about Pi; see also [Skills package](#skills-package) for Claude Code and [Antigravity](#antigravity-cli-agy).
 
-`make ai` and the full install bootstrap Copilot CLI to `~/.local/bin/copilot` with the official installer only when missing, on Linux and macOS. First installation requires the existing remote-installer opt-in (`ALLOW_REMOTE_INSTALLERS=1 make ai`) after reviewing the upstream script. Open a fresh terminal afterward so the managed shell PATH includes `~/.local/bin`. Later upgrades belong to the CLI (`copilot update`), not mise or VS Code; Pi authenticates independently.
+`make ai` and the full install put Copilot CLI in `~/.local/bin/copilot` on Linux and macOS, from a checksummed release at the version in `config/versions.env`. They upgrade an older copy, keep a newer one and turn off its background updates, so raise the pin instead of running `copilot update`. The `worker` profile skips it in `dot-install`. It signs in separately from Pi.
 
 ## Provider and models
 
@@ -217,7 +217,7 @@ Superpowers planning is a development process, not a read-only UI/security mode.
 - unknown extension tools and MCP targets, publishing outside the proven lane PR paths (`gh` PR/issue create or edit, explicit-PR edits, comments and mutations), network writes and downloads to files, external copies/moves/extraction, shared/global installs, non-fast-forward pulls, destructive Git state/history operations, PR merges and issue closure, recognizable remote shell/network commands, opaque inline interpreters and bounded destructive deletion through `rm`/`git rm` ask; ordinary non-forced worktree removal retains its existing policy;
 - bounded lexical `curl` tripwires ask for `--data`, `--data-raw`, `--data-binary`, `--data-urlencode`, or separate-token `-d`; `--form`/`-F`; `--upload-file`/`-T`; explicit `POST`, `PUT`, `PATCH`, or `DELETE` through `--request`/`-X`; and recognized authorization, user, cookie, certificate, key, or netrc arguments; uppercase `Authorization:` and lowercase `authorization:` literals are covered, while arbitrary mixed-case header spellings, aliases, interpreters, generated arguments, attached short-option values, and semantically equivalent requests are outside that coverage;
 - policy denies recognized credential and browser-profile path access, persistent Git config writes, Git options that execute subprocesses, catastrophic deletion, force operations, subprocess-capable search flags, and privilege escalation; worktree guard separately denies direct model-facing write, edit, and mutating LSP operations in primary checkouts;
-- common reader/output commands containing unresolved `$` expansion and direct environment-dump commands ask, while named children hard-deny all unresolved shell-variable indirection; direct `NAME=value command` and `env NAME=value command` behave alike for the lane authorizer's allowlisted names, but use the direct form when a different prefix must remain visibly inspectable;
+- direct environment-dump commands and `sha256sum` with an unresolved `$` ask; other readers such as `cat`, `head`, `jq` and `rg` are allowed even with one, so a variable can hide a path from the path rules. Named children hard-deny all unresolved shell-variable indirection; direct `NAME=value command` and `env NAME=value command` behave alike for the lane authorizer's allowlisted names, but use the direct form when a different prefix must remain visibly inspectable;
 - optional metadata inspection allows only the literal queries listed under [Exact runtime metadata queries](#exact-runtime-metadata-queries), with bare or `/usr/bin/printenv`; it is not a startup requirement or permission to add secret operands/dump the environment;
 - the parent allows twenty literal Git HEAD queries: bare and `/usr/bin/git ls-remote https://github.com/OWNER/REPO.git HEAD` for the ten repositories explicitly listed in the policy. Other Git remote queries still ask. Read-oriented children retain their Git-query deny and use existing `gh api` read permissions: query `.default_branch`, then the verified literal branch ref. API mutation flags still ask; selected destructive/DELETE operations and child variable indirection remain denied;
 - only the canonical `~/.dotfiles/config/versions.env` dependency inventory has a narrow read exception, after operator verification; writes stay denied and worktree copies remain denied unless explicitly authorized for that exact temporary file;
@@ -228,7 +228,7 @@ Superpowers planning is a development process, not a read-only UI/security mode.
 
 Parent and child Bash processes are not OS-contained. They retain the invoking user's ambient filesystem, environment, network, and subprocess authority. Path and command rules reduce accidental access and route attention; they do not contain hostile or interpreter-generated behavior.
 
-Gotgenes children inherit permission-system and worktree-guard, with restrictive agent policy and complete tool allowlists providing additional controls. Named children deny unresolved variable indirection, while common parent reader commands ask; neither parent nor child Bash is a safe execution boundary for untrusted commands. The lane authorizer rejects forwarded requests for allow decisions because it cannot prove a child's execution cwd, while the pre-tool lane merge guard still blocks recognizable merges in that forwarded path. Its canonical path check is still a pre-execution attention boundary: a same-user process could replace an ancestor between authorization and the later `rm` process. That is an OS-sandbox/race boundary, not a guarantee this permission layer can provide. Path rules do not recursively constrain operations performed inside an allowed shell command or extension:
+Gotgenes children inherit permission-system and worktree-guard, with restrictive agent policy and complete tool allowlists providing additional controls. Named children deny unresolved variable indirection; the parent mostly allows it; neither parent nor child Bash is a safe execution boundary for untrusted commands. The lane authorizer rejects forwarded requests for allow decisions because it cannot prove a child's execution cwd, while the pre-tool lane merge guard still blocks recognizable merges in that forwarded path. Its canonical path check is still a pre-execution attention boundary: a same-user process could replace an ancestor between authorization and the later `rm` process. That is an OS-sandbox/race boundary, not a guarantee this permission layer can provide. Path rules do not recursively constrain operations performed inside an allowed shell command or extension:
 
 - Codemode scripts run in QuickJS without direct Node/filesystem/network APIs. Nested `tools.*` calls pass through actual tool-call permissions and the worktree guard, including forwarded child decisions. This does not mediate every capability: `models.classify()` and `models.generateImages()` use session credential/model authority separately, may incur cost, and are not nested tool calls. Extension-internal model/network APIs likewise retain ambient authority.
 - `/code run` executes through extension-internal `pi.exec()`.
@@ -285,8 +285,8 @@ node --test tests/pi_recap_runtime.test.mjs
 
 ### LSP readiness
 
-Mise manages Biome 2.5.15, Ty 0.0.89, Bash Language Server 5.8.1 and YAML Language
-Server 2.0.0 alongside Ruff. npm lifecycle scripts stay disabled. Pi-lsp's default
+Mise manages Biome, Ty, Bash Language Server and YAML Language Server alongside Ruff
+(versions in `config/mise/config.toml`). npm lifecycle scripts stay disabled. Pi-lsp's default
 adapters use `biome lsp-proxy`, `ty server`, `ruff server`,
 `bash-language-server start`, and `yaml-language-server --stdio`; no replacement
 server map is necessary. These provide intermediate diagnostics, not a substitute
@@ -569,8 +569,8 @@ sessions, without auto-approval or unrestricted mode. Confirm these routine call
 - [ ] `deep`: run `make ai-check`.
 - [ ] `deep`: run `bash libexec/validate-ai`.
 - [ ] Main: make an ordinary `curl` GET.
-- [ ] Confirm the [permission-policy tripwire matrix](pi/permissive-permission-policy-design.md#full-gate-pipeline-tests)
-  still produces its expected prompts/denials; decline approvals and avoid real destructive effects.
+- [ ] Confirm that a force push, `rm -rf` outside the checkout and `sudo` still prompt or are
+  denied; decline approvals and avoid real destructive effects.
 - [ ] Record results and the deciding surface/rule for unexpected prompts; investigate before adding exceptions.
 
 ## Configuration backups
@@ -606,9 +606,9 @@ while read -r n; do ln -s "$HOME/.dotfiles/ai/marketplace/plugins/my/skills/$n" 
   < ~/.local/state/dotfiles/claude-legacy-links.txt
 ```
 
-## Removed scope
+## Host versions
 
-This migration does not restore Claude project overlays, Claude agent teams, devcontainer seeding, or Claude Code/Codex CLI installation on full machines (a lanes worker box gets a pinned Codex CLI from [tools/lane-worker](../tools/lane-worker/README.md), and the coordinator VM recipe installs Claude Code for its own sessions; see [tools/coordinator-vm](../tools/coordinator-vm/README.md)). Existing machine-local authentication, histories, and sessions outside positively identified retired links remain untouched.
+`config/versions.env` pins every agent CLI. On a full machine, `make ai` installs Pi, Claude Code, Antigravity and Copilot CLI. Codex comes only with the [lane worker setup](../tools/lane-worker/README.md). The installers never change your sign-ins, history or sessions.
 
 ## Antigravity CLI (`agy`)
 

@@ -1,7 +1,7 @@
 # Permissive Pi Permission Policy Design
 
 **Date:** 2026-09-07
-**Status:** Approved design
+**Status:** Implemented. Kept as background; [AI setup](../README.md#permission-and-containment-model) describes the current policy.
 
 ## Summary
 

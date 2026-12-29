@@ -49,15 +49,13 @@ setup() {
   [ "$status" -eq 1 ]
 }
 
-@test "primary README documents current package update and native Astra behavior" {
+@test "primary README documents current package updates" {
   local readme="$REPO_ROOT/README.md"
   run grep -F 'reconcile pinned packages' "$readme"
   [ "$status" -eq 1 ]
   run grep -F 'ai/pi/config/models.json' "$readme"
   [ "$status" -eq 1 ]
   run grep -F 'pi update --extensions' "$readme"
-  [ "$status" -eq 0 ]
-  run grep -F 'native Copilot transport' "$readme"
   [ "$status" -eq 0 ]
   run grep -F '(ai/README.md)' "$readme"
   [ "$status" -eq 0 ]
@@ -81,8 +79,6 @@ setup() {
   run grep -F 'owns `.packages` and `.selfUpdateCommand`' "$readme"
   [ "$status" -eq 0 ]
   run grep -F 'PI_AI_RESET_MUTABLE_CONFIG=1' "$readme"
-  [ "$status" -eq 0 ]
-  run grep -F 'retired `pi-sandbox`' "$readme"
   [ "$status" -eq 0 ]
   run grep -F 'commands are not OS-contained' "$readme"
   [ "$status" -eq 0 ]

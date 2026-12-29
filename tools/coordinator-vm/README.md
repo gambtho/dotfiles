@@ -79,16 +79,11 @@ cloud-init takes a while (it builds language runtimes). Its log is
 `/var/log/coordinator-provision.log`; `cloud-init status --long` shows the
 result. When it finishes, `~/.local/bin` holds `claude`, `uv` and `rex`.
 Rex is the only terminal server provisioned. Claude Code comes from its official
-installer, which is not pinned;
-Claude Code updates itself after that. uv and Rex are pinned, digest-checked
+installer at its current release. `ai/claude/install.sh` then raises it to the pinned
+version if it is older, and turns off its background updates. uv and Rex are pinned, digest-checked
 releases from `config/versions.env`. Rex uses a binary-only install, with no
 package channel or self-update path. Every Linux lane worker gets the same Rex
-pin. Later `dot-install` runs detect the coordinator's Rex drop-in and skip
-Herdr installation and release checks.
-macOS continues to use the Rex app's server. Full machines no longer install
-Claude Code either (see `ai/README.md`); this VM
-does because running Claude Code coordinator sessions is its job, and only this
-recipe does it. Nothing below is automatic. **Lanes** marks a `lane` command; **Manual**
+pin. macOS continues to use the Rex app's server. Nothing below is automatic. **Lanes** marks a `lane` command; **Manual**
 marks everything else.
 
 ### 1. Get a first shell (Manual)
