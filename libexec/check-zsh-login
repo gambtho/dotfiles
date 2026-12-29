@@ -3,6 +3,10 @@
 # logs in with zsh: the pull itself deletes the files its startup links point
 # to, so a check in the pulled installer would come too late. Any other pull,
 # and any other login shell, passes.
+#
+# Usage: check-zsh-login [COMMIT]
+#   COMMIT is what the caller will update to. Without it, fetch and check the
+#   upstream; then update to that commit, not to whatever a later fetch finds.
 
 set -euo pipefail
 
@@ -17,14 +21,18 @@ else
 fi
 [[ "${login_shell##*/}" == zsh ]] || exit 0
 
-git fetch --quiet
-# Without an upstream there is nothing to compare; the pull reports that itself.
-git rev-parse --quiet --verify '@{upstream}' >/dev/null || exit 0
-! git cat-file -e '@{upstream}:core/shell/zshrc.symlink' 2>/dev/null || exit 0
+target=${1:-}
+if [[ -z "$target" ]]; then
+  git fetch --quiet
+  # Without an upstream there is nothing to compare; the pull reports that itself.
+  target=$(git rev-parse --quiet --verify '@{upstream}') || exit 0
+fi
+! git cat-file -e "$target:core/shell/zshrc.symlink" 2>/dev/null || exit 0
 
 cat >&2 <<MESSAGE
 This update removes the zsh configuration, and you still log in with zsh. Nothing changed.
-  1. Move what you need from ~/.localrc, ~/.zshenv.local and ~/.zprofile.local to ~/.config/fish/local.fish.
+  1. Move what you need to ~/.config/fish/local.fish from ~/.localrc, ~/.zshenv.local, ~/.zprofile.local
+     and $PWD/work/*.local.zsh.
   2. Run: make -C "$PWD" fish-shell
   3. Log out and back in, then update again.
 MESSAGE

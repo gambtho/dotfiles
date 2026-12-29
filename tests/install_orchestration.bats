@@ -86,7 +86,7 @@ make_update_fixture() {
   git -C "$UPSTREAM" init -q -b main
   cp "$REPO_ROOT/bin/dot-update" "$UPSTREAM/bin/dot-update"
   cp "$REPO_ROOT/libexec/lib/tool-path.sh" "$UPSTREAM/libexec/lib/tool-path.sh"
-  cp "$REPO_ROOT/libexec/check-zsh-login" "$UPSTREAM/libexec/"
+  cp "$REPO_ROOT"/libexec/{check-zsh-login,fast-forward} "$UPSTREAM/libexec/"
   write_fixture_installer old
   git -C "$UPSTREAM" add bin libexec core/shell
   git -C "$UPSTREAM" commit -qm old
@@ -218,6 +218,7 @@ write_fixture_installer() {
   LOGIN_SHELL=/usr/bin/zsh run bash "$CHECKOUT/bin/dot-update"
   [ "$status" -eq 1 ]
   [[ "$output" == *"Nothing changed."* && "$output" == *"make -C \"$CHECKOUT\" fish-shell"* ]]
+  [[ "$output" == *"$CHECKOUT/work/*.local.zsh"* ]]
   [ "$(git -C "$CHECKOUT" rev-parse HEAD)" = "$before" ]
   [ -e "$CHECKOUT/core/shell/zshrc.symlink" ]
 
@@ -233,10 +234,44 @@ write_fixture_installer() {
   [ ! -e "$CHECKOUT/core/shell/zshrc.symlink" ]
 }
 
-@test "make skills-update checks for a zsh login before it pulls" {
+@test "an update stops at the commit it checked when the zsh removal lands right after" {
+  make_update_fixture
+  printf 'zsh\n' >"$UPSTREAM/core/shell/zshrc.symlink"
+  git -C "$UPSTREAM" add core/shell
+  git -C "$UPSTREAM" commit -qm zsh
+  git -C "$CHECKOUT" pull -q --ff-only
+  printf '# newer\n' >>"$UPSTREAM/core/shell/zshrc.symlink"
+  git -C "$UPSTREAM" commit -qam "ordinary update"
+  local checked real_git
+  checked=$(git -C "$UPSTREAM" rev-parse HEAD)
+  stub_command uname 'echo Linux'
+  stub_command getent 'echo "tester:x:1:1::/home/tester:/usr/bin/zsh"'
+  # Push the removal as soon as the first fetch is done.
+  real_git=$(command -v git)
+  stub_command git "
+    '$real_git' \"\$@\" || exit
+    if [[ \" \$* \" == *' fetch '* && -e '$UPSTREAM/core/shell/zshrc.symlink' ]]; then
+      '$real_git' -C '$UPSTREAM' rm -q core/shell/zshrc.symlink
+      '$real_git' -C '$UPSTREAM' commit -qm 'remove zsh'
+    fi
+  "
+
+  run bash "$CHECKOUT/bin/dot-update"
+  [ "$status" -eq 37 ]
+  [ ! -e "$UPSTREAM/core/shell/zshrc.symlink" ]
+  [ "$("$real_git" -C "$CHECKOUT" rev-parse HEAD)" = "$checked" ]
+  [ -e "$CHECKOUT/core/shell/zshrc.symlink" ]
+
+  run bash "$CHECKOUT/bin/dot-update"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"you still log in with zsh"* ]]
+  [ "$("$real_git" -C "$CHECKOUT" rev-parse HEAD)" = "$checked" ]
+}
+
+@test "make skills-update uses the same checked fast-forward" {
   run make -n -C "$REPO_ROOT" skills-update
   [ "$status" -eq 0 ]
-  [[ "$output" == *"libexec/check-zsh-login"*"git pull --ff-only"* ]]
+  [[ "$output" == *"libexec/fast-forward"* && "$output" != *"git pull"* ]]
 }
 
 # The bad order seen over plain SSH: the pull removes the files old Claude skill
