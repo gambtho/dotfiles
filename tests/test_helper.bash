@@ -80,7 +80,8 @@ SCRIPT
   # The installers look for Claude Code, Pi, Antigravity CLI, and mise through
   # these; the host's values would point a sandboxed run at real configuration.
   unset CLAUDE_CONFIG_DIR PI_CODING_AGENT_DIR MISE_DATA_DIR AGY_CONFIG_DIR GEMINI_CONFIG_DIR
-  # The managed shells export these; shells under test must work them out.
+  # An interactive shell exports these, and the startup files would then use the
+  # real checkout instead of the one under the sandboxed HOME.
   unset DOTFILES ZSH
 }
 
