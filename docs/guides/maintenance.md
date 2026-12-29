@@ -13,6 +13,9 @@ profiles. It then runs the pulled `bin/dot-install`, which runs
 `nvim --headless "+Lazy! restore" +qa` to restore plugins from `config/nvim/lazy-lock.json`.
 It never advances the lockfile itself.
 
+On a machine that still logs in with zsh, `dot-update` and `make skills-update` stop
+before the update that removes the zsh configuration, and say how to switch to fish.
+
 Put machine-specific login settings in `~/.zprofile.local` for zsh or
 `~/.bash_profile.local` for Bash. The managed profiles source these files if
 present. The local files aren't tracked.

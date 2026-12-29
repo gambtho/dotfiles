@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Stop before a pull that removes the zsh configuration while this account still
+# logs in with zsh: the pull itself deletes the files its startup links point
+# to, so a check in the pulled installer would come too late. Any other pull,
+# and any other login shell, passes.
+
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+[[ -e core/shell/zshrc.symlink ]] || exit 0
+
+account=$(id -un)
+if [[ "$(uname)" == Darwin ]]; then
+  login_shell=$(dscl . -read "/Users/$account" UserShell | awk '{print $2}')
+else
+  login_shell=$(getent passwd "$account" | cut -d: -f7) || login_shell=${SHELL:-}
+fi
+[[ "${login_shell##*/}" == zsh ]] || exit 0
+
+git fetch --quiet
+# Without an upstream there is nothing to compare; the pull reports that itself.
+git rev-parse --quiet --verify '@{upstream}' >/dev/null || exit 0
+! git cat-file -e '@{upstream}:core/shell/zshrc.symlink' 2>/dev/null || exit 0
+
+cat >&2 <<MESSAGE
+This update removes the zsh configuration, and you still log in with zsh. Nothing changed.
+  1. Move what you need from ~/.localrc, ~/.zshenv.local and ~/.zprofile.local to ~/.config/fish/local.fish.
+  2. Run: make -C "$PWD" fish-shell
+  3. Log out and back in, then update again.
+MESSAGE
+exit 1
