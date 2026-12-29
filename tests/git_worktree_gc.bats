@@ -33,10 +33,14 @@ add_worktree() {
 }
 
 # A gh stub that honors --base, so tests can prove the base filter is passed
-# and respected. Args: <base-the-PRs-landed-in> <branch>...
+# and respected. Each PR's head is the branch's tip when the stub is created.
+# Args: <base-the-PRs-landed-in> <branch>...
 stub_gh_merged_into() {
-  local base="$1"
+  local base="$1" branch
   shift
+  for branch in "$@"; do
+    printf '%s\t%s\n' "$branch" "$(git -C "$REPO" rev-parse "refs/heads/$branch")"
+  done >"$TEST_ROOT/merged-prs"
   stub_command gh "
 base=''
 while [ \$# -gt 0 ]; do
@@ -44,7 +48,7 @@ while [ \$# -gt 0 ]; do
   shift
 done
 [ \"\$base\" = '$base' ] || exit 0
-printf '%s\n' $(printf "'%s' " "$@")
+cat '$TEST_ROOT/merged-prs'
 "
 }
 
@@ -123,11 +127,59 @@ stub_gh_merged() {
 }
 
 @test "ancestry-merged branches are found without gh" {
-  git -C "$REPO" worktree add -q -b landed "$TEST_ROOT/wt-landed" main
+  add_worktree landed
+  git -C "$REPO" merge -q --ff-only landed
 
   run "$GC" --base main --yes
   [ "$status" -eq 0 ]
   assert_file_absent "$TEST_ROOT/wt-landed"
+}
+
+@test "a worktree nobody has committed to yet is kept" {
+  git -C "$REPO" worktree add -q -b fresh "$TEST_ROOT/wt-fresh" main
+
+  run "$GC" --base main --yes --delete-branches
+  [ "$status" -eq 0 ]
+  [ -d "$TEST_ROOT/wt-fresh" ]
+  git -C "$REPO" show-ref --verify --quiet refs/heads/fresh
+  [[ "$output" == *"fresh — no commits of its own yet"* ]]
+}
+
+@test "commits made after the PR merged keep the worktree and branch" {
+  add_worktree shipped
+  stub_gh_merged shipped
+  echo more >"$TEST_ROOT/wt-shipped/more"
+  git -C "$TEST_ROOT/wt-shipped" add more
+  git -C "$TEST_ROOT/wt-shipped" commit -q -m more
+
+  run "$GC" --base main --yes --delete-branches
+  [ "$status" -eq 0 ]
+  [ -d "$TEST_ROOT/wt-shipped" ]
+  git -C "$REPO" show-ref --verify --quiet refs/heads/shipped
+  [[ "$output" == *"doesn't contain this branch's tip"* ]]
+}
+
+@test "a branch behind its merged PR head is removed" {
+  add_worktree shipped
+  echo more >"$TEST_ROOT/wt-shipped/more"
+  git -C "$TEST_ROOT/wt-shipped" add more
+  git -C "$TEST_ROOT/wt-shipped" commit -q -m more
+  stub_gh_merged shipped
+  git -C "$TEST_ROOT/wt-shipped" reset -q --hard HEAD~1
+
+  run "$GC" --base main --yes
+  [ "$status" -eq 0 ]
+  assert_file_absent "$TEST_ROOT/wt-shipped"
+}
+
+@test "a PR head missing from this clone is not merge evidence" {
+  add_worktree shipped
+  stub_gh_merged shipped
+  printf 'shipped\t%040d\n' 1 >"$TEST_ROOT/merged-prs"
+
+  run "$GC" --base main --yes
+  [ "$status" -eq 0 ]
+  [ -d "$TEST_ROOT/wt-shipped" ]
 }
 
 @test "a missing gh warns that squash merges are invisible" {
@@ -135,7 +187,7 @@ stub_gh_merged() {
   # gh sits in /usr/bin beside git, so the only way to hide it is a PATH built
   # from the handful of binaries this script and bats actually need.
   mkdir -p "$TEST_ROOT/minbin"
-  for tool in env bash sh git rm; do
+  for tool in env bash sh git grep rm; do
     ln -s "$(command -v "$tool")" "$TEST_ROOT/minbin/$tool"
   done
   PATH="$TEST_ROOT/minbin"
