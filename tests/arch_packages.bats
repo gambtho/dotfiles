@@ -185,6 +185,26 @@ EOF
   done
 }
 
+@test "AUR builds inherit system PATH plus the helper directory, without mise shims" {
+  [ "$EUID" -ne 0 ] || skip "AUR helpers never run as root"
+  local shims="$XDG_DATA_HOME/mise/shims" helpers="$TEST_ROOT/custom helpers"
+  mkdir -p "$shims" "$helpers"
+  printf '#!/bin/bash\nexec mock-aur-build\n' >"$helpers/yay"
+  printf '#!/bin/bash\nprintf "build PATH: %%s\\n" "$PATH"\n' >"$helpers/mock-aur-build"
+  chmod +x "$helpers/yay" "$helpers/mock-aur-build"
+
+  run bash -c '
+    source "$1/libexec/log-helper"
+    source "$1/libexec/lib/linux-packages.sh"
+    cd "$TEST_ROOT" || exit
+    PATH="$2:custom helpers"
+    pacman() { return 1; }
+    install_arch_aur_package slack-desktop
+  ' _ "$REPO_ROOT" "$shims"
+  [ "$status" -eq 0 ]
+  [ "$output" = "build PATH: /usr/local/bin:/usr/bin:/bin:$helpers" ]
+}
+
 # REPO: whether a repository has paru. INSTALL: whether installing it works.
 missing_helper() {
   run env REPO="$1" INSTALL="$2" INSTALLED="${3:-no}" HELPERS="$TEST_ROOT/helpers" bash -c '
