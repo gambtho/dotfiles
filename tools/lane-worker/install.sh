@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Set up a lanes worker box for review rounds, and nothing else: the pinned
-# gambtho-skills plugin for Claude Code (through ai/claude/install.sh), and the
-# review CLIs its skills call, pinned and digest-checked:
+# gambtho-skills plugin when Claude Code is installed, and the review CLIs
+# the skills call, pinned and digest-checked:
 #   codex       cross-family review (lane-coordinator/scripts/codex-review.sh)
 #   coderabbit  local CodeRabbit review round (pr-closeout)
 #   agy         Google Antigravity CLI for agy lanes (sign-in stays manual)
@@ -15,8 +15,8 @@
 # ~/.local/bin/go and gofmt to mise's Go when mise has one installed.
 #
 # Each tool unpacks into its own versioned folder under
-# ~/.local/share/lane-worker, and ~/.local/bin/<tool> (where claude already
-# lives on a worker) links to it. Codex keeps its whole release package, so it
+# ~/.local/share/lane-worker, and ~/.local/bin/<tool> links to it.
+# Codex keeps its whole release package, so it
 # finds its bundled bwrap sandbox helper.
 #
 # No sudo, no sign-in. It does not touch the login shell, shell profiles, PATH
@@ -716,23 +716,17 @@ note_codex_sandbox() {
   say "  may not run commands. make codex-sandbox-check says; make codex-sandbox fixes it (sudo)."
 }
 
-# Claude Code runs the lanes; without it there is nothing to set up.
 [[ ":$PATH:" == *":$BIN_DIR:"* ]] || PATH="$BIN_DIR:$PATH"
-if ! command -v claude >/dev/null 2>&1; then
-  [[ "$MODE" == check ]] || die "claude is missing. A lanes worker runs lanes with Claude Code; install it first."
-  say "[dry-run] claude is missing, so --apply would stop."
-fi
-
 converge_tool jq "$JQ_VERSION"
 
-if [[ "$MODE" == check ]]; then
-  if command -v jq >/dev/null 2>&1 && command -v claude >/dev/null 2>&1; then
-    bash "$REPO_ROOT/ai/claude/install.sh" --plugin-only --check
-  else
-    say "[dry-run] Would install the pinned gambtho-skills plugin for Claude Code (needs claude and jq)."
-  fi
-else
+if ! command -v claude >/dev/null 2>&1; then
+  say "claude not installed (optional); skipping the Claude Code skills plugin."
+elif [[ "$MODE" == apply ]]; then
   bash "$REPO_ROOT/ai/claude/install.sh" --plugin-only
+elif command -v jq >/dev/null 2>&1; then
+  bash "$REPO_ROOT/ai/claude/install.sh" --plugin-only --check
+else
+  say "[dry-run] Would install the pinned gambtho-skills plugin for Claude Code (needs jq)."
 fi
 
 converge_tool codex "$CODEX_VERSION"
@@ -751,7 +745,7 @@ converge_go
 note_codex_sandbox
 
 if [[ ":$ORIGINAL_PATH:" != *":$BIN_DIR:"* ]]; then
-  say "Note: $BIN_DIR is not on this shell's PATH. Lanes find claude there; this script does not change PATH."
+  say "Note: $BIN_DIR is not on this shell's PATH. Lanes find the worker tools there; this script does not change your shell's PATH."
 fi
 
 cat <<EOF
@@ -764,5 +758,5 @@ Sign in once per box, as the user the lanes run as (this script signs in to noth
   az login --use-device-code       Azure CLI, if the lanes need Azure
 Then check from inside a lane that coderabbit auth status shows your account.
 If a lane says "Non-interactive environment. Use --api-key", see the README.
-Then start a new lane: running sessions load the plugin on their next start.
+If using Claude Code, start a new lane to load the pinned plugin.
 EOF

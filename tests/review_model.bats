@@ -535,11 +535,38 @@ write_fake_pi() {
     --prompt-file "$TEST_ROOT/prompt.md" \
     --body-file "$TEST_ROOT/review.md"
   [ "$status" -eq 0 ]
+  [[ "$output" == *"claude not found on PATH"* ]]
+  [[ "$output" != *"claude unavailable"* ]]
   record_line="${output##*$'\n'}"
   [[ "$record_line" == REVIEW_MODEL_RECORD=* ]]
   record="${record_line#REVIEW_MODEL_RECORD=}"
   run jq -e '.route == "codex" and .model == "gpt-6.1-sol" and .fallback_count == 1' <<<"$record"
   [ "$status" -eq 0 ]
+}
+
+@test "missing review tools are not reported as route outages" {
+  local isolated="$TEST_ROOT/isolated-bin"
+  mkdir -p "$isolated"
+  ln -s "$(command -v python3)" "$isolated/python3"
+  ln -s "$(command -v bash)" "$isolated/bash"
+  ln -s "$(command -v git)" "$isolated/git"
+  local args=(run --config "$ROUTES" --repo-root "$TEST_REPO" --author-family gpt
+    --prompt-file "$TEST_ROOT/prompt.md" --body-file "$TEST_ROOT/review.md")
+
+  PATH="$isolated" run "$REVIEW_MODEL" "${args[@]}"
+  [ "$status" -eq 70 ]
+  [[ "$output" == *"pi not found on PATH"*"no eligible review executable found on PATH"* ]]
+  [[ "$output" != *"unavailable"* ]]
+  [ ! -e "$TEST_ROOT/review.md" ]
+
+  set_repo_policy '{"mode":"open-source"}'
+  stub_command pi 'echo '\''{"status":"not_ready","provider":"github-copilot"}'\''; exit 1'
+  cp "$STUB_BIN/pi" "$isolated/pi"
+  PATH="$isolated" run "$REVIEW_MODEL" "${args[@]}"
+  [ "$status" -eq 70 ]
+  [[ "$output" == *"claude not found on PATH"*"pi unavailable"*"no eligible review route completed"* ]]
+  [[ "$output" != *"all eligible routes unavailable"* ]]
+  [ ! -e "$TEST_ROOT/review.md" ]
 }
 
 @test "cap-looking stderr cannot turn malformed output into fallback" {

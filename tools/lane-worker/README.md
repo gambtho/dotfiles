@@ -1,9 +1,9 @@
 # Lanes worker box
 
-A lanes worker runs lanes with Claude Code but is not a full dotfiles machine. For a
-lane's review round it needs the `gambtho-skills` plugin and the review CLIs those
-skills call; lanes also use Antigravity, `kubectl` and the Azure CLI. `install.sh`
-installs only those, on Linux or macOS, x86_64 or arm64, without `sudo`:
+A lanes worker can run Pi, Claude Code or both without a full dotfiles install.
+`install.sh` sets up the tools below on Linux or macOS, x86_64 or arm64, without
+`sudo`. It converges the Claude Code plugin only when `claude` is installed. It
+doesn't install or reconfigure Pi.
 
 | What | Why | Where |
 |---|---|---|
@@ -41,10 +41,9 @@ Homebrew is installed and says so when it is not; Homebrew picks the version.
 
 ## First run on a box without dotfiles
 
-The box needs `git`, `curl`, `tar`, `python3` and Claude Code (`claude`), which a
-worker already has. No `make` or `sudo` is needed. Run it from a plain login shell
-as the user the lanes run as, not from inside a lane (a lane may set
-`CLAUDE_CONFIG_DIR`, and the plugin would go there).
+The box needs `git`, `curl`, `tar` and `python3`. No `make` or `sudo` is needed.
+Run it from a plain login shell as the user the lanes run as, not from inside a
+lane (a lane may set `CLAUDE_CONFIG_DIR`, and the Claude Code plugin would go there).
 
 ```bash
 git clone https://github.com/gambtho/dotfiles ~/.dotfiles
