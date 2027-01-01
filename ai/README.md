@@ -588,7 +588,16 @@ Permission and migration publication use compare-before-publish guards and per-f
 
 ## Permission policy recovery
 
-**Restore only the policy file.** Stop Pi and restore the exact permission-config backup printed by the publishing installer (a sibling of `~/.pi/agent/extensions/pi-permission-system/config.json` named `config.json.backup...`). Confirm the restored config has no active legacy `yoloMode`, preserve the permission directory's `0700` mode and config file's `0644` mode, and validate it against the installed evaluator before restarting Pi. If publication reported no backup, the installed policy was already identical or no prior runtime policy existed. The next `make ai` republishes the tracked policy unless you revert or amend it first.
+**Restore only the policy file.** Stop Pi and restore the exact permission-config backup printed by the publishing installer (a sibling of `~/.pi/agent/extensions/pi-permission-system/config.json` named `config.json.backup...`). Confirm the restored config has no active legacy `yoloMode`, and preserve the permission directory's `0700` mode and config file's `0644` mode. Before restarting Pi, run this in Bash from the dotfiles checkout. The `python3` on PATH must be able to import `jsonschema`:
+
+```bash
+agent_dir="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
+libexec/validate-pi-permission-config \
+  --schema "$agent_dir/npm/node_modules/@gotgenes/pi-permission-system/schemas/permissions.schema.json" \
+  --config "$agent_dir/extensions/pi-permission-system/config.json"
+```
+
+This checks schema conformance only, not effective permissions or evaluator behavior. Keep Pi stopped if validation fails. If publication reported no backup, the installed policy was already identical or no prior runtime policy existed. The next `make ai` republishes the tracked policy unless you revert or amend it first.
 
 **Roll back the 43 → 58 upgrade.** Restoring a file and restarting leaves evaluator 58 and the new reader definitions in place. To recover the earlier behavior:
 

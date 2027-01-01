@@ -293,7 +293,16 @@ Run the runtime validator against both the tracked candidate and the isolated in
 
 ## Rollback
 
-**Policy file only:** Stop Pi before restoring the installer’s backup. Validate the file against the installed evaluator before restarting. The next `make ai` republishes the tracked policy. Restoring the file does not undo evaluator 58’s rule ordering or replace the new reader definitions.
+**Policy file only:** Stop Pi before restoring the installer’s backup. Check the restored file in Bash from the dotfiles checkout before restarting:
+
+```bash
+agent_dir="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
+libexec/validate-pi-permission-config \
+  --schema "$agent_dir/npm/node_modules/@gotgenes/pi-permission-system/schemas/permissions.schema.json" \
+  --config "$agent_dir/extensions/pi-permission-system/config.json"
+```
+
+This checks schema conformance only. See [Permission policy recovery](../README.md#permission-policy-recovery) for the restore steps. The next `make ai` republishes the tracked policy. Restoring the file does not undo evaluator 58’s rule ordering or replace the new reader definitions.
 
 **Full rollback to 43:** Keep Pi stopped. Restore the 43.0.0 pin, previous package declarations, tracked policy, agent definitions, installer and matching validation code together. Then run `make ai` from the canonical checkout. Verify the installed version and run `make pi-security-gate` before restarting. See [Permission policy recovery](../README.md#permission-policy-recovery). Do not enable permanent YOLO as a rollback shortcut.
 

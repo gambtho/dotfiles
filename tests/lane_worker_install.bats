@@ -279,10 +279,14 @@ plugin install gambtho-skills@gambtho-skills --scope user" ]
   [ -z "$(find "$SHARE" "$HOME/.local/bin" -mindepth 1 -name '.*' ! -path "$HOME/.local/bin/.dotfiles-agy-launcher.lock")" ]
 
   rm -f "$PAYLOADS/downloads" "$STATE/calls"
+  # The same worker can add Pi without changing how Claude's plugin converges.
+  stub_command pi 'touch "$TEST_ROOT/pi-called"; exit 1'
   snapshot_home >"$TEST_ROOT/before"
   run bash "$INSTALLER" --apply
 
   [ "$status" -eq 0 ]
+  [ ! -e "$TEST_ROOT/pi-called" ]
+  [[ "$output" == *"Claude Code has gambtho-skills@gambtho-skills ${TAG#v}."* ]]
   [[ "$output" == *"codex $CODEX_VERSION is installed."* ]]
   [[ "$output" == *"coderabbit $CODERABBIT_CLI_VERSION is installed."* ]]
   [[ "$output" == *"agy $AGY_VERSION is installed."* ]]
@@ -515,15 +519,24 @@ point_agy_at_newer_fixture() {
   grep -qx 'https://example.test/agy/agy_cli_linux_arm64.tar.gz' "$PAYLOADS/downloads"
 }
 
-@test "--apply stops before any change when claude is missing" {
+@test "Pi-only workers can check and install shared tools without Claude Code" {
   rm "$STUB_BIN/claude"
+  stub_command pi 'touch "$TEST_ROOT/pi-called"; exit 1'
 
-  run bash "$INSTALLER" --apply
-
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"claude is missing"* ]]
+  run bash "$INSTALLER" --check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"claude not installed (optional)"* ]]
+  [[ "$output" == *"Would install codex"* ]]
   [ ! -e "$PAYLOADS/downloads" ]
   [ ! -e "$HOME/.local/bin" ]
+
+  run bash "$INSTALLER" --apply
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"claude not installed (optional)"* ]]
+  [ "$("$HOME/.local/bin/codex")" = "codex-cli unknown-linux-musl x86_64" ]
+  [ ! -e "$HOME/.claude/settings.json" ]
+  [ ! -e "$STATE/calls" ]
+  [ ! -e "$TEST_ROOT/pi-called" ]
 }
 
 @test "python3 is needed only when coderabbit must be downloaded" {

@@ -469,7 +469,7 @@ def run_adapter(
 ) -> tuple[str | None, str | None, str | None, str]:
     executable = shutil.which(route["executable"])
     if executable is None:
-        return None, "executable unavailable", None, "missing executable"
+        return None, None, None, "missing executable"
 
     if route["route"] == "pi":
         try:
@@ -690,13 +690,15 @@ def run_command(args: argparse.Namespace) -> None:
     if not prompt:
         raise ReviewModelError("review prompt is empty")
     fallback_count = 0
+    missing_count = 0
     for route in selected:
         body, terminal, hard, evidence = run_adapter(
             route, repo_root, prompt, args.profile, args.timeout_seconds
         )
         if evidence == "missing executable":
             fallback_count += 1
-            print(f"review-model: {route['route']} unavailable; trying next route", file=sys.stderr)
+            missing_count += 1
+            print(f"review-model: {route['executable']} not found on PATH", file=sys.stderr)
             continue
         if hard:
             reason = hard
@@ -729,7 +731,13 @@ def run_command(args: argparse.Namespace) -> None:
         }
         print("REVIEW_MODEL_RECORD=" + json.dumps(record, separators=(",", ":"), sort_keys=True))
         return
-    print("review-model: review incomplete: all eligible routes unavailable", file=sys.stderr)
+    if missing_count == len(selected):
+        reason = "no eligible review executable found on PATH"
+    elif missing_count:
+        reason = "no eligible review route completed"
+    else:
+        reason = "all eligible routes unavailable"
+    print(f"review-model: review incomplete: {reason}", file=sys.stderr)
     raise SystemExit(70)
 
 
