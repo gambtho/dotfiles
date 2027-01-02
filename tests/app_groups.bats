@@ -8,6 +8,7 @@ setup() {
   export OS_RELEASE_FILE="$TEST_ROOT/os-release" CALLS="$TEST_ROOT/calls"
   printf 'ID=arch\n' >"$OS_RELEASE_FILE"
   : >"$CALLS"
+  unset XDG_CURRENT_DESKTOP WAYLAND_DISPLAY DISPLAY
   # INSTALLED, BROKEN, MASKED and RUNNING describe the pretend machine.
   export INSTALLED="" FLATPAKS="" USER_FLATPAKS="" REMOTES="" BROKEN="" MASKED="" RUNNING="" UPGRADE=ok
   cat >"$TEST_ROOT/fake/pacman" <<'SCRIPT'
@@ -24,7 +25,11 @@ printf '%s\n' "$*" >>"$CALLS"
 cat >/dev/null
 [[ "$2" != -Syu || "$UPGRADE" == ok ]] || exit 1
 [[ "$1" != flatpak || "$2" != "${BROKEN_FLATPAK:-}" ]] || exit 1
-[[ -z "$BROKEN" || "${@: -1}" != "$BROKEN" ]]
+[[ -z "$BROKEN" || "${@: -1}" != "$BROKEN" ]] || exit 1
+if [[ "$*" == 'pacman -S --needed --noconfirm -- firefox' ]]; then
+  printf '#!/bin/sh\n' >"$STUB_BIN/firefox"
+  chmod +x "$STUB_BIN/firefox"
+fi
 SCRIPT
   cat >"$TEST_ROOT/fake/flatpak" <<'SCRIPT'
 #!/bin/bash
@@ -77,6 +82,112 @@ installs() { sed -n 's/^pacman -S --needed --noconfirm -- //p' "$CALLS" | paste 
   [ "$status" -eq 0 ]
   [ "$(head -1 "$CALLS")" = "pacman -Syu --needed --noconfirm --" ]
   [ "$(installs)" = "fuse2 jre21-openjdk proton-cachyos-slr steam umu-launcher" ]
+}
+
+choose_browser() {
+  choose browser
+  export XDG_CURRENT_DESKTOP=KDE XDG_CONFIG_HOME="$HOME/browser config"
+  MIMEAPPS="$XDG_CONFIG_HOME/mimeapps.list"
+  cat >"$STUB_BIN/xdg-mime" <<'SCRIPT'
+#!/bin/bash
+printf 'xdg-mime %s\n' "$*" >>"$CALLS"
+[[ "$1 $2" == 'default firefox.desktop' ]] || exit 99
+[[ "${MIME_WRITE:-}" != fail ]] || exit 1
+[[ "${MIME_WRITE:-}" != ignored ]] || exit 0
+file="$XDG_CONFIG_HOME/mimeapps.list"
+mkdir -p "$XDG_CONFIG_HOME"
+[[ -f "$file" ]] || printf '[Default Applications]\n' >"$file"
+app="$2"
+shift 2
+for scheme in "$@"; do
+  awk -v entry="$scheme=$app" '1; $0 == "[Default Applications]" { print entry }' "$file" >"$file.new"
+  mv "$file.new" "$file"
+done
+SCRIPT
+  chmod +x "$STUB_BIN/xdg-mime"
+}
+
+@test "the browser group sets both missing defaults after Firefox installs and leaves them on a second run" {
+  choose_browser
+  run bash "$REPO_ROOT/libexec/apps" --install
+  [ "$status" -eq 0 ]
+  [[ "$(tail -n 2 "$CALLS")" == 'pacman -S --needed --noconfirm -- firefox'$'\n''xdg-mime default firefox.desktop x-scheme-handler/http x-scheme-handler/https' ]]
+  command grep -qxF 'x-scheme-handler/http=firefox.desktop' "$MIMEAPPS"
+  command grep -qxF 'x-scheme-handler/https=firefox.desktop' "$MIMEAPPS"
+
+  cp "$MIMEAPPS" "$TEST_ROOT/before"
+  : >"$CALLS"
+  INSTALLED=firefox run bash "$REPO_ROOT/libexec/apps" --install
+  [ "$status" -eq 0 ]
+  [[ "$(<"$CALLS")" != *'xdg-mime '* ]]
+  cmp "$TEST_ROOT/before" "$MIMEAPPS"
+}
+
+@test "the browser group leaves existing web defaults untouched" {
+  choose_browser
+  mkdir -p "$XDG_CONFIG_HOME"
+  printf '[Default Applications]\nx-scheme-handler/http=chromium.desktop;\nx-scheme-handler/https=chromium.desktop;\n' >"$MIMEAPPS"
+  cp "$MIMEAPPS" "$TEST_ROOT/before"
+  run bash "$REPO_ROOT/libexec/apps" --install
+  [ "$status" -eq 0 ]
+  [[ "$(<"$CALLS")" != *'xdg-mime '* ]]
+  cmp "$TEST_ROOT/before" "$MIMEAPPS"
+}
+
+@test "dot-install fills only the missing web default and leaves codex and associations alone" {
+  choose_browser
+  mkdir -p "$XDG_CONFIG_HOME"
+  printf '[Default Applications]\nx-scheme-handler/https=chromium.desktop;\nx-scheme-handler/codex=chatgpt.desktop;\n\n[Added Associations]\nx-scheme-handler/http=chatgpt.desktop;\n' >"$MIMEAPPS"
+  run env INSTALL_SOURCE_ONLY=1 PROFILE=personal bash -c '
+    source "$1/bin/dot-install"
+    OS=Arch
+    install_platform_packages
+  ' _ "$REPO_ROOT"
+  [ "$status" -eq 0 ]
+  [ "$(command grep '^xdg-mime ' "$CALLS")" = 'xdg-mime default firefox.desktop x-scheme-handler/http' ]
+  printf '[Default Applications]\nx-scheme-handler/http=firefox.desktop\nx-scheme-handler/https=chromium.desktop;\nx-scheme-handler/codex=chatgpt.desktop;\n\n[Added Associations]\nx-scheme-handler/http=chatgpt.desktop;\n' >"$TEST_ROOT/expected"
+  cmp "$TEST_ROOT/expected" "$MIMEAPPS"
+}
+
+@test "without Firefox the browser group leaves web defaults alone" {
+  choose_browser
+  hide_host_tool firefox
+  export PATH="$TEST_ROOT/fake:$PATH"
+  BROKEN=firefox run bash "$REPO_ROOT/libexec/apps" --install
+  [ "$status" -eq 0 ]
+  [[ "$output" != *'Could not set Firefox'* ]]
+  [[ "$(<"$CALLS")" != *'xdg-mime '* ]]
+  assert_file_absent "$MIMEAPPS"
+}
+
+@test "the browser group does not set defaults outside a desktop session" {
+  choose_browser
+  unset XDG_CURRENT_DESKTOP
+  run bash "$REPO_ROOT/libexec/apps" --install
+  [ "$status" -eq 0 ]
+  [[ "$(<"$CALLS")" != *'xdg-mime '* ]]
+  assert_file_absent "$MIMEAPPS"
+}
+
+@test "without xdg-mime the browser group skips setting web defaults quietly" {
+  choose_browser
+  rm "$STUB_BIN/xdg-mime"
+  hide_host_tool xdg-mime
+  export PATH="$TEST_ROOT/fake:$PATH"
+  run bash "$REPO_ROOT/libexec/apps" --install
+  [ "$status" -eq 0 ]
+  [[ "$output" != *'Could not set Firefox'* ]]
+  assert_file_absent "$MIMEAPPS"
+}
+
+@test "failed or ignored changes to web defaults warn without stopping the install" {
+  choose_browser
+  local mode
+  for mode in fail ignored; do
+    MIME_WRITE="$mode" run bash "$REPO_ROOT/libexec/apps" --install
+    [ "$status" -eq 0 ]
+    [[ "$output" == *'Could not set Firefox as the default for web links; continuing.'* ]]
+  done
 }
 
 @test "a failed upgrade stops before any app" {

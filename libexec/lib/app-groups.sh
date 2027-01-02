@@ -96,6 +96,41 @@ start_printing_services() {
   return "$status"
 }
 
+# xdg-mime query can return a fallback app even when no default was chosen.
+missing_web_defaults() {
+  local file="$1"
+  if [[ -e "$file" || -L "$file" ]]; then
+    [[ -f "$file" ]] || return 1
+  else
+    file=/dev/null
+  fi
+  awk '
+    /^[[:space:]]*\[/ {
+      defaults = ($0 ~ /^[[:space:]]*\[Default Applications\][[:space:]]*$/)
+    }
+    defaults && /^[[:space:]]*x-scheme-handler\/http[[:space:]]*=[[:space:];]*[^[:space:];]/ { http = 1 }
+    defaults && /^[[:space:]]*x-scheme-handler\/https[[:space:]]*=[[:space:];]*[^[:space:];]/ { https = 1 }
+    END {
+      if (!http) printf "x-scheme-handler/http "
+      if (!https) printf "x-scheme-handler/https "
+    }
+  ' <"$file"
+}
+
+set_firefox_web_defaults() {
+  local file="${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list" missing
+  local -a schemes
+  [[ -n "${XDG_CURRENT_DESKTOP:-}${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]] || return 0
+  command -v firefox >/dev/null && command -v xdg-mime >/dev/null || return 0
+
+  missing=$(missing_web_defaults "$file") || return
+  [[ -n "$missing" ]] || return 0
+  read -r -a schemes <<<"$missing"
+  xdg-mime default firefox.desktop "${schemes[@]}" || return
+  # Some xdg-mime versions report success even if the write failed.
+  missing=$(missing_web_defaults "$file") && [[ -z "$missing" ]]
+}
+
 # Call only after a successful full upgrade: Arch does not support partial ones.
 # Desktop apps are extras, so each failure warns and the rest still install.
 install_app_groups() {
@@ -117,6 +152,9 @@ install_app_groups() {
   done <<<"$packages"
   if ((${#flatpaks[@]})); then
     install_flathub_apps "${flatpaks[@]}" || log_warning "Could not set up Flathub; skipping: ${flatpaks[*]}"
+  fi
+  if [[ " ${groups[*]} " == *" browser "* ]]; then
+    set_firefox_web_defaults || log_warning "Could not set Firefox as the default for web links; continuing."
   fi
   if [[ " ${groups[*]} " == *" printing "* ]]; then
     start_printing_services || log_warning "Could not start every printing service; continuing."
