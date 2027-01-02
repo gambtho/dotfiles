@@ -84,6 +84,24 @@ setup() {
   cmp "$TEST_ROOT/first.conf" "$MANAGED"
 }
 
+@test "a hidden journal drop-in does not override the main configuration" {
+  command -v systemd-analyze >/dev/null || skip 'systemd-analyze is required'
+  printf '[Journal]\nSystemMaxUse=2G\n' >"$ROOT/etc/systemd/journald.conf"
+  printf '[Journal]\nSystemMaxUse=512M\n' >"$DROPINS/.backup.conf"
+  run bash "$POLICY/install.sh" --root "$ROOT"
+  [ "$status" -eq 0 ]
+  cmp "$POLICY/journal.conf" "$MANAGED"
+}
+
+@test "the last valid journal size wins at the uint64 boundary" {
+  command -v systemd-analyze >/dev/null || skip 'systemd-analyze is required'
+  printf '[Journal]\nSystemMaxUse=512M\nSystemMaxUse=18446744073709551614\n' >"$ROOT/etc/systemd/journald.conf"
+  printf '[Journal]\nSystemMaxFileSize=64M\nSystemMaxFileSize=16E\n' >"$DROPINS/90-file-size.conf"
+  run bash "$POLICY/install.sh" --root "$ROOT"
+  [ "$status" -eq 0 ]
+  cmp "$POLICY/journal.conf" "$MANAGED"
+}
+
 @test "an automatic file limit needs no override when installing the default total cap" {
   command -v systemd-analyze >/dev/null || skip 'systemd-analyze is required'
   printf '[Journal]\nSystemMaxFileSize=18446744073709551615\n' >"$ROOT/etc/systemd/journald.conf"

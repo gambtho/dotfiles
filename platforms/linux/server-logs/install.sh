@@ -24,7 +24,8 @@ journal_overrides() (
   # Same basename: highest-priority directory wins, even for a /dev/null mask.
   # Different basenames: bytewise order, regardless of directory.
   export LC_ALL=C
-  shopt -s nullglob dotglob
+  shopt -s nullglob
+  shopt -u dotglob
   local staged=${1:-} dir file name version main=
   local -a dirs=(etc run usr/local/lib usr/lib) files=()
   local -A dropins=()
@@ -63,9 +64,9 @@ journal_overrides() (
 
     # Match fractional and compound IEC sizes, ignoring invalid assignments.
     awk '
-    function size(s,   sum, n, rank, previous) {
-      # systemd uses UINT64_MAX for an automatic limit.
-      if (s ~ /^[+]?0*18446744073709551615[[:space:]]*B?$/) return "auto"
+    function size(s,   n, rank, previous, parts, i, frac, factor, word, high, low, h, l) {
+      # Keep two 32-bit words, since AWK cannot represent every uint64 exactly.
+      word = 2^32
       previous = 8
       while (match(s, /^[[:space:]]*[+]?[0-9]+([.][0-9]*)?[[:space:]]*[BKMGTPE]?/)) {
         n = substr(s, 1, RLENGTH)
@@ -73,9 +74,42 @@ journal_overrides() (
         rank = index("BKMGTPE", substr(n, length(n), 1))
         if (rank >= previous) return -1
         previous = rank
-        sum += int((n + 0) * (1024 ^ (rank ? rank - 1 : 0)))
+        sub(/^[[:space:]]*\+?/, "", n)
+        sub(/[[:space:]]*[BKMGTPE]?$/, "", n)
+        split(n, parts, /[.]/)
+        n = parts[2]
+        sub(/^0+/, "", n)
+        if (length(n) > 20 || (length(n) == 20 && "x" n > "x18446744073709551615")) return -1
+        frac = n + 0
+        for (i = length(parts[2]); i && frac; i--) frac /= 10
+
+        h = l = 0
+        for (i = 1; i <= length(parts[1]); i++) {
+          l = l * 10 + substr(parts[1], i, 1)
+          h = h * 10 + int(l / word)
+          l %= word
+          if (h >= word) return -1
+        }
+        factor = 1
+        for (i = 1; i < rank; i++) {
+          l *= 1024
+          h = h * 1024 + int(l / word)
+          l %= word
+          factor *= 1024
+          if (h >= word) return -1
+        }
+        # systemd checks the scaled integer rounded up if fractional.
+        if (frac && h + int(factor / word) + int((l + factor % word) / word) >= word) return -1
+        frac = int(frac * factor)
+        low += l + frac % word
+        high += h + int(frac / word) + int(low / word)
+        low %= word
+        if (high >= word) return -1
       }
-      return (s == "" && sum < 2^64) ? sum : -1
+      if (s != "") return -1
+      # UINT64_MAX means automatic. Otherwise all high words exceed both caps.
+      if (high == word - 1 && low == word - 1) return 0
+      return high ? word : low
     }
     function parse(line,   key, value) {
       if (line ~ /^[[:space:]]*\[/) journal = (line ~ /^[[:space:]]*\[Journal\][[:space:]]*$/)
@@ -83,7 +117,7 @@ journal_overrides() (
       key = line ~ /^[[:space:]]*SystemMaxUse/ ? "use" : "file"
       sub(/^[^=]*=[[:space:]]*/, "", line)
       sub(/[[:space:]]*$/, "", line)
-      if (line != "" && (value = size(line)) != -1) limits[key] = (value == "auto" ? 0 : value)
+      if (line != "" && (value = size(line)) >= 0) limits[key] = value
     }
     FNR == 1 {
       parse(pending)
