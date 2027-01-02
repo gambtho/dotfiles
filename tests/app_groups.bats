@@ -8,7 +8,7 @@ setup() {
   export OS_RELEASE_FILE="$TEST_ROOT/os-release" CALLS="$TEST_ROOT/calls"
   printf 'ID=arch\n' >"$OS_RELEASE_FILE"
   : >"$CALLS"
-  unset XDG_CURRENT_DESKTOP WAYLAND_DISPLAY DISPLAY
+  unset XDG_CURRENT_DESKTOP WAYLAND_DISPLAY DISPLAY SSH_CONNECTION
   # INSTALLED, BROKEN, MASKED and RUNNING describe the pretend machine.
   export INSTALLED="" FLATPAKS="" USER_FLATPAKS="" REMOTES="" BROKEN="" MASKED="" RUNNING="" UPGRADE=ok
   cat >"$TEST_ROOT/fake/pacman" <<'SCRIPT'
@@ -228,6 +228,12 @@ choose_browser() {
   choose_browser
   unset XDG_CURRENT_DESKTOP
   run bash "$REPO_ROOT/libexec/apps" --install
+  [ "$status" -eq 0 ]
+  [[ "$(<"$CALLS")" != *'xdg-mime '* ]]
+  assert_file_absent "$MIMEAPPS"
+
+  # A forwarded display does not mean the remote machine has a desktop session.
+  DISPLAY=localhost:10.0 SSH_CONNECTION='192.0.2.1 50000 192.0.2.2 22' run bash "$REPO_ROOT/libexec/apps" --install
   [ "$status" -eq 0 ]
   [[ "$(<"$CALLS")" != *'xdg-mime '* ]]
   assert_file_absent "$MIMEAPPS"

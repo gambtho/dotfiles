@@ -124,7 +124,8 @@ set_firefox_web_defaults() {
   local file="${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list" missing
   local apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications" desktop="${XDG_CURRENT_DESKTOP:-}"
   local -a schemes desktops preference_files=("$file" "$apps/mimeapps.list" "$apps/defaults.list")
-  [[ -n "$desktop${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]] || return 0
+  # Display variables alone can come from forwarding to a headless SSH host.
+  [[ -n "$desktop" || (-z "${SSH_CONNECTION:-}" && -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}") ]] || return 0
   command -v firefox >/dev/null && command -v xdg-mime >/dev/null || return 0
 
   IFS=: read -r -a desktops <<<"${desktop,,}"
