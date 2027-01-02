@@ -173,8 +173,9 @@ choose_browser() {
 @test "the browser group respects legacy and desktop-specific user choices" {
   choose_browser
   local file apps="$XDG_DATA_HOME/applications"
+  export XDG_MENU_PREFIX=custom-
   mkdir -p "$apps" "$XDG_CONFIG_HOME"
-  for file in "$apps/"{mimeapps,defaults,kde-mimeapps}.list "$XDG_CONFIG_HOME/kde-mimeapps.list"; do
+  for file in "$apps/"{mimeapps,defaults,custom-defaults,kde-mimeapps}.list "$XDG_CONFIG_HOME/kde-mimeapps.list"; do
     printf '[Default Applications]\nx-scheme-handler/https=chromium.desktop;\n' >"$file"
     : >"$CALLS"
     run bash "$REPO_ROOT/libexec/apps" --install

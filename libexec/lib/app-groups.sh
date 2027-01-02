@@ -132,6 +132,10 @@ set_firefox_web_defaults() {
     [[ "$desktop" =~ ^[a-z0-9_-]+$ ]] || continue
     preference_files+=("${file%/*}/$desktop-mimeapps.list" "$apps/$desktop-mimeapps.list")
   done
+  # Older xdg-mime also reads a per-user defaults.list with the menu prefix.
+  if [[ "${XDG_MENU_PREFIX:-}" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+    preference_files+=("$apps/${XDG_MENU_PREFIX}defaults.list")
+  fi
   # A new config-home default would override choices in older per-user files.
   missing=$(missing_web_defaults "${preference_files[@]}") || return
   [[ -n "$missing" ]] || return 0
