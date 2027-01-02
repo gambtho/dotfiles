@@ -1,6 +1,6 @@
 # dotfiles
 
-Personal dotfiles for Linux, macOS and WSL, built around fish, Starship and mise, with a small zsh setup for servers and workers. They also configure the coding agents I use and the machines those agents run on.
+Personal dotfiles for Linux, macOS and WSL, built around fish, Starship and mise. They also configure the coding agents I use and the machines those agents run on.
 
 ## Quick start
 
@@ -12,7 +12,7 @@ make bootstrap
 
 If Make isn't installed yet, run `bash libexec/bootstrap` instead. `make bootstrap`:
 
-1. Installs the system prerequisites, zsh and mise.
+1. Installs the system prerequisites and mise.
 2. Creates your Git identity file, asking for your name and email.
 3. Offers to set up more [GitHub accounts](docs/guides/github-accounts.md).
 4. Asks for a [profile](#profiles).
@@ -78,9 +78,9 @@ echo work > ~/.dotfiles-profile
 | `server` | A machine without a desktop: no fonts or desktop apps |
 | `worker` | A machine that runs coding agents: no Neovim, fonts or Copilot CLI |
 
-The `work` profile also loads `work/*.zsh` and `work/*.fish`. Keep anything specific to
-an employer in `work/aliases.local.zsh` or `work/aliases.local.fish`, which Git ignores;
-`work/aliases.local.zsh.example` is a starting point.
+The `work` profile also loads `work/*.fish`. Keep anything specific to
+an employer in `work/aliases.local.fish`, which Git ignores;
+`work/aliases.local.fish.example` is a starting point.
 
 ### Optional desktop apps
 
@@ -117,11 +117,11 @@ update through `flatpak update` or your desktop's software app, not `make apps`.
 
 ## Shell
 
-fish is the interactive shell, with Starship as the prompt. zsh keeps a small
-configuration without plugins, for servers, workers and machines that haven't switched.
+fish is the interactive shell, with Starship as the prompt. Bash keeps a small login profile
+as a fallback, and nothing here configures zsh.
 
-A new `personal` or `work` machine gets fish as its login shell; `server` and `worker`
-get zsh. An existing fish or zsh login shell is never changed. To switch a zsh machine:
+`dot-install` doesn't change your login shell, because that needs `sudo`. Its shell step
+fails until the login shell is fish. Switch with this, then log out and back in:
 
 ```bash
 make fish-shell
@@ -132,17 +132,17 @@ Put settings for one machine in these files, which Git doesn't track:
 | File | Read by |
 |---|---|
 | `~/.config/fish/local.fish` | fish |
-| `~/.localrc` | zsh |
-| `~/.zprofile.local`, `~/.bash_profile.local` | zsh and Bash at login |
+| `~/.bash_profile.local` | Bash at login |
 | `~/.config/starship.toml` | Starship, in place of `config/starship.toml` |
 
 Only `~/.config/fish/config.fish` is linked. If you already had one, it became
-`local.fish`; an untouched distro default is backed up instead.
+`local.fish`; an untouched distro default is backed up instead. `local.fish` also loads
+for commands over SSH, so put anything that prints inside `if status is-interactive`:
+other output breaks `scp`, `rsync` and Git.
 
 Git and kubectl shortcuts expand as you type. They live in
-`core/fish/abbreviations.fish`, and the zsh versions in the `*.zsh` files under `core/`
-and `tools/`. Change both when servers need a shortcut too. CI tests against Ubuntu's
-fish, which is older than the pinned one.
+`core/fish/abbreviations.fish`. CI tests against Ubuntu's fish, which is older than the
+pinned one.
 
 ## Neovim and terminals
 

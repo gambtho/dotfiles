@@ -47,6 +47,7 @@ if [ "$removed" -eq 0 ]; then
 else
   log_success "Removed $removed dead symlink(s)."
 fi
+name_unread_zsh_files "$DOTFILES_ROOT" "$HOME"
 
 # ── Step 2: Re-create symlinks from *.symlink files ───────────────────────────
 

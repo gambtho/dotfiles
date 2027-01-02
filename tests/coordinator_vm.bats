@@ -555,7 +555,7 @@ uv tool install --reinstall --python 3.11 developerlanes[relay] @ git+https://gi
   local dropin="$SRC/rex.service.conf"
   [ -f "$dropin" ]
   grep -Fxq 'ExecStart=%h/.local/bin/rex server run --log-format text --log-level warn --extra-listen tailnet://:7297' "$dropin"
-  grep -Fxq 'Environment="SHELL=/usr/bin/zsh"' "$dropin"
+  grep -Fxq 'Environment="SHELL=%h/.local/bin/fish"' "$dropin"
   grep -Fxq 'Environment="PATH=%h/.local/bin:%h/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin"' "$dropin"
   grep -Fxq 'Environment="DOTFILES_KEYRING_PROMPT=0"' "$dropin"
   grep -Fxq 'UMask=0077' "$dropin"

@@ -51,7 +51,7 @@ EOF
     linux_prep
   ' _ "$REPO_ROOT"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"pacman -Syu --needed --noconfirm -- base-devel ca-certificates curl gnupg openssl readline libyaml zsh"* ]]
+  [[ "$output" == *"pacman -Syu --needed --noconfirm -- base-devel ca-certificates curl gnupg openssl readline libyaml"* ]]
   [[ "$output" == *"mise: $HOME/.local/bin/mise"* ]]
 }
 

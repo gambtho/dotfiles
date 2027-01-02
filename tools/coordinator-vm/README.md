@@ -130,9 +130,8 @@ refused, sign in with the browser on your own machine through a forwarded port:
 4. Open the printed address in your own browser and sign in. The last
    redirect, to `localhost:PORT`, now reaches `az` on the VM.
 
-Run `gh` from a login shell (an interactive `ssh`, or `zsh -lc '...'`), so the
-`gh` shim in `~/.dotfiles/bin` runs. A plain `ssh coordinator 'gh ...'` runs the
-real `gh`. Do not run `gh auth setup-git`: the tracked Git config already makes
+The login shell is fish, so `gh` runs the shim in `~/.dotfiles/bin`, also in a plain
+`ssh coordinator 'gh ...'`. Do not run `gh auth setup-git`: the tracked Git config already makes
 `gh` Git's credential helper, and the real `gh` writes that setting into the
 tracked file, which leaves `~/.dotfiles` dirty. The shim sends it to
 `~/.gitconfig.local` instead, and warns if `gh auth login` changes the tracked

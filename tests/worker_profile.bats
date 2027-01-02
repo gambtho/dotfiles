@@ -119,7 +119,7 @@ assert_no_github_helpers() {
 @test "worker Brewfile is the reviewed Mac baseline" {
   run grep -E '^(brew|cask|vscode|mas) ' "$REPO_ROOT/platforms/macos/brewfile.worker"
   [ "$status" -eq 0 ]
-  [ "$output" = $'brew "bash"\nbrew "git"\nbrew "gh"\nbrew "jq"\nbrew "ripgrep"\nbrew "kubernetes-cli"\nbrew "mise"\nbrew "zsh"\ncask "azure-cli"\ncask "docker-desktop"\ncask "google-chrome", args: { appdir: "/Applications" }\ncask "microsoft-edge"' ]
+  [ "$output" = $'brew "bash"\nbrew "fish"\nbrew "git"\nbrew "gh"\nbrew "jq"\nbrew "ripgrep"\nbrew "kubernetes-cli"\nbrew "mise"\ncask "azure-cli"\ncask "docker-desktop"\ncask "google-chrome", args: { appdir: "/Applications" }\ncask "microsoft-edge"' ]
 
   run grep -Ein 'dropbox|HP Smart|Magnet|Microsoft Remote Desktop|Slack|Todoist|^tap "mas-cli|^brew "mas"' \
     "$REPO_ROOT/platforms/macos/brewfile" "$REPO_ROOT/platforms/macos/brewfile.worker"

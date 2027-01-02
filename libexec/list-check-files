@@ -3,12 +3,12 @@
 set -euo pipefail
 
 usage() {
-  printf 'Usage: libexec/list-check-files {bash|zsh|fish|shellcheck|shfmt}\n' >&2
+  printf 'Usage: libexec/list-check-files {bash|fish|shellcheck|shfmt}\n' >&2
 }
 
 class=${1:-}
 case "$class" in
-  bash | zsh | fish | shellcheck | shfmt) ;;
+  bash | fish | shellcheck | shfmt) ;;
   *)
     usage
     exit 2
@@ -25,7 +25,7 @@ cd "$root"
 
 is_shell_name() {
   case "${1##*/}" in
-    bash | sh | dash | ksh | zsh) return 0 ;;
+    bash | sh | dash | ksh) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -125,21 +125,13 @@ is_tool_shell() {
   # Extensionless executables (dev-event, dev-autostart, installer entry
   # points) and .sh sources are bash; everything else under tools/ is data for
   # another consumer (.yaml config, .conf, .service unit,
-  # commit.msg.example) or belongs to the zsh class (.zsh plugins and aliases).
+  # commit.msg.example).
   # The prefix is tools/ rather than tools/dev/ so a new tool directory is
   # covered by the shell gates on the day it is added, instead of silently
   # passing `make check` because nothing looked at it.
   # A PKGBUILD is a recipe that makepkg reads, with its own fixed name.
   [[ "$name" != PKGBUILD ]] || return 1
   [[ "$name" != *.* || "$name" == *.sh ]]
-}
-
-is_repository_zsh() {
-  case "$1" in
-    core/shell/*.symlink) return 0 ;;
-    core/* | languages/* | platforms/* | profiles/* | tools/* | work/*) [[ "$1" == *.zsh ]] ;;
-    *) return 1 ;;
-  esac
 }
 
 {
@@ -150,9 +142,6 @@ is_repository_zsh() {
   case "$class" in
     bash)
       if is_command_shell "$path" || is_repository_sh "$path" || is_tool_shell "$path"; then printf '%s\0' "$path"; fi
-      ;;
-    zsh)
-      if is_repository_zsh "$path"; then printf '%s\0' "$path"; fi
       ;;
     fish)
       if [[ "$path" == *.fish ]]; then printf '%s\0' "$path"; fi

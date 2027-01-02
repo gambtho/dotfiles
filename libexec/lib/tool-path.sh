@@ -3,8 +3,8 @@
 # a configured AI harness needs is missing. Sourced, never executed; must not
 # change the caller's shell options.
 #
-# A plain `ssh host cmd` starts a non-login, non-interactive shell that never
-# reads ~/.zprofile or ~/.bash_profile, so mise shims, ~/.local/bin (mise,
+# With a Bash login shell, a plain `ssh host cmd` starts a non-login, non-interactive shell that never
+# reads ~/.bash_profile, so mise shims, ~/.local/bin (mise,
 # claude, copilot) and ~/.pi/agent/bin are not on PATH. This adds the ones that
 # exist without reading any rc file.
 #

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # PATH shim routing `gh` to the identity owning the current repository's
-# remote. A shell function would reach only interactive zsh; scripts, editors,
+# remote. A shell function would reach only interactive shells; scripts, editors,
 # Pi and other non-interactive callers would all silently use the default
 # account -- the exact disagreement this design exists to prevent.
 #

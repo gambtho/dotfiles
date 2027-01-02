@@ -49,7 +49,7 @@ krew_bin_directory() {
 
 # Krew installs itself as a kubectl plugin under $KREW_ROOT, which only becomes
 # reachable once its bin directory is on PATH. The install below and every later
-# `kubectl krew` call in this process need that, and work/path.zsh repeats it for
+# `kubectl krew` call in this process need that, and core/fish/path.fish repeats it for
 # interactive shells.
 use_krew_bin_directory() {
   local directory

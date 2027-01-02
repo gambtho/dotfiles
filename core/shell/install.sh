@@ -41,15 +41,24 @@ change_login_shell() {
 }
 
 # fish as a login shell without the managed config would lose the managed PATH.
+# Compare files, not paths: XDG_CONFIG_HOME can spell ~/.config another way.
 fish_config_linked() {
-  [[ "$HOME/.config/fish/config.fish" -ef "$ROOT/core/fish/config.fish" ]]
+  [[ "${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish" -ef "$ROOT/core/fish/config.fish" ]]
 }
 
-# Any fish or zsh login shell is the person's choice, so never swap one for the
-# other or for another copy: updates run this every time. Otherwise personal and
-# work machines get fish; servers and workers get zsh.
+explain_unlinked_fish_config() {
+  if [[ -n "${XDG_CONFIG_HOME:-}" && ! "$XDG_CONFIG_HOME" -ef "$HOME/.config" ]]; then
+    log_warning "XDG_CONFIG_HOME is $XDG_CONFIG_HOME, so fish reads its config there, but these dotfiles only set up ~/.config. Unset it, then try again."
+  else
+    log_warning "$HOME/.config/fish/config.fish isn't linked to the managed config, so fish would start without the managed PATH and settings. Merge that file into local.fish beside it, move it away, then try again."
+  fi
+}
+
+# Changing the login shell needs sudo, so an install only says how to do it and
+# fails this step. DOTFILES_SET_LOGIN_SHELL=1 lets an unattended VM setup go
+# ahead; even then a zsh login shell is the person's choice and stays.
 set_default_login_shell() {
-  local current preferred=fish path profile="${DOTFILES_PROFILE:-}"
+  local current path
   detect_os
   case "$OS" in
     macOS | Ubuntu | Debian | WSL | Arch | AzureLinux) ;;
@@ -60,32 +69,38 @@ set_default_login_shell() {
   esac
   current=$(current_login_shell)
   current=${current:-${SHELL:-}}
-  case "${current##*/}" in
-    fish | zsh) return 0 ;;
-  esac
-  if [[ -z "$profile" && -r "$HOME/.dotfiles-profile" ]]; then
-    profile=$(tr -d '[:space:]' <"$HOME/.dotfiles-profile")
-  fi
-  [[ "$profile" != server && "$profile" != worker ]] || preferred=zsh
-  # Never settle for the other shell: later runs would keep it as your choice.
-  if ! path=$(find_shell "$preferred"); then
-    log_warning "$preferred isn't installed, so your login shell is unchanged. Install it, then run dot-install again."
+  if [[ "${current##*/}" == fish ]]; then
+    ! fish_config_linked || return 0
+    explain_unlinked_fish_config
     return 1
   fi
-  if [[ "$preferred" == fish ]] && ! fish_config_linked; then
-    log_warning "The managed fish config isn't in place, so your login shell is unchanged."
+  if ! path=$(find_shell fish); then
+    log_warning "fish isn't installed, so your login shell is unchanged. Install it, then run dot-install again."
     return 1
   fi
-  change_login_shell "$path"
+  if ! fish_config_linked; then
+    explain_unlinked_fish_config
+    log_warning "Your login shell is unchanged."
+    return 1
+  fi
+  if [[ "${DOTFILES_SET_LOGIN_SHELL:-0}" == 1 && "${current##*/}" != zsh ]]; then
+    change_login_shell "$path"
+    return
+  fi
+  log_warning "Your login shell is ${current:-unknown}, but these dotfiles set up fish. Run this, which uses sudo, then log out and back in: make -C \"$ROOT\" fish-shell"
+  return 1
 }
 
-# `make fish-shell`: the explicit switch for a machine that already uses zsh.
+# `make fish-shell`: the explicit switch, from any login shell.
 use_fish_login_shell() {
   local current path
   detect_os
   path=$(find_shell fish) || log_error "fish is not installed. Run dot-install first."
   link_fish_config "$ROOT" "$HOME"
-  fish_config_linked || log_error "The managed fish config isn't in place, so your login shell is unchanged."
+  if ! fish_config_linked; then
+    explain_unlinked_fish_config
+    log_error "Your login shell is unchanged."
+  fi
   current=$(current_login_shell)
   if [[ "${current##*/}" == fish ]]; then
     log_info "The login shell is already $current."
@@ -95,27 +110,18 @@ use_fish_login_shell() {
   log_success "Log out and back in to start using fish."
 }
 
-install_zshenv() {
-  local migrated=false
-  if [[ -f "$HOME/.zshenv" && ! -L "$HOME/.zshenv" ]]; then
-    if [[ -e "$HOME/.zshenv.local" || -L "$HOME/.zshenv.local" ]]; then
-      log_error "Cannot migrate $HOME/.zshenv: $HOME/.zshenv.local already exists."
+# These dotfiles used to link zsh's startup files. Remove the links that now
+# point at nothing: an app that appends to ~/.zprofile would write through one
+# into this checkout.
+remove_zsh_links() {
+  local name file
+  for name in zshenv zprofile zshrc; do
+    file="$HOME/.$name"
+    if [[ -L "$file" && ! -e "$file" && "$(readlink "$file")" == "$ROOT/core/shell/$name.symlink" ]]; then
+      rm -- "$file"
+      log_info "Removed the old link $file."
     fi
-    mv -- "$HOME/.zshenv" "$HOME/.zshenv.local"
-    migrated=true
-  fi
-
-  SKIPPED_DESTINATIONS=()
-  if ! link_managed_file \
-    "$ROOT/core/shell/zshenv.symlink" "$HOME/.zshenv" replace-symlinks; then
-    if [[ "$migrated" == true && ! -e "$HOME/.zshenv" && ! -L "$HOME/.zshenv" ]]; then
-      mv -- "$HOME/.zshenv.local" "$HOME/.zshenv"
-    fi
-    return 1
-  fi
-  if [[ ${#SKIPPED_DESTINATIONS[@]} -gt 0 ]]; then
-    log_warning "$HOME/.zshenv already exists as a real file; leaving it unchanged."
-  fi
+  done
 }
 
 # Main function
@@ -124,7 +130,8 @@ main() {
     use_fish_login_shell
     return
   fi
-  install_zshenv
+  remove_zsh_links
+  name_unread_zsh_files "$ROOT" "$HOME"
   link_fish_config "$ROOT" "$HOME"
   set_default_login_shell
   log_success "Shell setup complete."

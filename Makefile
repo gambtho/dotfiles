@@ -23,7 +23,7 @@ relink: ## Remove dead symlinks and re-create from current layout
 	bash libexec/relink
 
 .PHONY: fish-shell
-fish-shell: ## Make fish this machine's login shell (zsh machines are never switched automatically)
+fish-shell: ## Make fish this machine's login shell (uses sudo; dot-install never changes it)
 	bash core/shell/install.sh --use-fish
 
 macos-defaults: ## Apply reviewed macOS desktop defaults explicitly
@@ -232,7 +232,6 @@ check: syntax lint test python-test validate
 
 syntax:
 	@bash -o pipefail -c 'libexec/list-check-files bash | xargs -0 -n 1 bash -n'
-	@bash -o pipefail -c 'libexec/list-check-files zsh | xargs -0 -n 1 zsh -n'
 	@if command -v fish >/dev/null 2>&1; then \
 		bash -o pipefail -c 'libexec/list-check-files fish | xargs -0 -n 1 fish --no-config -n'; \
 	else echo "fish not found; skipping fish syntax checks"; fi

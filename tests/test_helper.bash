@@ -67,8 +67,8 @@ SCRIPT
   # not replace the runtime, yq, or jq implementation selected before sandboxing.
   export PATH="$STUB_BIN:$SANDBOX_TOOL_BIN:/usr/bin:/bin"
   # Sanitizing PATH is not enough on a machine where the interactive shell ran
-  # `mise activate` (languages/mise/env.zsh). That exports mise's session state,
-  # including __MISE_ORIG_PATH -- the real login PATH. Tests that source zshrc
+  # `mise activate` (core/fish/interactive.fish). That exports mise's session state,
+  # including __MISE_ORIG_PATH -- the real login PATH. Tests that start fish
   # re-enter `mise activate`, which sees a live session and restores that PATH
   # *ahead* of $STUB_BIN, so stubs lose to the real binaries they shadow.
   # Clearing the session state makes the sandbox PATH authoritative. This list
@@ -82,7 +82,7 @@ SCRIPT
   unset CLAUDE_CONFIG_DIR PI_CODING_AGENT_DIR MISE_DATA_DIR AGY_CONFIG_DIR GEMINI_CONFIG_DIR
   # An interactive shell exports these, and the startup files would then use the
   # real checkout instead of the one under the sandboxed HOME.
-  unset DOTFILES ZSH
+  unset DOTFILES
 }
 
 stub_command() {

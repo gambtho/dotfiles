@@ -8,22 +8,18 @@ make check        # run syntax, lint, tests, and AI config validation
 ```
 
 `bin/dot-update` fast-forwards the checkout first. It stops if the checkout isn't
-on `main` or has tracked changes other than unstaged edits to the two login
-profiles. It then runs the pulled `bin/dot-install`, which runs
+on `main` or has tracked changes other than unstaged edits to the Bash
+login profile. It then runs the pulled `bin/dot-install`, which runs
 `nvim --headless "+Lazy! restore" +qa` to restore plugins from `config/nvim/lazy-lock.json`.
 It never advances the lockfile itself.
 
 On a machine that still logs in with zsh, `dot-update` and `make skills-update` stop
 before the update that removes the zsh configuration, and say how to switch to fish.
 
-Put machine-specific login settings in `~/.zprofile.local` for zsh or
-`~/.bash_profile.local` for Bash. The managed profiles source these files if
-present. The local files aren't tracked.
-
-Apps such as Docker Desktop may append PATH lines to `~/.zprofile` or
-`~/.bash_profile`. Those paths are symlinks to tracked files. If `dot-update`
-warns about either file, run `git diff HEAD -- core/shell/` from the checkout.
-Move only your local lines into the corresponding `.local` file, then restore
+Apps such as Docker Desktop may append PATH lines to `~/.bash_profile`, which is
+a symlink to a tracked file. If `dot-update` warns about it, run
+`git diff HEAD -- core/shell/` from the checkout.
+Move only your local lines into `~/.bash_profile.local`, then restore
 the tracked file after checking that you've saved what you need. An update can proceed without moving
 the lines if Git can keep the edits in place. If Git refuses the pull because
 upstream also changed the profile, move the lines and rerun `bin/dot-update`.

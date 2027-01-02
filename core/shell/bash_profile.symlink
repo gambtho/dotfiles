@@ -6,8 +6,7 @@
 # Cargo environment).
 #
 # Then put the dotfiles bin directory ahead of /usr/local/bin so the bin/gh
-# identity shim wins over the real gh for bash login shells too -- without
-# this, only zsh and its descendants route gh by owner.
+# identity shim wins over the real gh for bash login shells too.
 
 if [ -f "$HOME/.profile" ]; then
   . "$HOME/.profile"

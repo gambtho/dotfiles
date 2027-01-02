@@ -56,7 +56,7 @@ or unhidden input. No password is saved in files, shell history, arguments, or
 environment variables. Passwords do remain in process memory while used.
 
 The unlock is shared by clients on the **same user session bus**, including other
-terminals and background tools. On Linux, an interactive foreground fish or zsh terminal
+terminals and background tools. On Linux, an interactive foreground fish terminal
 prompts with hidden input **only while the existing Login keyring is locked**,
 before the first prompt. Already-unlocked terminals stay silent, and KDE sessions
 never prompt because KWallet unlocks at login.
@@ -75,7 +75,7 @@ silently skip automatic prompting; `make keyring-check` provides diagnostics.
 Set `DOTFILES_KEYRING_PROMPT=0` **before creating a shell** to disable automatic
 password input. Automation that creates interactive terminals must set it before
 starting the shell; terminal checks cannot reliably identify every agent.
-Noninteractive shells, `zsh -ic` command shells, non-terminal input/output, CI, and
+Noninteractive shells, non-terminal input/output, CI, and
 shells with `GH_PROMPT_DISABLED` set do not prompt.
 
 The `gh` identity wrapper never prompts for a keyring password. On Linux it uses a

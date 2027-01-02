@@ -23,4 +23,3 @@ wget
 xz
 xz-devel
 zlib-devel
-zsh

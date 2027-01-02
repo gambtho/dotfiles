@@ -45,7 +45,7 @@ class DowngradeTests(unittest.TestCase):
 
     def test_fixes_outside_the_profile_scope_are_dropped(self):
         for path in ('ai/pi/AGENTS.md', 'skills/x/SKILL.md',
-                     'core/shell/zshrc.symlink', 'tests/x.bats', '.gitignore'):
+                     'core/shell/bash_profile.symlink', 'tests/x.bats', '.gitignore'):
             self.assertIn('allowed files', automation.downgrade_reason(HEALTH, [path], 1, False), path)
 
     def test_radar_reads_untrusted_text_so_cannot_edit_agent_guidance(self):

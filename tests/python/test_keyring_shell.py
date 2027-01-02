@@ -1,4 +1,4 @@
-"""Exercise real zsh startup and hidden input without the operator's keyring."""
+"""Exercise real fish startup and hidden input without the operator's keyring."""
 import os
 import pathlib
 import pty
@@ -14,12 +14,15 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
-def password_read_pending(terminal, shell_pid):
+def password_read_pending(shell_pid):
     """After the password prompt, wait for getpass to block in its tty read."""
-    foreground = os.tcgetpgrp(terminal)
-    if foreground <= 0 or foreground == shell_pid:
-        return False
-    process = pathlib.Path(f"/proc/{foreground}")
+    # fish starts the helper in its own process group, so find it by parent.
+    children = " ".join(path.read_text() for path in
+                        pathlib.Path(f"/proc/{shell_pid}/task").glob("*/children")).split()
+    return any(blocked_in_tty_read(pathlib.Path(f"/proc/{child}")) for child in children)
+
+
+def blocked_in_tty_read(process):
     try:
         syscall = (process / "syscall").read_text().split()
         # Linux reports "running" or "-1 SP PC" when not blocked in a syscall.
@@ -38,7 +41,7 @@ def password_read_pending(terminal, shell_pid):
         return False
 
 
-@unittest.skipUnless(sys.platform == "linux" and shutil.which("zsh"), "Linux zsh startup integration")
+@unittest.skipUnless(sys.platform == "linux" and shutil.which("fish"), "Linux fish startup integration")
 class KeyringShellTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -46,9 +49,8 @@ class KeyringShellTests(unittest.TestCase):
         self.home = pathlib.Path(temporary.name)
         self.fixture = self.home / "dotfiles"
         (self.fixture / "libexec").mkdir(parents=True)
-        (self.fixture / "core/shell").mkdir(parents=True)
-        # Startup input must complete before anything else in .zshrc runs.
-        (self.fixture / "core/shell/load-custom.zsh").write_text("print -r -- CUSTOM-LOADED\n")
+        (self.fixture / "core").mkdir()
+        (self.fixture / "core/fish").symlink_to(ROOT / "core/fish")
         helper = self.fixture / "libexec/keyring"
         helper.write_text(f'''import runpy, os, sys, time
 m = runpy.run_path({str(ROOT / "libexec/keyring")!r})
@@ -68,21 +70,23 @@ raise SystemExit(m["startup"](provider))
         runtime.mkdir(mode=0o700)
         cache = self.home / ".cache"
         cache.mkdir()
-        (self.home / ".zshrc").write_text(
-            f'[[ -z $TEST_PLATFORM ]] || OSTYPE=$TEST_PLATFORM\nsource "{ROOT / "core/shell/zshrc.symlink"}"\nprint -r -- INIT-COMPLETE\nexit 0\n'
-        )
-        self.env = dict(os.environ, HOME=str(self.home), ZDOTDIR=str(self.home),
+        # Exit from the prompt itself, after the keyring handler has run.
+        self.script = ("set -q TEST_PLATFORM; and function uname; echo $TEST_PLATFORM; end; "
+                       "source $DOTFILES/core/fish/config.fish; "
+                       "function fish_prompt; echo FIRST-PROMPT >/dev/tty; kill -KILL $fish_pid; end")
+        self.env = dict(os.environ, HOME=str(self.home), TERM="dumb",
                         DOTFILES=str(self.fixture), XDG_RUNTIME_DIR=str(runtime),
                         XDG_CACHE_HOME=str(cache), TEST_LOCKED="1",
                         DBUS_SESSION_BUS_ADDRESS="unix:path=" + str(runtime / "bus"))
         for name in ("CI", "GH_PROMPT_DISABLED", "DOTFILES_KEYRING_PROMPT", "XDG_CURRENT_DESKTOP"):
             self.env.pop(name, None)
 
-    def terminal(self, answer=b"test-password\n", extra_env=None, args=(), trigger=b"Keyring password:",
-                 wait_for_password_read=False, command=("zsh", "-d")):
+    def terminal(self, answer=b"test-password\n", extra_env=None, args=None, trigger=b"Keyring password:",
+                 wait_for_password_read=False):
+        command = ["fish", "--no-config", *(args or ("-C", self.script))]
         pid, terminal = pty.fork()
         if pid == 0:
-            os.execvpe(command[0], [*command, *args], dict(self.env, **(extra_env or {})))
+            os.execvpe(command[0], command, dict(self.env, **(extra_env or {})))
         output = b""
         sent = False
         reaped = False
@@ -95,7 +99,7 @@ raise SystemExit(m["startup"](provider))
                     except OSError:
                         pass
                 if not sent and trigger in output and (
-                    not wait_for_password_read or password_read_pending(terminal, pid)
+                    not wait_for_password_read or password_read_pending(pid)
                 ):
                     os.write(terminal, answer)
                     sent = True
@@ -119,32 +123,35 @@ raise SystemExit(m["startup"](provider))
                 os.waitpid(pid, 0)
             os.close(terminal)
 
-    def test_locked_human_terminal_prompts_before_customizations(self):
-        code, output = self.terminal()
-        self.assertEqual(code, 0, output)
-        self.assertIn(b"Keyring password:", output)
-        self.assertLess(output.index(b"Keyring password:"), output.index(b"CUSTOM-LOADED"))
-        self.assertIn(b"INIT-COMPLETE", output)
+    def assert_reached_prompt(self, output):
+        self.assertIn(b"FIRST-PROMPT", output)
+        self.assertNotIn(b"Traceback", output)
+
+    def test_locked_human_terminal_prompts_once_before_the_first_prompt(self):
+        _, output = self.terminal()
+        self.assert_reached_prompt(output)
+        self.assertEqual(output.count(b"Keyring password:"), 1, output)
+        self.assertLess(output.index(b"Keyring password:"), output.index(b"FIRST-PROMPT"))
         self.assertNotIn(b"test-password", output)
 
     def test_unlocked_terminal_is_quiet(self):
-        code, output = self.terminal(extra_env={"TEST_LOCKED": "0"})
-        self.assertEqual(code, 0, output)
+        _, output = self.terminal(extra_env={"TEST_LOCKED": "0"})
+        self.assert_reached_prompt(output)
         self.assertNotIn(b"keyring", output.lower())
-        self.assertIn(b"INIT-COMPLETE", output)
 
     def test_explicit_automation_opt_out_and_ci_are_quiet(self):
         for environment in ({"DOTFILES_KEYRING_PROMPT": "0"}, {"CI": "1"},
                             {"GH_PROMPT_DISABLED": "1"},
-                            {"XDG_CURRENT_DESKTOP": "KDE"}, {"TEST_PLATFORM": "darwin24"}):
+                            {"XDG_CURRENT_DESKTOP": "KDE"}, {"TEST_PLATFORM": "Darwin"}):
             with self.subTest(environment=environment):
-                code, output = self.terminal(extra_env=environment)
-                self.assertEqual(code, 0, output)
+                _, output = self.terminal(extra_env=environment)
+                self.assert_reached_prompt(output)
                 self.assertNotIn(b"Keyring password:", output)
 
     def test_interactive_command_shell_never_prompts(self):
-        code, output = self.terminal(args=("-ic", "print COMMAND"))
+        code, output = self.terminal(args=("-i", "-c", "source $DOTFILES/core/fish/config.fish; echo COMMAND"))
         self.assertEqual(code, 0, output)
+        self.assertIn(b"COMMAND", output)
         self.assertNotIn(b"Keyring password:", output)
 
     def test_ctrl_c_and_ctrl_z_cancel_without_aborting_initialization(self):
@@ -154,47 +161,25 @@ raise SystemExit(m["startup"](provider))
         for attempt in range(3):
             for control in (b"\x03", b"\x1a"):
                 with self.subTest(attempt=attempt, control=control):
-                    code, output = self.terminal(answer=control, wait_for_password_read=True)
-                    self.assertEqual(code, 0, output)
+                    _, output = self.terminal(answer=control, wait_for_password_read=True)
+                    self.assert_reached_prompt(output)
                     self.assertIn(b"Keyring password:", output)
                     self.assertIn(b"keyring: Cancelled;", output)
-                    self.assertIn(b"INIT-COMPLETE", output)
-                    self.assertLess(output.index(b"keyring: Cancelled;"), output.index(b"CUSTOM-LOADED"))
-                    self.assertNotIn(b"Traceback", output)
+                    self.assertLess(output.index(b"keyring: Cancelled;"), output.index(b"FIRST-PROMPT"))
 
     def test_early_interrupt_cancels_inspection_without_traceback_or_stopped_lock_holder(self):
         for control in (b"\x03", b"\x1a"):
             with self.subTest(control=control):
-                code, output = self.terminal(answer=control, extra_env={"TEST_SLOW_INSPECT": "1"},
-                                             trigger=b"INSPECTING")
-                self.assertEqual(code, 0, output)
-                self.assertIn(b"INIT-COMPLETE", output)
-                self.assertNotIn(b"Traceback", output)
+                _, output = self.terminal(answer=control, extra_env={"TEST_SLOW_INSPECT": "1"},
+                                          trigger=b"INSPECTING")
+                self.assert_reached_prompt(output)
                 self.assertNotIn(b"Keyring password:", output)
         # A cancelled inspector must release the prompt lock for the next shell.
-        code, output = self.terminal()
-        self.assertEqual(code, 0, output)
+        _, output = self.terminal()
         self.assertIn(b"Keyring password:", output)
 
-    @unittest.skipUnless(shutil.which("fish"), "fish is not installed")
-    def test_fish_prompts_once_before_the_first_prompt_and_skips_kde(self):
-        (self.fixture / "core/fish").symlink_to(ROOT / "core/fish")
-        # Exit from the prompt itself, after the keyring handler has run.
-        script = ("source $DOTFILES/core/fish/config.fish; "
-                  "function fish_prompt; echo FIRST-PROMPT >/dev/tty; kill -KILL $fish_pid; end")
-        command = ("fish", "--no-config", "-C", script)
-        environment = {"DOTFILES_KEYRING_PROMPT": "1", "TERM": "dumb"}
-        for desktop, prompts in (("GNOME", True), ("KDE", False)):
-            with self.subTest(desktop=desktop):
-                _, output = self.terminal(command=command, extra_env=dict(environment, XDG_CURRENT_DESKTOP=desktop))
-                self.assertIn(b"FIRST-PROMPT", output)
-                self.assertEqual(output.count(b"Keyring password:"), int(prompts), output)
-                if prompts:
-                    self.assertLess(output.index(b"Keyring password:"), output.index(b"FIRST-PROMPT"))
-                self.assertNotIn(b"test-password", output)
-
     def test_noninteractive_source_never_prompts(self):
-        result = subprocess.run(["zsh", "-dfc", f'source "{ROOT / "core/shell/zshrc.symlink"}"; print DONE'],
+        result = subprocess.run(["fish", "--no-config", "-c", "source $DOTFILES/core/fish/config.fish; echo DONE"],
                                 env=self.env, capture_output=True, timeout=5, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(b"Keyring", result.stderr)

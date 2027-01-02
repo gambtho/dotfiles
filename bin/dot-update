@@ -25,7 +25,6 @@ main() {
   while IFS= read -r entry; do
     [[ -n "$entry" ]] || continue
     case "${entry:3}" in
-      core/shell/zprofile.symlink) profile=zprofile ;;
       core/shell/bash_profile.symlink) profile=bash_profile ;;
       *)
         blocked=true

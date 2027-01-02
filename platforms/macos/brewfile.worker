@@ -1,13 +1,13 @@
 # Managed macOS lane-worker baseline. The broad brewfile remains in use for
 # personal, work, and server Macs.
 brew "bash"
+brew "fish"
 brew "git"
 brew "gh"
 brew "jq"
 brew "ripgrep"
 brew "kubernetes-cli"
 brew "mise"
-brew "zsh"
 cask "azure-cli"
 cask "docker-desktop"
 cask "google-chrome", args: { appdir: "/Applications" }
