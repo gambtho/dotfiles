@@ -84,8 +84,7 @@ installs() { sed -n 's/^pacman -S --needed --noconfirm -- //p' "$CALLS" | paste 
   [ "$(installs)" = "fuse2 jre21-openjdk proton-cachyos-slr steam umu-launcher" ]
 }
 
-choose_browser() {
-  choose browser
+setup_browser_desktop() {
   export XDG_CURRENT_DESKTOP=KDE XDG_CONFIG_HOME="$HOME/browser config"
   MIMEAPPS="$XDG_CONFIG_HOME/mimeapps.list"
   cat >"$STUB_BIN/xdg-mime" <<'SCRIPT'
@@ -105,6 +104,43 @@ for scheme in "$@"; do
 done
 SCRIPT
   chmod +x "$STUB_BIN/xdg-mime"
+}
+
+choose_browser() {
+  choose browser
+  setup_browser_desktop
+}
+
+@test "both install paths set web defaults for an existing Firefox without an app-group selection" {
+  setup_browser_desktop
+  stub_command firefox 'exit 0'
+
+  run bash "$REPO_ROOT/libexec/apps" --check
+  [ "$status" -eq 0 ]
+  [ ! -s "$CALLS" ]
+  assert_file_absent "$MIMEAPPS"
+
+  run bash "$REPO_ROOT/libexec/apps" --install
+  [ "$status" -eq 0 ]
+  [ "$(<"$CALLS")" = 'xdg-mime default firefox.desktop x-scheme-handler/http x-scheme-handler/https' ]
+  command grep -qxF 'x-scheme-handler/http=firefox.desktop' "$MIMEAPPS"
+  command grep -qxF 'x-scheme-handler/https=firefox.desktop' "$MIMEAPPS"
+
+  local profile
+  for profile in personal work; do
+    rm "$MIMEAPPS"
+    : >"$CALLS"
+    run env INSTALL_SOURCE_ONLY=1 PROFILE="$profile" bash -c '
+      source "$1/bin/dot-install"
+      OS=Arch
+      install_platform_packages
+    ' _ "$REPO_ROOT"
+    [ "$status" -eq 0 ]
+    command grep -qxF 'pacman -S --needed --noconfirm -- chatgpt-desktop' "$CALLS"
+    [ "$(tail -n 1 "$CALLS")" = 'xdg-mime default firefox.desktop x-scheme-handler/http x-scheme-handler/https' ]
+    command grep -qxF 'x-scheme-handler/http=firefox.desktop' "$MIMEAPPS"
+    command grep -qxF 'x-scheme-handler/https=firefox.desktop' "$MIMEAPPS"
+  done
 }
 
 @test "the browser group sets both missing defaults after Firefox installs and leaves them on a second run" {

@@ -131,7 +131,10 @@ install_arch_packages() {
       install_arch_aur_package "$package" || log_warning "Could not install $package; continuing."
     done
   fi
-  install_app_groups
+  install_app_groups || return
+  if [[ "$PROFILE" == personal || "$PROFILE" == work ]]; then
+    set_firefox_web_defaults || log_warning "Could not set Firefox as the default for web links; continuing."
+  fi
 }
 
 install_azure_linux_packages() {

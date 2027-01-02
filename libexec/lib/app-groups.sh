@@ -165,9 +165,6 @@ install_app_groups() {
   if ((${#flatpaks[@]})); then
     install_flathub_apps "${flatpaks[@]}" || log_warning "Could not set up Flathub; skipping: ${flatpaks[*]}"
   fi
-  if [[ " ${groups[*]} " == *" browser "* ]]; then
-    set_firefox_web_defaults || log_warning "Could not set Firefox as the default for web links; continuing."
-  fi
   if [[ " ${groups[*]} " == *" printing "* ]]; then
     start_printing_services || log_warning "Could not start every printing service; continuing."
   fi

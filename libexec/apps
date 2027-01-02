@@ -47,13 +47,18 @@ main() {
     log_info "App groups are only for Arch and CachyOS; nothing to do."
     return 0
   fi
-  if [[ "$1" == --check || -z "$(chosen_app_groups 2>/dev/null)" ]]; then
+  if [[ "$1" == --check ]]; then
     report
     return
   fi
-  log_info "Upgrading the system before installing app groups."
-  install_pacman_packages || return
-  install_app_groups
+  if [[ -n "$(chosen_app_groups 2>/dev/null)" ]]; then
+    log_info "Upgrading the system before installing app groups."
+    install_pacman_packages || return
+    install_app_groups || return
+  else
+    report || return
+  fi
+  set_firefox_web_defaults || log_warning "Could not set Firefox as the default for web links; continuing."
 }
 
 main "$@"
