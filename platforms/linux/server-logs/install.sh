@@ -19,9 +19,9 @@ fi
 # cat-config resolves the main file and drop-ins in systemd precedence order.
 # Match sizes in bytes (including fractional or compound IEC sizes) and skip
 # invalid assignments, as journald does.
-journal_is_capped() {
+journal_overrides() {
   local config
-  config=$(systemd-analyze --root="$root" cat-config systemd/journald.conf) || return 2
+  config=$(systemd-analyze --root="$root" cat-config systemd/journald.conf) || return
   LC_ALL=C awk '
     function size(s,   sum, unit, n, scale, previous) {
       sum = 0
@@ -37,29 +37,55 @@ journal_is_capped() {
       }
       return s == "" ? sum : -1
     }
-    /^# \// { journal = 0 }
+    /^[[:space:]]*[#;]/ { next }
+    {
+      sub(/\r$/, "")
+      $0 = pending $0
+      if ($0 ~ /(^|[^\\])(\\\\)*\\$/) {
+        pending = substr($0, 1, length($0) - 1) " "
+        next
+      }
+      pending = ""
+    }
     /^[[:space:]]*\[/ { journal = ($0 ~ /^[[:space:]]*\[Journal\][[:space:]]*$/) }
-    journal && /^[[:space:]]*SystemMaxUse[[:space:]]*=/ {
+    journal && /^[[:space:]]*SystemMax(Use|FileSize)[[:space:]]*=/ {
+      key = ($0 ~ /^[[:space:]]*SystemMaxUse/) ? "use" : "file"
       sub(/^[^=]*=[[:space:]]*/, "")
       sub(/[[:space:]]*$/, "")
-      if ($0 != "" && (value = size($0)) >= 0) cap = value
+      if ($0 != "" && (value = size($0)) >= 0) limit[key] = value
     }
-    END { exit !(cap != "" && cap <= 1024 ^ 3) }
+    END {
+      # Zero disables the size check; otherwise total use is at least twice the file limit.
+      if (!limit["use"] || limit["use"] > 1024 ^ 3) print "use"
+      if (limit["file"] > 512 * 1024 ^ 2) print "file"
+    }
   ' <<<"$config"
 }
 
 etc=${root%/}/etc
-if journal_is_capped; then
-  :
-else
-  # A read failure is not evidence that the host has no stricter cap.
-  [[ $? == 1 ]] || exit 1
-  install -DT -m 0644 "$src/journal.conf" "$etc/systemd/journald.conf.d/zz-dotfiles-journal.conf"
-  journal_is_capped || {
+configure_journal() (
+  local policy="$etc/systemd/journald.conf.d/zz-dotfiles-journal.conf"
+  local changes existing='' override staged remaining
+  changes=$(journal_overrides) || return
+  [[ -n $changes ]] || return 0
+  override='[Journal]'
+  if [[ $changes == *use* ]]; then override=$(<"$src/journal.conf"); fi
+  if [[ $changes == *file* ]]; then override+=$'\nSystemMaxFileSize=512M'; fi
+  if [[ -f $policy ]]; then existing=$(<"$policy"); fi
+  if [[ $'\n'"$existing" != *$'\n'"$override" ]]; then
+    staged=$(mktemp)
+    trap 'rm -f -- "$staged"' EXIT
+    # Preserve any tighter setting already in the managed file.
+    printf '%s%s\n' "${existing:+$existing$'\n\n'}" "$override" >"$staged"
+    install -DT -m 0644 "$staged" "$policy"
+  fi
+  remaining=$(journal_overrides) || return
+  if [[ -n $remaining ]]; then
     printf '%s\n' 'server-logs: a later journald setting overrides the 1G cap.' >&2
-    exit 1
-  }
-fi
+    return 1
+  fi
+)
+configure_journal
 
 if [[ $root == / ]]; then
   # Restart rather than stop/start: systemd retains journald stream sockets.

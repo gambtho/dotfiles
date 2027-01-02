@@ -6,7 +6,9 @@ setup() {
   setup_dotfiles_test
   POLICY="$REPO_ROOT/platforms/linux/server-logs"
   ROOT="$TEST_ROOT/root"
-  mkdir -p "$ROOT/etc/systemd/journald.conf.d"
+  DROPINS="$ROOT/etc/systemd/journald.conf.d"
+  MANAGED="$DROPINS/zz-dotfiles-journal.conf"
+  mkdir -p "$DROPINS"
 }
 
 @test "server log convergence is idempotent and leaves distro files intact" {
@@ -42,6 +44,70 @@ setup() {
   run bash "$POLICY/install.sh" --root "$ROOT"
   [ "$status" -eq 0 ]
   [ ! -e "$ROOT/etc/systemd/journald.conf.d/zz-dotfiles-journal.conf" ]
+}
+
+@test "a path comment cannot hide a tighter journal limit" {
+  command -v systemd-analyze >/dev/null || skip 'systemd-analyze is required'
+  printf '[Journal]\n# /var/log/journal retention\nSystemMaxUse=512M\n' >"$ROOT/etc/systemd/journald.conf"
+  run bash "$POLICY/install.sh" --root "$ROOT"
+  [ "$status" -eq 0 ]
+  [ ! -e "$MANAGED" ]
+}
+
+@test "journal settings continue across comments" {
+  command -v systemd-analyze >/dev/null || skip 'systemd-analyze is required'
+  printf '%s\n' '[Journal]' 'SystemMaxUse=\' '  ; retention' ' 512M' >"$ROOT/etc/systemd/journald.conf"
+  run bash "$POLICY/install.sh" --root "$ROOT"
+  [ "$status" -eq 0 ]
+  [ ! -e "$MANAGED" ]
+}
+
+@test "server logs replace a zero total limit but leave a small file limit alone" {
+  command -v systemd-analyze >/dev/null || skip 'systemd-analyze is required'
+  printf '[Journal]\nSystemMaxUse=0\nSystemMaxFileSize=64M\n' >"$ROOT/etc/systemd/journald.conf"
+  run bash "$POLICY/install.sh" --root "$ROOT"
+  [ "$status" -eq 0 ]
+  cmp "$POLICY/journal.conf" "$MANAGED"
+}
+
+@test "server logs lower an oversized file limit without loosening a tighter managed total limit" {
+  command -v systemd-analyze >/dev/null || skip 'systemd-analyze is required'
+  printf '[Journal]\nSystemMaxUse=384M\n' >"$MANAGED"
+  printf '%s\n' '[Journal]' 'SystemMaxFileSize=\' ' 1G' >"$DROPINS/90-large-file.conf"
+  run bash "$POLICY/install.sh" --root "$ROOT"
+  [ "$status" -eq 0 ]
+  [ "$(grep '^SystemMax' "$MANAGED")" = $'SystemMaxUse=384M\nSystemMaxFileSize=512M' ]
+  cp "$MANAGED" "$TEST_ROOT/first.conf"
+  run bash "$POLICY/install.sh" --root "$ROOT"
+  [ "$status" -eq 0 ]
+  cmp "$TEST_ROOT/first.conf" "$MANAGED"
+}
+
+@test "journal drop-ins sort by name across directories after masking same-name files" {
+  command -v systemd-analyze >/dev/null || skip 'systemd-analyze is required'
+  local vendor="$ROOT/usr/lib/systemd/journald.conf.d"
+  mkdir -p "$vendor"
+  printf '[Journal]\nSystemMaxUse=2G\nSystemMaxFileSize=1G\n' >"$ROOT/etc/systemd/journald.conf"
+  printf '[Journal]\nSystemMaxUse=2G\nSystemMaxFileSize=1G\n' >"$DROPINS/10-early.conf"
+  printf '[Journal]\nSystemMaxUse=512M\nSystemMaxFileSize=256M\n' >"$vendor/20-final.conf"
+  printf '[Journal]\nSystemMaxUse=2G\nSystemMaxFileSize=1G\n' >"$vendor/30-hidden.conf"
+  ln -s /dev/null "$DROPINS/30-hidden.conf"
+  printf '[Journal]\nSystemMaxFileSize=1G\n' >"$vendor/40-replaced.conf"
+  printf '[Journal]\nSystemMaxFileSize=256M\n' >"$DROPINS/40-replaced.conf"
+  run bash "$POLICY/install.sh" --root "$ROOT"
+  [ "$status" -eq 0 ]
+  [ ! -e "$MANAGED" ]
+}
+
+@test "a later oversized journal setting is reported after writing the policy" {
+  command -v systemd-analyze >/dev/null || skip 'systemd-analyze is required'
+  printf '[Journal]\nSystemMaxUse=2G\nSystemMaxFileSize=1G\n' >"$DROPINS/zzz-local.conf"
+  for _ in 1 2; do
+    run bash "$POLICY/install.sh" --root "$ROOT"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *'a later journald setting overrides the 1G cap'* ]]
+    [ "$(grep '^SystemMax' "$MANAGED")" = $'SystemMaxUse=1G\nSystemMaxFileSize=512M' ]
+  done
 }
 
 @test "logrotate rotates an oversized syslog before daily and skips duplicate distro entries" {
