@@ -16,163 +16,74 @@ if [[ $root == / ]] && { ((EUID != 0)) || [[ ! -d /run/systemd/system ]]; }; the
   exit 1
 fi
 
-etc=${root%/}/etc
-journal_policy="$etc/systemd/journald.conf.d/zz-dotfiles-journal.conf"
-
-journal_overrides() (
-  # Read physical files so comments cannot be mistaken for cat-config headers.
-  # Same basename: highest-priority directory wins, even for a /dev/null mask.
-  # Different basenames: bytewise order, regardless of directory.
-  export LC_ALL=C
-  shopt -s nullglob
-  shopt -u dotglob
-  local staged=${1:-} dir file name version main=
-  local -a dirs=(etc run usr/local/lib usr/lib) files=()
-  local -A dropins=()
-  if [[ -n $staged ]]; then
-    dropins[${journal_policy##*/}]=$staged
-  fi
-  for dir in "${dirs[@]}"; do
-    for file in "${root%/}/$dir/systemd/journald.conf.d/"*.conf; do
-      name=${file##*/}
-      if [[ ! ${dropins[$name]+set} ]]; then dropins[$name]=$file; fi
-    done
-  done
-
-  # Up to systemd 255, journald reads its main file only from /etc/systemd.
-  version=$(systemd-analyze --version) || return
-  read -r _ version _ <<<"$version"
-  [[ $version =~ ^[0-9]+ ]] || return 1
-  if ((BASH_REMATCH[0] < 256)); then dirs=(etc); fi
-  for dir in "${dirs[@]}"; do
-    file="${root%/}/$dir/systemd/journald.conf"
-    if [[ -e $file ]]; then
-      main=$file
-      break
-    fi
-  done
-
-  printf '%s\0' "${!dropins[@]}" | sort -z | {
-    while IFS= read -r -d '' name; do
-      [[ -n $name ]] || continue
-      file=${dropins[$name]}
-      # systemd reads a main file linked to a drop-in only at its drop-in slot.
-      if [[ -n $main && $main -ef $file ]]; then main=; fi
-      if [[ -f $file ]]; then files+=("$file"); fi
-    done
-    if [[ -f $main ]]; then files=("$main" "${files[@]}"); fi
-
-    # Match fractional and compound IEC sizes, ignoring invalid assignments.
-    awk '
-    function size(s,   n, rank, previous, parts, i, frac, factor, word, high, low, h, l) {
-      # Keep two 32-bit words, since AWK cannot represent every uint64 exactly.
-      word = 2^32
+# cat-config resolves the main file and drop-ins in systemd precedence order.
+# Match sizes in bytes (including fractional or compound IEC sizes) and skip
+# invalid assignments, as journald does.
+journal_overrides() {
+  local config
+  config=$(systemd-analyze --root="$root" cat-config systemd/journald.conf) || return
+  LC_ALL=C awk '
+    function size(s,   sum, unit, n, scale, previous) {
+      sum = 0
       previous = 8
       while (match(s, /^[[:space:]]*[+]?[0-9]+([.][0-9]*)?[[:space:]]*[BKMGTPE]?/)) {
         n = substr(s, 1, RLENGTH)
         s = substr(s, RLENGTH + 1)
-        rank = index("BKMGTPE", substr(n, length(n), 1))
-        if (rank >= previous) return -1
-        previous = rank
-        sub(/^[[:space:]]*\+?/, "", n)
-        sub(/[[:space:]]*[BKMGTPE]?$/, "", n)
-        split(n, parts, /[.]/)
-        n = parts[2]
-        sub(/^0+/, "", n)
-        if (length(n) > 20 || (length(n) == 20 && "x" n > "x18446744073709551615")) return -1
-        frac = n + 0
-        for (i = length(parts[2]); i && frac; i--) frac /= 10
-
-        h = l = 0
-        for (i = 1; i <= length(parts[1]); i++) {
-          l = l * 10 + substr(parts[1], i, 1)
-          h = h * 10 + int(l / word)
-          l %= word
-          if (h >= word) return -1
-        }
-        factor = 1
-        for (i = 1; i < rank; i++) {
-          l *= 1024
-          h = h * 1024 + int(l / word)
-          l %= word
-          factor *= 1024
-          if (h >= word) return -1
-        }
-        # systemd checks the scaled integer rounded up if fractional.
-        if (frac && h + int(factor / word) + int((l + factor % word) / word) >= word) return -1
-        frac = int(frac * factor)
-        low += l + frac % word
-        high += h + int(frac / word) + int(low / word)
-        low %= word
-        if (high >= word) return -1
+        unit = substr(n, length(n), 1)
+        scale = (unit ~ /[BKMGTPE]/) ? index("BKMGTPE", unit) : 1
+        if (scale >= previous) return -1
+        previous = scale
+        sum += int((n + 0) * (1024 ^ (scale - 1)))
       }
-      if (s != "") return -1
-      # UINT64_MAX means automatic. Otherwise all high words exceed both caps.
-      if (high == word - 1 && low == word - 1) return 0
-      return high ? word : low
-    }
-    function parse(line,   key, value) {
-      if (line ~ /^[[:space:]]*\[/) journal = (line ~ /^[[:space:]]*\[Journal\][[:space:]]*$/)
-      if (!journal || line !~ /^[[:space:]]*SystemMax(Use|FileSize)[[:space:]]*=/) return
-      key = line ~ /^[[:space:]]*SystemMaxUse/ ? "use" : "file"
-      sub(/^[^=]*=[[:space:]]*/, "", line)
-      sub(/[[:space:]]*$/, "", line)
-      if (line != "" && (value = size(line)) >= 0) limits[key] = value
-    }
-    FNR == 1 {
-      parse(pending)
-      pending = ""
-      journal = 0
-      sub(/^\357\273\277/, "") # UTF-8 BOM
+      return s == "" ? sum : -1
     }
     /^[[:space:]]*[#;]/ { next }
     {
       sub(/\r$/, "")
-      line = pending $0
-      # Only an odd number of trailing backslashes continues the line.
-      if (line ~ /(^|[^\\])(\\\\)*\\$/) {
-        pending = substr(line, 1, length(line) - 1) " "
+      $0 = pending $0
+      if ($0 ~ /(^|[^\\])(\\\\)*\\$/) {
+        pending = substr($0, 1, length($0) - 1) " "
         next
       }
-      parse(line)
       pending = ""
     }
-    END {
-      parse(pending)
-      # Zero disables the total-size check. With a nonzero limit, journald
-      # raises it to at least twice an explicit maximum file size.
-      if (!limits["use"] || limits["use"] > 1024 ^ 3) print "use"
-      if (limits["file"] > 512 * 1024 ^ 2) print "file"
+    /^[[:space:]]*\[/ { journal = ($0 ~ /^[[:space:]]*\[Journal\][[:space:]]*$/) }
+    journal && /^[[:space:]]*SystemMax(Use|FileSize)[[:space:]]*=/ {
+      key = ($0 ~ /^[[:space:]]*SystemMaxUse/) ? "use" : "file"
+      sub(/^[^=]*=[[:space:]]*/, "")
+      sub(/[[:space:]]*$/, "")
+      if ($0 != "" && (value = size($0)) >= 0) limit[key] = value
     }
-    ' "${files[@]}" </dev/null
-  }
-)
+    END {
+      # Zero disables the size check; otherwise total use is at least twice the file limit.
+      if (!limit["use"] || limit["use"] > 1024 ^ 3) print "use"
+      if (limit["file"] > 512 * 1024 ^ 2) print "file"
+    }
+  ' <<<"$config"
+}
 
+etc=${root%/}/etc
 configure_journal() (
-  local changes staged remaining
+  local policy="$etc/systemd/journald.conf.d/zz-dotfiles-journal.conf"
+  local changes existing='' override staged remaining
   changes=$(journal_overrides) || return
   [[ -n $changes ]] || return 0
-  staged=$(mktemp)
-  trap 'rm -f -- "$staged"' EXIT
-  {
-    # Keep an existing managed setting when only the other one needs lowering.
-    if [[ -f $journal_policy ]]; then
-      cat -- "$journal_policy"
-      printf '\n\n'
-    fi
-    if [[ $changes == *use* ]]; then
-      cat -- "$src/journal.conf"
-    else
-      printf '[Journal]\n'
-    fi
-    if [[ $changes == *file* ]]; then printf 'SystemMaxFileSize=512M\n'; fi
-  } >"$staged"
-  remaining=$(journal_overrides "$staged") || return
+  override='[Journal]'
+  if [[ $changes == *use* ]]; then override=$(<"$src/journal.conf"); fi
+  if [[ $changes == *file* ]]; then override+=$'\nSystemMaxFileSize=512M'; fi
+  if [[ -f $policy ]]; then existing=$(<"$policy"); fi
+  if [[ $'\n'"$existing" != *$'\n'"$override" ]]; then
+    staged=$(mktemp)
+    trap 'rm -f -- "$staged"' EXIT
+    # Preserve any tighter setting already in the managed file.
+    printf '%s%s\n' "${existing:+$existing$'\n\n'}" "$override" >"$staged"
+    install -DT -m 0644 "$staged" "$policy"
+  fi
+  remaining=$(journal_overrides) || return
   if [[ -n $remaining ]]; then
     printf '%s\n' 'server-logs: a later journald setting overrides the 1G cap.' >&2
     return 1
   fi
-  install -DT -m 0644 "$staged" "$journal_policy"
 )
 configure_journal
 

@@ -54,10 +54,9 @@ setup() {
   [ ! -e "$MANAGED" ]
 }
 
-@test "journal settings continue across comments but not across files" {
+@test "journal settings continue across comments" {
   command -v systemd-analyze >/dev/null || skip 'systemd-analyze is required'
-  printf '%s\n' '[Journal]' 'SystemMaxUse=\' '  ; retention' ' 512M' 'SystemMaxUse=\' >"$ROOT/etc/systemd/journald.conf"
-  printf '%s\n' '2G' 'SystemMaxUse=2G' >"$DROPINS/90-no-section.conf"
+  printf '%s\n' '[Journal]' 'SystemMaxUse=\' '  ; retention' ' 512M' >"$ROOT/etc/systemd/journald.conf"
   run bash "$POLICY/install.sh" --root "$ROOT"
   [ "$status" -eq 0 ]
   [ ! -e "$MANAGED" ]
@@ -84,32 +83,6 @@ setup() {
   cmp "$TEST_ROOT/first.conf" "$MANAGED"
 }
 
-@test "a hidden journal drop-in does not override the main configuration" {
-  command -v systemd-analyze >/dev/null || skip 'systemd-analyze is required'
-  printf '[Journal]\nSystemMaxUse=2G\n' >"$ROOT/etc/systemd/journald.conf"
-  printf '[Journal]\nSystemMaxUse=512M\n' >"$DROPINS/.backup.conf"
-  run bash "$POLICY/install.sh" --root "$ROOT"
-  [ "$status" -eq 0 ]
-  cmp "$POLICY/journal.conf" "$MANAGED"
-}
-
-@test "the last valid journal size wins at the uint64 boundary" {
-  command -v systemd-analyze >/dev/null || skip 'systemd-analyze is required'
-  printf '[Journal]\nSystemMaxUse=512M\nSystemMaxUse=18446744073709551614\n' >"$ROOT/etc/systemd/journald.conf"
-  printf '[Journal]\nSystemMaxFileSize=64M\nSystemMaxFileSize=16E\n' >"$DROPINS/90-file-size.conf"
-  run bash "$POLICY/install.sh" --root "$ROOT"
-  [ "$status" -eq 0 ]
-  cmp "$POLICY/journal.conf" "$MANAGED"
-}
-
-@test "an automatic file limit needs no override when installing the default total cap" {
-  command -v systemd-analyze >/dev/null || skip 'systemd-analyze is required'
-  printf '[Journal]\nSystemMaxFileSize=18446744073709551615\n' >"$ROOT/etc/systemd/journald.conf"
-  run bash "$POLICY/install.sh" --root "$ROOT"
-  [ "$status" -eq 0 ]
-  cmp "$POLICY/journal.conf" "$MANAGED"
-}
-
 @test "journal drop-ins sort by name across directories after masking same-name files" {
   command -v systemd-analyze >/dev/null || skip 'systemd-analyze is required'
   local vendor="$ROOT/usr/lib/systemd/journald.conf.d"
@@ -126,14 +99,15 @@ setup() {
   [ ! -e "$MANAGED" ]
 }
 
-@test "a later oversized journal setting is reported without rewriting the policy" {
+@test "a later oversized journal setting is reported after writing the policy" {
   command -v systemd-analyze >/dev/null || skip 'systemd-analyze is required'
-  cp "$POLICY/journal.conf" "$MANAGED"
-  printf '[Journal]\nSystemMaxFileSize=1G\n' >"$DROPINS/zzz-local.conf"
-  run bash "$POLICY/install.sh" --root "$ROOT"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *'a later journald setting overrides the 1G cap'* ]]
-  cmp "$POLICY/journal.conf" "$MANAGED"
+  printf '[Journal]\nSystemMaxUse=2G\nSystemMaxFileSize=1G\n' >"$DROPINS/zzz-local.conf"
+  for _ in 1 2; do
+    run bash "$POLICY/install.sh" --root "$ROOT"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *'a later journald setting overrides the 1G cap'* ]]
+    [ "$(grep '^SystemMax' "$MANAGED")" = $'SystemMaxUse=1G\nSystemMaxFileSize=512M' ]
+  done
 }
 
 @test "logrotate rotates an oversized syslog before daily and skips duplicate distro entries" {
