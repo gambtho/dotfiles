@@ -134,6 +134,33 @@ SCRIPT
   cmp "$TEST_ROOT/before" "$MIMEAPPS"
 }
 
+@test "the browser group respects legacy and desktop-specific user choices" {
+  choose_browser
+  local file apps="$XDG_DATA_HOME/applications"
+  mkdir -p "$apps" "$XDG_CONFIG_HOME"
+  for file in "$apps/"{mimeapps,defaults,kde-mimeapps}.list "$XDG_CONFIG_HOME/kde-mimeapps.list"; do
+    printf '[Default Applications]\nx-scheme-handler/https=chromium.desktop;\n' >"$file"
+    : >"$CALLS"
+    run bash "$REPO_ROOT/libexec/apps" --install
+    [ "$status" -eq 0 ]
+    [ "$(command grep '^xdg-mime ' "$CALLS")" = 'xdg-mime default firefox.desktop x-scheme-handler/http' ]
+    command grep -qxF 'x-scheme-handler/https=chromium.desktop;' "$file"
+    rm "$file" "$MIMEAPPS"
+  done
+}
+
+@test "the browser group leaves a symlinked MIME settings file linked" {
+  choose_browser
+  mkdir -p "$XDG_CONFIG_HOME"
+  printf '[Default Applications]\nx-scheme-handler/https=chromium.desktop;\n' >"$HOME/managed.list"
+  ln -s "$HOME/managed.list" "$MIMEAPPS"
+  run bash "$REPO_ROOT/libexec/apps" --install
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'Could not set Firefox as the default for web links; continuing.'* ]]
+  assert_symlink_target "$MIMEAPPS" "$HOME/managed.list"
+  [[ "$(<"$CALLS")" != *'xdg-mime '* ]]
+}
+
 @test "dot-install fills only the missing web default and leaves codex and associations alone" {
   choose_browser
   mkdir -p "$XDG_CONFIG_HOME"

@@ -98,13 +98,16 @@ start_printing_services() {
 
 # xdg-mime query can return a fallback app even when no default was chosen.
 missing_web_defaults() {
-  local file="$1"
-  if [[ -e "$file" || -L "$file" ]]; then
-    [[ -f "$file" ]] || return 1
-  else
-    file=/dev/null
-  fi
+  local file
+  local -a files=()
+  for file in "$@"; do
+    [[ -e "$file" || -L "$file" ]] || continue
+    [[ -f "$file" && -r "$file" ]] || return 1
+    [[ "$file" == /* ]] || file="./$file"
+    files+=("$file")
+  done
   awk '
+    FNR == 1 { defaults = 0 }
     /^[[:space:]]*\[/ {
       defaults = ($0 ~ /^[[:space:]]*\[Default Applications\][[:space:]]*$/)
     }
@@ -114,21 +117,30 @@ missing_web_defaults() {
       if (!http) printf "x-scheme-handler/http "
       if (!https) printf "x-scheme-handler/https "
     }
-  ' <"$file"
+  ' "${files[@]}" </dev/null
 }
 
 set_firefox_web_defaults() {
   local file="${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list" missing
-  local -a schemes
-  [[ -n "${XDG_CURRENT_DESKTOP:-}${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]] || return 0
+  local apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications" desktop="${XDG_CURRENT_DESKTOP:-}"
+  local -a schemes desktops preference_files=("$file" "$apps/mimeapps.list" "$apps/defaults.list")
+  [[ -n "$desktop${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]] || return 0
   command -v firefox >/dev/null && command -v xdg-mime >/dev/null || return 0
 
-  missing=$(missing_web_defaults "$file") || return
+  IFS=: read -r -a desktops <<<"${desktop,,}"
+  for desktop in "${desktops[@]}"; do
+    [[ "$desktop" =~ ^[a-z0-9_-]+$ ]] || continue
+    preference_files+=("${file%/*}/$desktop-mimeapps.list" "$apps/$desktop-mimeapps.list")
+  done
+  # A new config-home default would override choices in older per-user files.
+  missing=$(missing_web_defaults "${preference_files[@]}") || return
   [[ -n "$missing" ]] || return 0
+  # xdg-mime replaces the file; do not detach a user's managed symlink.
+  [[ ! -L "$file" ]] || return 1
   read -r -a schemes <<<"$missing"
   xdg-mime default firefox.desktop "${schemes[@]}" || return
   # Some xdg-mime versions report success even if the write failed.
-  missing=$(missing_web_defaults "$file") && [[ -z "$missing" ]]
+  missing=$(missing_web_defaults "${preference_files[@]}") && [[ -z "$missing" ]]
 }
 
 # Call only after a successful full upgrade: Arch does not support partial ones.
